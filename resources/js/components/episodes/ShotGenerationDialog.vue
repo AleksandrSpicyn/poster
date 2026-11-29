@@ -84,10 +84,12 @@ function generate() {
                     </label>
                     <p class="text-muted-foreground text-sm">Провайдер может списать средства за генерацию.</p>
                     <InputError :message="Object.values(form.errors).join(' ') || reason" />
-                    <DialogFooter
-                        ><DialogClose as-child><Button type="button" variant="outline" :disabled="form.processing">Отмена</Button></DialogClose
-                        ><Button type="submit" :disabled="!!reason || form.processing">Запустить генерацию</Button></DialogFooter
-                    >
+                    <DialogFooter class="sm:grid sm:grid-cols-2">
+                        <DialogClose as-child>
+                            <Button type="button" variant="outline" class="w-full" :disabled="form.processing">Отмена</Button>
+                        </DialogClose>
+                        <Button type="submit" class="w-full" :disabled="!!reason || form.processing">Запустить генерацию</Button>
+                    </DialogFooter>
                 </form>
             </DialogContent></Dialog
         >

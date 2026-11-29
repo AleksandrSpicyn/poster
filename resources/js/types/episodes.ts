@@ -177,11 +177,6 @@ export interface ContinuationSource {
 }
 
 export interface EpisodeWorkspaceProps {
-    previousTakes?: {
-        items: { id: number; revision: number; scene: number; shot: number; take: number; url: string }[];
-        previous: string | null;
-        next: string | null;
-    };
     project: Pick<ProjectSummary, 'id' | 'name' | 'is_active' | 'cover'>;
     series: SeriesSummary;
     episode: EpisodeSummary;
