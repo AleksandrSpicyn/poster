@@ -11,6 +11,7 @@ use App\Data\Episodes\ShotCueData;
 use App\Data\Episodes\ShotDirectionData;
 use App\Data\Shots\PinnedCharacterData;
 use App\Data\Shots\PinnedReferenceData;
+use App\Data\Shots\PinnedVoiceSampleData;
 use App\Data\Shots\ShotContinuationData;
 use App\Data\Shots\ShotVideoSettingsData;
 use App\Enums\SeriesAudioMode;
@@ -316,7 +317,7 @@ TEXT;
             if ($authoredOpening !== '' && $videoReferences !== [] && $visible !== null) {
                 $characterPrompt = collect($characters)->map(static function (PinnedCharacterData $person) use ($visible): string {
                     $role = in_array($person->character_id, $visible, true) ? 'on screen' : 'voice only';
-                    $voice = $person->voice_sample === null ? ($person->voice['description'] ?? '') : '';
+                    $voice = $person->voice_sample instanceof PinnedVoiceSampleData ? ('') : $person->voice['description'] ?? '';
 
                     return trim($person->name . ' (' . $role . ') ' . (is_string($voice) ? $voice : ''));
                 })->implode(', ');
