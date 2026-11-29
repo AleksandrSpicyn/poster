@@ -41,7 +41,7 @@ test('владелец выбирает доступную страницу Face
 
     expect($channel->refresh()->external_account)->toBe('22')
         ->and($channel->credentials['access_token'] ?? null)->toBe('second-secret')
-        ->and($channel->credentials['granted_scopes'])->toBe([...FacebookOAuth::SCOPES, ...FacebookOAuth::INSIGHTS_SCOPES]);
+        ->and($channel->credentials['granted_scopes'] ?? null)->toBe([...FacebookOAuth::SCOPES, ...FacebookOAuth::INSIGHTS_SCOPES]);
     post($selection)->assertSessionHasErrors('oauth');
     Http::assertSentCount(4);
 });

@@ -144,7 +144,7 @@ test('сохраняет дневную статистику Reels выбран�
         ]);
     assertDatabaseHas('publication_metric_identities', ['platform' => 'facebook', 'account' => '42', 'media_id' => '123']);
     assertDatabaseHas('channel_metric_syncs', ['channel_id' => $channel->id, 'status' => 'collected']);
-    actingAs($project->owner);
+    actingAs($project->owner()->firstOrFail());
     get(route('dashboard.analytics', ['platform' => 'facebook', 'channel' => $channel->id]))
         ->assertInertia(fn(Assert $page): Assert => $page->where('analytics.publications.0.snapshots.' . now('UTC')->toDateString(), 27));
     Http::assertSentCount(6);
