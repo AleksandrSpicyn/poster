@@ -65,7 +65,7 @@ readonly class ChannelOAuth
 
         return match ($channel->type) {
             ChannelType::FACEBOOK => 'https://www.facebook.com/' . config()->string('services.facebook.version') . '/dialog/oauth?' . http_build_query([
-                ...$params, 'scope' => implode(',', FacebookOAuth::SCOPES),
+                ...$params, 'scope' => implode(',', [...FacebookOAuth::SCOPES, ...FacebookOAuth::INSIGHTS_SCOPES]),
                 ...array_filter(['config_id' => config('services.facebook.login_config_id')]),
             ]),
             ChannelType::YOUTUBE => config()->string('services.youtube.authorize_url') . '?' . http_build_query([

@@ -19,6 +19,8 @@ final class FacebookOAuth
 {
     public const array SCOPES = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'];
 
+    public const array INSIGHTS_SCOPES = ['read_insights', 'pages_manage_engagement'];
+
     private const array CONTENT_TASKS = ['CREATE_CONTENT', 'PROFILE_PLUS_CREATE_CONTENT'];
 
     public static function graph(): string
@@ -42,6 +44,7 @@ final class FacebookOAuth
             throw new ChannelAuthorizationException('Для подключения страницы нужны все три разрешения Pages.');
         }
 
+        $scopes = array_values(array_filter([...self::SCOPES, ...self::INSIGHTS_SCOPES], fn(string $scope): bool => in_array($scope, $granted, true)));
         $pages = [];
         $seen = [];
         $listIsEmpty = true;
@@ -66,7 +69,7 @@ final class FacebookOAuth
                 }
 
                 $pages[$id] = ['channel_id' => $id, 'account_name' => Payload::string($page['name'] ?? null, 'name'),
-                    'access_token' => Payload::string($page['access_token'] ?? null, 'access_token'), 'granted_scopes' => self::SCOPES];
+                    'access_token' => Payload::string($page['access_token'] ?? null, 'access_token'), 'granted_scopes' => $scopes];
             }
 
             $after = $result->json('paging.cursors.after');
@@ -80,7 +83,7 @@ final class FacebookOAuth
         } while (true);
 
         if ($listIsEmpty) {
-            $direct = $this->directPage($channel, $client, $userToken);
+            $direct = $this->directPage($channel, $client, $userToken, $scopes);
 
             if ($direct !== null) {
                 $pages[$direct['channel_id']] = $direct;
@@ -95,8 +98,11 @@ final class FacebookOAuth
         Cache::put($this->key($channel), Crypt::encrypt($pages), now()->addMinutes(10));
     }
 
-    /** @return array{channel_id: string, account_name: string, access_token: string, granted_scopes: list<string>}|null */
-    private function directPage(Channel $channel, PendingRequest $client, string $userToken): ?array
+    /**
+     * @param list<string> $scopes
+     * @return array{channel_id: string, account_name: string, access_token: string, granted_scopes: list<string>}|null
+     */
+    private function directPage(Channel $channel, PendingRequest $client, string $userToken, array $scopes): ?array
     {
         $id = config()->string('services.facebook.direct_page_id');
 
@@ -136,7 +142,7 @@ final class FacebookOAuth
                 return null;
             }
 
-            return ['channel_id' => $id, 'account_name' => $name, 'access_token' => $token, 'granted_scopes' => self::SCOPES];
+            return ['channel_id' => $id, 'account_name' => $name, 'access_token' => $token, 'granted_scopes' => $scopes];
         } catch (ConnectionException) {
             // Do not propagate debug_token URLs, which contain one of the tokens.
             return null;

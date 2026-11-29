@@ -21,7 +21,7 @@ test('владелец выбирает доступную страницу Face
     $state = channelOAuthState($channel);
     Http::fake([
         '*/oauth/access_token' => Http::response(['access_token' => 'user-token']),
-        '*/me/permissions' => Http::response(['data' => array_map(fn(string $scope): array => ['permission' => $scope, 'status' => 'granted'], FacebookOAuth::SCOPES)]),
+        '*/me/permissions' => Http::response(['data' => array_map(fn(string $scope): array => ['permission' => $scope, 'status' => 'granted'], [...FacebookOAuth::SCOPES, ...FacebookOAuth::INSIGHTS_SCOPES])]),
         '*/me/accounts*' => Http::sequence()
             ->push(['data' => [['id' => '21', 'name' => 'Первая', 'tasks' => ['CREATE_CONTENT'], 'access_token' => 'first-secret']], 'paging' => ['next' => 'next', 'cursors' => ['after' => 'cursor']]])
             ->push(['data' => [
@@ -40,7 +40,8 @@ test('владелец выбирает доступную страницу Face
     post($selection)->assertRedirect();
 
     expect($channel->refresh()->external_account)->toBe('22')
-        ->and($channel->credentials['access_token'] ?? null)->toBe('second-secret');
+        ->and($channel->credentials['access_token'] ?? null)->toBe('second-secret')
+        ->and($channel->credentials['granted_scopes'])->toBe([...FacebookOAuth::SCOPES, ...FacebookOAuth::INSIGHTS_SCOPES]);
     post($selection)->assertSessionHasErrors('oauth');
     Http::assertSentCount(4);
 });

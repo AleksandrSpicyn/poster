@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Classes\OpusClip;
 
+use App\Classes\Channels\FacebookOAuth;
 use App\Classes\Tiktok\TiktokClient;
 use App\Enums\ChannelType;
 use App\Models\Channel;
@@ -14,7 +15,7 @@ use RuntimeException;
 
 final readonly class ChannelMetricsClient
 {
-    public function __construct(private YoutubeReadClient $youtubeClient, private TiktokClient $tiktok, private YoutubeMetrics $youtube, private InstagramMetrics $instagram) {}
+    public function __construct(private YoutubeReadClient $youtubeClient, private TiktokClient $tiktok, private YoutubeMetrics $youtube, private InstagramMetrics $instagram, private FacebookMetrics $facebook) {}
 
     /**
      * @param list<string> $references
@@ -22,7 +23,7 @@ final readonly class ChannelMetricsClient
      */
     public function read(Channel $channel, array $references): Generator
     {
-        if (! in_array($channel->type, [ChannelType::YOUTUBE, ChannelType::INSTAGRAM, ChannelType::TIKTOK], true)) {
+        if (! in_array($channel->type, [ChannelType::FACEBOOK, ChannelType::YOUTUBE, ChannelType::INSTAGRAM, ChannelType::TIKTOK], true)) {
             return;
         }
 
@@ -55,6 +56,14 @@ final readonly class ChannelMetricsClient
         }
 
         $token = Payload::string($credentials['access_token'] ?? null, 'access_token');
+
+        if ($channel->type === ChannelType::FACEBOOK) {
+            $scopes = $credentials['granted_scopes'] ?? [];
+            $insights = is_array($scopes) && array_all(FacebookOAuth::INSIGHTS_SCOPES, fn(string $scope): bool => in_array($scope, $scopes, true));
+            yield from $this->facebook->read(Http::withToken($token), $account, $references, $insights);
+
+            return;
+        }
 
         if ($channel->type === ChannelType::YOUTUBE) {
             $http = $this->youtubeClient->forChannel($channel);

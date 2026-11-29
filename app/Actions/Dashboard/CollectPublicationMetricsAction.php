@@ -32,7 +32,7 @@ final readonly class CollectPublicationMetricsAction
             return 0;
         }
 
-        if (! in_array($channel->type, [ChannelType::INSTAGRAM, ChannelType::TIKTOK, ChannelType::YOUTUBE], true)) {
+        if (! in_array($channel->type, [ChannelType::FACEBOOK, ChannelType::INSTAGRAM, ChannelType::TIKTOK, ChannelType::YOUTUBE], true)) {
             $this->observations->mark($channel, MetricCollectionStatus::UNSUPPORTED);
 
             return 0;
@@ -86,7 +86,9 @@ final readonly class CollectPublicationMetricsAction
     private function targets(User $owner, Channel $channel, string $account): Generator
     {
         foreach ($this->posts->forMetricCollection($owner, $channel) as $post) {
-            $reference = VideoReference::fromUrl($channel->type, $post->url ?? '');
+            $reference = $channel->type === ChannelType::FACEBOOK && ctype_digit($post->external_id ?? '')
+                ? $post->external_id
+                : VideoReference::fromUrl($channel->type, $post->url ?? '');
 
             $projectId = $post->prompt->project_id ?? $post->seriesAssembly->series->project_id
                 ?? $post->episodeAssembly->episodeRevision->episode->series->project_id ?? null;

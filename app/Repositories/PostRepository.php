@@ -98,7 +98,8 @@ readonly class PostRepository extends EloquentRepository
     /** @return LazyCollection<int, Post> */
     public function forMetricCollection(User $owner, Channel $channel): LazyCollection
     {
-        return $this->owned($owner)->where('channel_id', $channel->id)->whereNotNull('url')
+        return $this->owned($owner)->where('channel_id', $channel->id)
+            ->when($channel->type !== ChannelType::FACEBOOK, fn(Builder $query) => $query->whereNotNull('url'))
             ->with([
                 'prompt:id,project_id',
                 'seriesAssembly.series',

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Actions\Dashboard\CollectPublicationMetricsAction;
+use App\Enums\ChannelType;
 use App\Enums\MetricCollectionStatus;
 use App\Models\User;
 use App\Repositories\PublicationObservationRepository;
@@ -35,9 +36,11 @@ class CollectPublicationMetrics extends Command
                 $this->info("Channel {$channel->id}: $count observations.");
             } catch (ConnectionException|RequestException|RuntimeException $exception) {
                 $providerStatus = $exception instanceof RequestException ? $exception->response->status() : null;
-                $observations->mark($channel, match ($providerStatus) {
-                    401, 403 => MetricCollectionStatus::NO_PERMISSION,
-                    429 => MetricCollectionStatus::RATE_LIMITED,
+                $graphCode = $channel->type === ChannelType::FACEBOOK && $exception instanceof RequestException
+                    ? $exception->response->json('error.code') : null;
+                $observations->mark($channel, match (true) {
+                    in_array($graphCode, [4, 17, 32, 613, 80001], true), $providerStatus === 429 => MetricCollectionStatus::RATE_LIMITED,
+                    in_array($graphCode, [10, 190, 200, 283], true), in_array($providerStatus, [401, 403], true) => MetricCollectionStatus::NO_PERMISSION,
                     default => MetricCollectionStatus::TEMPORARY_ERROR,
                 });
                 $status = self::FAILURE;

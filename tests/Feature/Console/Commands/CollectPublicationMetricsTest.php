@@ -109,3 +109,74 @@ test('фиксирует ограничение платформы отдель�
     assertDatabaseHas('channel_metric_syncs', ['channel_id' => $channel->id, 'status' => 'rate_limited']);
     assertDatabaseCount('clipping_sync_observations', 0);
 });
+
+test('сохраняет дневную статистику Reels выбранной страницы Facebook', function (): void {
+    $project = Project::factory()->create();
+    $channel = Channel::factory()->for($project)->create([
+        'type' => ChannelType::FACEBOOK,
+        'external_account' => '42',
+        'credentials' => ['channel_id' => '42', 'access_token' => 'page-token', 'granted_scopes' => ['read_insights', 'pages_manage_engagement']],
+    ]);
+    $prompt = Prompt::factory()->for($project)->create();
+    $post = Post::factory()->for($prompt)->for($channel)->create(['external_id' => '123', 'url' => null]);
+    Post::factory()->for($prompt)->for($channel)->create(['url' => 'https://www.facebook.com/reel/124/']);
+    Http::preventStrayRequests();
+    Http::fake([
+        '*/123?*' => Http::response(['id' => '123', 'from' => ['id' => '42'], 'likes' => ['summary' => ['total_count' => 0]]]),
+        '*/124?*' => Http::response(['id' => '124', 'from' => ['id' => '99']]),
+        '*/123/video_insights?*' => Http::response(['data' => [
+            ['name' => 'fb_reels_total_plays', 'values' => [['value' => 27]]],
+            ['name' => 'post_video_social_actions', 'values' => [['value' => ['SHARE' => 3, 'COMMENT' => 2]]]],
+            ['name' => 'post_video_avg_time_watched', 'values' => [['value' => 4500]]],
+            ['name' => 'post_video_view_time', 'values' => [['value' => 90000]]],
+            ['name' => 'post_impressions_unique', 'values' => [['value' => 21]]],
+        ]]),
+    ]);
+
+    consoleCommand('publications:metrics')->assertSuccessful();
+    consoleCommand('publications:metrics')->assertSuccessful();
+
+    $observation = PublicationObservation::query()->sole();
+    expect($observation->post_id)->toBe($post->id)
+        ->and($observation->metrics)->toEqual([
+            'views' => 27, 'likes' => 0, 'comments' => 2, 'shares' => 3, 'reach' => 21,
+            'averageViewDuration' => 4.5, 'estimatedMinutesWatched' => 1.5,
+        ]);
+    assertDatabaseHas('publication_metric_identities', ['platform' => 'facebook', 'account' => '42', 'media_id' => '123']);
+    assertDatabaseHas('channel_metric_syncs', ['channel_id' => $channel->id, 'status' => 'collected']);
+    actingAs($project->owner);
+    get(route('dashboard.analytics', ['platform' => 'facebook', 'channel' => $channel->id]))
+        ->assertInertia(fn(Assert $page): Assert => $page->where('analytics.publications.0.snapshots.' . now('UTC')->toDateString(), 27));
+    Http::assertSentCount(6);
+});
+
+test('читает доступные счётчики Facebook со старыми правами страницы', function (): void {
+    $project = Project::factory()->create();
+    $channel = Channel::factory()->for($project)->create(['type' => ChannelType::FACEBOOK,
+        'credentials' => ['channel_id' => '42', 'access_token' => 'page-token', 'granted_scopes' => ['pages_read_engagement']]]);
+    Post::factory()->for(Prompt::factory()->for($project))->for($channel)->create(['url' => 'https://www.facebook.com/reel/123/']);
+    Http::fake(['*/123?*' => Http::response(['id' => '123', 'from' => ['id' => '42'], 'comments' => ['summary' => ['total_count' => 0]]])]);
+
+    consoleCommand('publications:metrics')->assertSuccessful();
+
+    expect(PublicationObservation::query()->sole()->metrics)->toBe(['comments' => 0]);
+    Http::assertSentCount(1);
+});
+
+test('сохраняет базовые метрики при отказе Facebook Insights', function (int $code, string $status): void {
+    $project = Project::factory()->create();
+    $channel = Channel::factory()->for($project)->create([
+        'type' => ChannelType::FACEBOOK,
+        'credentials' => ['channel_id' => '42', 'access_token' => 'token', 'granted_scopes' => ['read_insights', 'pages_manage_engagement']],
+    ]);
+    Post::factory()->for(Prompt::factory()->for($project))->for($channel)->create(['external_id' => '123']);
+    Http::fake([
+        '*/123?*' => Http::response(['id' => '123', 'from' => ['id' => '42'], 'likes' => ['summary' => ['total_count' => 5]]]),
+        '*/123/video_insights?*' => Http::response(['error' => ['code' => $code]], 400),
+    ]);
+
+    consoleCommand('publications:metrics')->assertFailed();
+
+    expect(PublicationObservation::query()->sole()->metrics)->toBe(['likes' => 5]);
+    assertDatabaseHas('channel_metric_syncs', ['channel_id' => $channel->id, 'status' => $status]);
+})->with([[200, 'no_permission'], [80001, 'rate_limited']]);

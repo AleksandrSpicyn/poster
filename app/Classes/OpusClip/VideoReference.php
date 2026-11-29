@@ -27,6 +27,11 @@ final class VideoReference
         $host = strtolower((string) parse_url($url, PHP_URL_HOST));
         $path = (string) parse_url($url, PHP_URL_PATH);
 
+        if ($type === ChannelType::FACEBOOK && in_array($host, ['facebook.com', 'www.facebook.com', 'm.facebook.com'], true)
+            && preg_match('~^/(?:reel|[^/]+/videos)/([0-9]{1,64})/?$~D', $path, $match)) {
+            return $match[1];
+        }
+
         if ($type === ChannelType::TIKTOK && in_array($host, [
             'www.tiktok.com',
             'tiktok.com',

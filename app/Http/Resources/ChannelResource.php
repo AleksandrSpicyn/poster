@@ -55,6 +55,8 @@ class ChannelResource extends JsonResource
             'https://www.googleapis.com/auth/yt-analytics.readonly' => 'Чтение отчётов',
             'pages_show_list' => 'Список страниц',
             'pages_read_engagement' => 'Чтение страницы',
+            'pages_manage_engagement' => 'Управление взаимодействиями страницы',
+            'read_insights' => 'Чтение статистики страницы',
             'pages_manage_posts' => 'Публикация на странице',
             'instagram_business_basic' => 'Чтение профиля',
             'instagram_business_content_publish' => 'Публикация',
