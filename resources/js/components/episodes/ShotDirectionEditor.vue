@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import type { SharedData } from '@/types';
 import type { EpisodeWorkspaceProps, ScreenplayShot } from '@/types/episodes';
@@ -23,6 +23,21 @@ const references = computed(() => [
             .map((image) => ({ id: image.id, url: image.url, label: [person.character_name, image.label].filter(Boolean).join(' · ') })),
     ),
 ]);
+const videoOnly = computed({
+    get: () => shot.value.direction?.video_only_reference_ids ?? [],
+    set: (ids: number[]) => {
+        if (shot.value.direction) shot.value.direction.video_only_reference_ids = ids;
+    },
+});
+watch(
+    () => [shot.value.direction?.use_video_references, ...(shot.value.direction?.reference_ids ?? [])],
+    () => {
+        const direction = shot.value.direction;
+        if (direction && videoOnly.value.length) {
+            videoOnly.value = direction.use_video_references ? videoOnly.value.filter((id) => direction.reference_ids.includes(id)) : [];
+        }
+    },
+);
 </script>
 <template>
     <div class="grid gap-3">
@@ -34,6 +49,15 @@ const references = computed(() => [
             >Настроить кадр</Button
         >
         <div v-else class="grid gap-3 py-2">
+            <label class="grid gap-2"
+                >Первый кадр
+                <textarea
+                    v-model="shot.direction.opening_frame"
+                    maxlength="3000"
+                    class="block w-full rounded border p-2"
+                    placeholder="Кто уже виден, где стоит камера и что находится в руках до начала действия"
+                />
+            </label>
             <label class="grid gap-2"
                 >Постановка и звук <textarea v-model="shot.direction.notes" maxlength="3000" class="block w-full rounded border p-2" />
             </label>
@@ -74,6 +98,12 @@ const references = computed(() => [
                         <span class="min-w-0 text-sm wrap-anywhere">{{ image.label }}</span></label
                     >
                 </div>
+                <fieldset v-if="shot.direction.use_video_references && shot.direction.reference_ids.length" class="mt-3 grid gap-2">
+                    <legend>Только в видео, после первого кадра</legend>
+                    <label v-for="image in references.filter((item) => shot.direction?.reference_ids.includes(item.id))" :key="image.id">
+                        <input v-model="videoOnly" type="checkbox" :value="image.id" /> {{ image.label }}
+                    </label>
+                </fieldset>
             </fieldset>
         </div>
     </div>

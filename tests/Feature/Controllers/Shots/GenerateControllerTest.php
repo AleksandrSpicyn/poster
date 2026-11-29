@@ -118,6 +118,47 @@ test('дубль получает локальную цель и финал то
     Http::assertNothingSent();
 })->with(['промежуточный план' => [1, false], 'последний план' => [2, true]]);
 
+test('Flash разделяет первый кадр и последующие события', function (bool $invalid): void {
+    config(['services.video.provider' => 'seedance', 'services.seedance.model' => 'dreamina-seedance-2-5-flash-261115', 'services.seedance.resolution' => '480p']);
+    Storage::fake('local');
+    $context = episodeHttpFixture();
+    $character = $context['revision']->characterRevisions()->firstOrFail();
+    $portrait = serialReferenceMedia($character);
+    $series = $context['episode']->series()->firstOrFail();
+    $ending = $series->addMedia(base_path('tests/Fixtures/landscape.png'))
+        ->preservingOriginal()
+        ->withCustomProperties(['kind' => 'ensemble', 'checksum' => hash_file('sha256', base_path('tests/Fixtures/landscape.png'))])
+        ->toMediaCollection(Series::ASSETS, 'local');
+    $context['scene']->update(['objective' => 'The ferry lands.', 'expected_final_state' => ['description' => 'The ferry lands.']]);
+    Shot::factory()->for($context['scene'])->create(['position' => 2]);
+    $openingId = $invalid ? $ending->id : $portrait->id;
+    $context['shot']->update(['action' => 'Turn toward the water.', 'camera' => ['direction' => [
+        'visible_character_ids' => [$character->character_id], 'reference_ids' => [$ending->id, $portrait->id],
+        'use_video_references' => true, 'video_only_reference_ids' => [$ending->id],
+        'opening_frame' => "An empty pier with the witness from @Image 3 (ref #{$openingId}).",
+    ]]]);
+    Bus::fake();
+
+    $response = actingAs($context['user'])->postJson(route('shots.generate', $context['params']), ['request_key' => 'separate-opening', 'new_take' => false]);
+
+    if ($invalid) {
+        $response->assertUnprocessable();
+        Bus::assertNothingDispatched();
+
+        return;
+    }
+
+    $response->assertRedirect();
+    $snapshot = $context['shot']->prompts()->sole()->input_snapshot;
+    expect(data_get($snapshot, 'image_prompt'))->toContain('An empty pier with the witness from Image 1.');
+    expect(data_get($snapshot, 'image_prompt'))->not->toContain('The ferry lands.', 'Turn toward the water.');
+    expect(data_get($snapshot, 'reference_media_ids'))->toBe([$portrait->id]);
+    expect(data_get($snapshot, 'video_references.*.media_id'))->toBe([$ending->id, $portrait->id]);
+    expect(data_get($snapshot, 'video_prompt'))->toContain('Turn toward the water.');
+    expect(data_get($snapshot, 'video_prompt'))->not->toContain('The ferry lands.');
+    Http::assertNothingSent();
+})->with([false, true]);
+
 test('видео из материалов нельзя передать как изображение кадра', function (): void {
     Storage::fake('local');
     $context = episodeHttpFixture();

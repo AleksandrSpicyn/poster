@@ -40,6 +40,7 @@ final readonly class EpisodeShotRules
         foreach ($script->scenes as $scenePosition => $scene) {
             foreach ($scene->shots as $shotPosition => $shot) {
                 $direction = $shot->direction;
+                $direction?->validateVideoOnlyReferences();
 
                 if ($direction !== null && array_diff($direction->visible_character_ids ?? [], $characterIds->all()) !== []) {
                     throw ValidationException::withMessages(['script.scenes' => 'Выберите участников кадра из состава эпизода.']);

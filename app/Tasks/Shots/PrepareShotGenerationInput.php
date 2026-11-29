@@ -48,6 +48,7 @@ readonly class PrepareShotGenerationInput
         $sourceAssemblyId = $continuation->sourceAssemblyId;
 
         $direction = $shot->direction();
+        $direction?->validateVideoOnlyReferences();
         $visible = $direction?->visible_character_ids;
         $visualCast = $visible === null ? collect($characters) : collect($characters)->whereIn('character_id', $visible);
         $primaryReferences = $visualCast->map(fn(PinnedCharacterData $character): int => $character->references[0]->media_id)->all();
@@ -187,6 +188,7 @@ readonly class PrepareShotGenerationInput
         }
 
         $camera = json_encode($cameraSettings, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $shotSetting = $setting;
         $sceneNotes = $revision->context_snapshot['scene_notes'] ?? null;
 
         if (is_string($sceneNotes) && $sceneNotes !== '') {
@@ -277,13 +279,16 @@ readonly class PrepareShotGenerationInput
             $sound .= ' Use Image 1 as the opening composition. Use these samples for speaker timbre only. Do not repeat the sample words or background sounds. ' . implode(' ', $voiceDirections);
         }
 
+        $style = is_string($series->specification['visual_style'] ?? null) ? $series->specification['visual_style'] : '';
+        $sceneContext = $seedance25
+            ? ($shot->position === 1 ? "Scene opening state: $initialState" : 'Use the physical state at the start of this shot.')
+            : "Scene objective: {$scene->objective}\nScene opening state: $initialState";
         $imagePrompt = <<<TEXT
 Create the opening frame of this scripted shot using the supplied character references.
 Series world, style and constraints (not additional events to depict): $specification
 Pinned character appearance and voice versions: $characterPrompt
 Scene setting: $setting
-Scene objective: {$scene->objective}
-Scene opening state: $initialState
+$sceneContext
 Camera: $camera
 Shot direction (depict its opening instant only): $imageNotes
 Action to start, not its completed outcome: $imageAction
@@ -291,14 +296,39 @@ Stage only the first instant of this action with the composition, relationships 
 Use the series visual style, including animation when specified. Keep each referenced character recognisable. Character references define identity, not a requirement to repeat their pose, background or previous activity. Preserve the number and attachment of permanent accessories unless a change is explicitly required at this instant; do not accidentally turn a worn detail into a second loose prop. Include only props and characters needed by this shot, without adding activities from the series premise or personality description. Output one portrait 9:16 frame, with no text, captions, logos or watermark.
 TEXT;
 
+        $authoredOpening = trim($direction->opening_frame ?? '');
+
+        if ($authoredOpening !== '') {
+            $videoOnly = $direction->video_only_reference_ids ?? [];
+            $referenceMediaIds = array_values(array_diff($referenceMediaIds, $videoOnly));
+            $sourceReferencePosition = $sourceReferencePosition === null ? null : count($referenceMediaIds);
+            $openingSlots = [];
+
+            foreach ($referenceMediaIds as $index => $id) {
+                $openingSlots['Image'][$id] = ['number' => $index + 1, 'label' => 'Image ' . ($index + 1)];
+            }
+
+            $opening = $this->resolveReferences($authoredOpening, $openingSlots, false);
+            $imagePrompt = "Create one vertical 9:16 opening frame. $opening\nSetting: $shotSetting\nVisual style: $style\nUse the supplied references for the specified identities and geography. Leave the frame free of captions and watermarks.";
+        }
+
         if ($seedance25) {
-            $style = is_string($series->specification['visual_style'] ?? null) ? $series->specification['visual_style'] : '';
+            if ($authoredOpening !== '' && $videoReferences !== [] && $visible !== null) {
+                $characterPrompt = collect($characters)->map(static function (PinnedCharacterData $person) use ($visible): string {
+                    $role = in_array($person->character_id, $visible, true) ? 'on screen' : 'voice only';
+                    $voice = $person->voice_sample === null ? ($person->voice['description'] ?? '') : '';
+
+                    return trim($person->name . ' (' . $role . ') ' . (is_string($voice) ? $voice : ''));
+                })->implode(', ');
+            }
+
+            $videoSetting = $authoredOpening === '' ? $setting : $shotSetting;
             $rules = is_string($series->specification['narrative_rules'] ?? null) ? $series->specification['narrative_rules'] : '';
             $videoPrompt = <<<TEXT
 $duration seconds. $videoAction
-Setting: $setting
-Scene intent: {$scene->objective}
-Starting state: $initialState. Follow the supplied opening composition where it differs.
+Setting: $videoSetting
+$sceneContext
+Follow the supplied opening composition.
 Style: $style
 Camera: $camera
 $finalState

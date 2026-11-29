@@ -132,6 +132,8 @@ interface ShotDirection {
     visible_character_ids: number[] | null;
     reference_ids: number[];
     use_video_references?: boolean;
+    video_only_reference_ids?: number[];
+    opening_frame?: string | null;
     review_frame: boolean;
     cues: ShotCue[];
 }
