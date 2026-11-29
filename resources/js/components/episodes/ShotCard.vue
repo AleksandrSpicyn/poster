@@ -39,6 +39,7 @@ const savedTakes = computed(() =>
 );
 const viewedId = ref<number>();
 const take = computed(() => orderedTakes.value.find((t) => t.id === viewedId.value) ?? preferredTake(orderedTakes.value));
+const rejectedInputs = computed(() => take.value?.operations.flatMap((operation) => operation.rejected_inputs ?? []) ?? []);
 const video = computed(() => take.value?.media.find((m) => m.collection === 'shot-video'));
 const image = computed(() => take.value?.media.find((m) => m.collection === 'shot-image'));
 const heading = computed(
@@ -72,6 +73,12 @@ function stop(prompt: number) {
                 </div>
                 <span class="text-muted-foreground text-xs" role="status">{{ takeStatus(take) }}</span>
             </header>
+            <div v-if="rejectedInputs.length" role="alert" class="border-destructive/40 rounded-lg border p-3 text-sm">
+                <strong>Seedance отклонил вложения дубля {{ take?.take_number }}</strong>
+                <ul class="mt-1 list-disc ps-5">
+                    <li v-for="label in rejectedInputs" :key="label">{{ label }}</li>
+                </ul>
+            </div>
             <EpisodePreview
                 v-if="video"
                 :key="video.id"
@@ -143,13 +150,17 @@ function stop(prompt: number) {
                 <details v-if="take.inputs?.prompt || take.operations.length" class="w-full text-sm">
                     <summary>Что передаётся в генерацию</summary>
                     <ul class="text-muted-foreground my-2">
-                        <li v-for="operation in take.operations" :key="operation.id">{{ operation.stage_label }} · {{ operation.status_label }}</li>
+                        <li v-for="operation in take.operations" :key="operation.id">
+                            {{ operation.stage_label }} · {{ operation.status_label
+                            }}<span v-if="operation.error_code"> · {{ operation.error_code }}</span>
+                        </li>
                     </ul>
                     <template v-if="take.inputs?.prompt"
                         ><p>
                             {{ take.inputs.model }} · {{ take.inputs.duration }} с · изображения первого кадра:
                             {{ take.inputs.images.join(', ') || 'продолжение' }}
                         </p>
+                        <p v-if="take.inputs.video_images.length">Дополнительные изображения для видео · {{ take.inputs.video_images.join(', ') }}</p>
                         <p v-for="speaker in take.inputs.speakers" :key="speaker.name">
                             {{ speaker.name }} · {{ speaker.sample ? 'образец №' + speaker.sample : 'описание' }}
                         </p>

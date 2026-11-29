@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Episodes;
 
+use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\Episodes\EpisodeScriptData;
 use App\Models\CharacterRevision;
 use App\Models\Episode;
@@ -15,7 +16,7 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 readonly class ReadSeasonScreenplay
 {
-    public function __construct(private CharacterRevisionRepository $revisions) {}
+    public function __construct(private CharacterRevisionRepository $revisions, private VideoGeneratorFactory $generators) {}
 
     public function run(Episode $episode, Media $asset): EpisodeScriptData
     {
@@ -37,6 +38,7 @@ readonly class ReadSeasonScreenplay
             throw ValidationException::withMessages(['season' => 'В плане отсутствует сценарий этой серии.']);
         }
 
+        $availableSlots = $this->generators->make($this->generators->primary())->capabilities()->maxReferenceImages;
         $cast = [];
         $available = $this->revisions->approvedForSeason($episode->series_id);
 
@@ -88,7 +90,11 @@ readonly class ReadSeasonScreenplay
                     }
 
                     $direction = $shot['direction'] ?? [];
-                    $shot['direction'] = [...$direction, 'visible_character_ids' => $visible];
+                    $shot['direction'] = [
+                        ...$direction,
+                        'visible_character_ids' => $visible,
+                        'use_video_references' => $direction['use_video_references'] ?? ($availableSlots > 1 && ($visible !== [] || ! empty($direction['reference_ids']))),
+                    ];
                 }
 
                 $scene['shots'][$shotIndex] = $shot;

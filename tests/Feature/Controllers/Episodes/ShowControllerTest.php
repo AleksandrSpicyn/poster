@@ -15,6 +15,7 @@ use App\Models\PublicationRequest;
 use App\Models\Series;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 
 use function Pest\Laravel\actingAs;
@@ -210,3 +211,47 @@ test('история хранит заявки одного канала по в
             ->where('publications.1.created_at', $createdAt->toISOString())
             ->where('publications.2.id', $requestIds[2]));
 });
+
+test('показывает приватный ролик прежней версии после смены сценария', function (): void {
+    Storage::fake('local');
+    $context = episodeHttpFixture();
+    $episode = $context['episode'];
+    $take = Prompt::factory()->for($context['shot'])->create(['project_id' => $episode->series()->firstOrFail()->project_id, 'generated' => true]);
+    $media = $take->addMediaFromString('ready video')->usingFileName('ready.mp4')->toMediaCollection(Prompt::SHOT_VIDEO, 'local');
+    $next = EpisodeRevision::factory()->for($episode)->create(['number' => $context['revision']->number + 1]);
+    $episode->update(['current_revision_id' => $next->id]);
+
+    actingAs($context['user'])
+        ->get(route('episodes.show', ['series' => $episode->series_id, 'episode' => $episode]))
+        ->assertInertia(fn(Assert $page): Assert => $page
+            ->missing('previousTakes')
+            ->reloadOnly('previousTakes', fn(Assert $partial): Assert => $partial
+                ->has('previousTakes.items', 1)
+                ->where('previousTakes.items.0.id', $take->id)
+                ->where('previousTakes.items.0.url', route('episodes.media.preview', ['media' => $media->id]))));
+});
+
+test('карточка дубля показывает отклонённые вложения Seedance по фактическому порядку', function (string $code, array $expected): void {
+    $context = episodeHttpFixture();
+    $episode = $context['episode'];
+    $take = Prompt::factory()->for($context['shot'])->create(['project_id' => $episode->series()->firstOrFail()->project_id]);
+    $take->generationOperations()->create([
+        'stage' => GenerationOperationStage::VIDEO, 'status' => GenerationOperationStatus::FAILED, 'error_code' => $code,
+        'request_key' => 'display-rejection', 'idempotency_key' => hash('sha256', 'display-rejection'),
+        'request_snapshot' => ['video' => ['provider' => 'seedance'], 'video_references' => [['label' => 'Часы', 'media_id' => 31]],
+            'characters' => [['name' => 'Свидетель'], ['name' => 'Анна', 'voice_sample' => ['media_id' => 45]]]],
+        'result_snapshot' => ['image_media_id' => 12, 'approved_frame_id' => 24],
+    ]);
+
+    actingAs($context['user'])
+        ->get(route('episodes.show', ['series' => $episode->series_id, 'episode' => $episode]))
+        ->assertOk()
+        ->assertInertia(fn(Assert $page): Assert => $page->where('episode.current_revision.scenes.0.shots.0.takes.0.operations.0.rejected_inputs', $expected));
+})->with([
+    ['HTTP 400 InvalidParameter content[1], content[2], content[3]', ['Стартовый кадр №24', 'Изображение «Часы» №31', 'Образец голоса «Анна» №45']],
+    ['InputAudioSensitiveContentDetected content[3]', ['Образец голоса «Анна» №45']],
+    ['InputImageSensitiveContentDetected.PrivacyInformation', ['Изображение. Провайдер не указал файл.']],
+    ['InputAudioSensitiveContentDetected', ['Образец голоса. Провайдер не указал файл.']],
+    ['OutputAudioSensitiveContentDetected.PolicyViolation', []],
+    ['HTTP 503', []],
+]);

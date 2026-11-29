@@ -15,8 +15,10 @@ use App\Http\Resources\ProjectResource;
 use App\Http\Resources\PublicationRequestResource;
 use App\Http\Resources\SeriesResource;
 use App\Models\Episode;
+use App\Models\Prompt;
 use App\Models\Series;
 use Illuminate\Support\Str;
+use Inertia\Inertia;
 use Inertia\Response;
 
 class ShowController
@@ -45,6 +47,22 @@ class ShowController
         return inertia('Episodes/Show', [
             'series' => fn(): array => SeriesResource::make($details()->episode->series)->resolve(),
             'project' => fn(): array => ProjectResource::make($details()->episode->series?->project)->resolve(),
+            'previousTakes' => Inertia::optional(function () use ($action, $episode, $series): array {
+                $page = $action->previousTakes($episode, $series->project_id);
+
+                return [
+                    'items' => $page->getCollection()->map(static fn(Prompt $take): array => [
+                        'id' => $take->id,
+                        'revision' => $take->shot?->scene?->episodeRevision?->number,
+                        'scene' => $take->shot?->scene?->position,
+                        'shot' => $take->shot?->position,
+                        'take' => $take->take_number,
+                        'url' => route('episodes.media.preview', ['media' => $take->media->firstOrFail()->id]),
+                    ])->values()->all(),
+                    'next' => $page->nextPageUrl(),
+                    'previous' => $page->previousPageUrl(),
+                ];
+            }),
             'episode' => fn(): array => EpisodeResource::make($details()->episode)->resolve(),
             'characters' => fn(): array => CharacterRevisionResource::collection($details()->characters)->resolve(),
             'assemblies' => fn(): array => EpisodeAssemblyResource::collection($details()->assemblies)->resolve(),

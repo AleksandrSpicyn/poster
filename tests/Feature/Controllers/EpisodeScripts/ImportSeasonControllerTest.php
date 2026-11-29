@@ -36,6 +36,7 @@ test('импорт сезона закрепляет говорящего и в�
     foreach ($saved->scenes()->firstOrFail()->shots as $plan) {
         expect($plan->direction()?->notes)->toBe('Слышен звон.')
             ->and($plan->direction()?->visible_character_ids)->toBe([$revision->character_id])
+            ->and($plan->direction()?->use_video_references)->toBeTrue()
             ->and($plan->dialogue[0]['start_ms'])->toBe(250);
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
+use App\Data\Shots\PinnedReferenceData;
 use App\Data\Shots\ShotContinuationData;
 use App\Enums\AssemblyStatus;
 use App\Enums\SeriesOutputMode;
@@ -28,9 +29,34 @@ readonly class PrepareShotContinuation
         $episode = $revision->episode ?? throw new RuntimeException('Shot episode is missing.');
         $series = $episode->series ?? throw new RuntimeException('Shot series is missing.');
         $sourceMediaId = null;
+        $lastFrame = null;
+        $trimEndMs = null;
         $sourceChecksum = null;
         $sourcePromptId ??= $shot->source_prompt_id;
         $sourceAssemblyId = $shot->source_assembly_id ?? $revision->source_assembly_id;
+
+        $accepted = $episode->accepted_assembly_id !== null && $shot->transition_mode !== TransitionMode::NEW_SCENE
+            ? $this->assemblies->forContinuation($episode->accepted_assembly_id) : null;
+        $selection = $accepted?->episode_revision_id === $revision->id && $accepted->status === AssemblyStatus::ACCEPTED
+            ? array_column($accepted->selection(), null, 'shot_id') : [];
+
+        if ($sourcePromptId === null && $shot->source_assembly_id === null && $shot->transition_mode !== TransitionMode::NEW_SCENE) {
+            $previous = $scene->shots->where('position', '<', $shot->position)->sortByDesc('position')->first();
+
+            if ($previous !== null) {
+                $sourceAssemblyId = null;
+                $sourcePromptId = $selection[$previous->id]['prompt_id'] ?? null;
+
+                if ($sourcePromptId === null) {
+                    $ready = $this->prompts->readyContinuationTakes($previous, $series->project_id);
+
+                    if ($ready->count() > 1) {
+                        throw ValidationException::withMessages(['source_prompt_id' => 'У предыдущего кадра несколько готовых дублей. Выберите источник продолжения.']);
+                    }
+                    $sourcePromptId = $ready->first()?->id;
+                }
+            }
+        }
 
         if ($shot->transition_mode !== TransitionMode::NEW_SCENE) {
             $media = null;
@@ -40,18 +66,34 @@ readonly class PrepareShotContinuation
                 $sourceShot = $source->shot;
                 $sourceScene = $sourceShot?->scene;
 
-                if (! $source->generated || $sourceShot === null || $sourceScene === null
+                if (! $source->generated || $source->project_id !== $series->project_id || $sourceShot === null || $sourceScene === null
                     || $sourceScene->episodeRevision?->episode_id !== $episode->id
                     || $sourceScene->position > $scene->position
                     || ($sourceScene->position === $scene->position && $sourceShot->position >= $shot->position)) {
                     throw ValidationException::withMessages(['source_prompt_id' => 'Select a ready take from an earlier shot of this episode.']);
                 }
 
-                if ($shot->transition_mode === TransitionMode::CONTINUE_SCENE && $sourceScene->is_closed) {
+                if ($shot->transition_mode === TransitionMode::CONTINUE_SCENE && $sourceScene->id !== $scene->id && $sourceScene->is_closed) {
                     throw ValidationException::withMessages(['source_prompt_id' => 'The preceding scene is closed. Use a new scene or revise its closure explicitly.']);
                 }
 
+                $clip = $selection[$sourceShot->id] ?? null;
+
+                if ($clip !== null && $clip['prompt_id'] === $sourcePromptId && $clip['trim_end_ms'] < $sourceShot->duration_ms && ($shot->source_anchor['time_ms'] ?? 0) === 0) {
+                    $trimEndMs = $clip['trim_end_ms'];
+                }
+
                 $media = $source->getFirstMedia(Prompt::SHOT_VIDEO);
+                $native = $source->getFirstMedia(Prompt::SHOT_LAST_FRAME);
+
+                if ($media instanceof Media && $native instanceof Media && $trimEndMs === null && ($shot->source_anchor['time_ms'] ?? 0) === 0) {
+                    $checksum = $native->getCustomProperty('checksum');
+
+                    if ($native->disk !== 'local' || ! is_string($checksum) || ! is_file($native->getPath()) || hash_file('sha256', $native->getPath()) !== $checksum) {
+                        throw ValidationException::withMessages(['source' => 'Финальный кадр исходного дубля изменился.']);
+                    }
+                    $lastFrame = new PinnedReferenceData($native->id, $checksum);
+                }
             } elseif ($sourceAssemblyId !== null) {
                 $source = $this->assemblies->forContinuation($sourceAssemblyId);
 
@@ -82,6 +124,6 @@ readonly class PrepareShotContinuation
             }
         }
 
-        return new ShotContinuationData($sourceMediaId, $sourceChecksum, $sourcePromptId, $sourceAssemblyId);
+        return new ShotContinuationData($sourceMediaId, $sourceChecksum, $sourcePromptId, $sourceAssemblyId, $lastFrame, $trimEndMs);
     }
 }

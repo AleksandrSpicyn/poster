@@ -86,6 +86,8 @@ class SaveEpisodeAssembly
             $hasTimedDialogue = collect($shot->dialogue)->contains(fn(array $line): bool => isset($line['start_ms']));
             $requiresAudioReview = $requiresAudioReview || $hasVoiceSample || $hasTimedDialogue || ($direction !== null && ($shot->dialogue !== [] || collect($direction->cues)->contains('kind', ShotCueKind::SOUND)));
 
+            $requiresDialogue = collect($shot->dialogue)->contains(fn(array $line): bool => ($line['start_ms'] ?? 0) >= $selection->trim_start_ms
+                && ($line['end_ms'] ?? $shot->duration_ms) <= $end);
             $selectedMedia[] = $media->id;
             $manifestShots[] = [
                 'shot_id' => $shot->id,
@@ -100,6 +102,7 @@ class SaveEpisodeAssembly
                     'assets' => $prompt->input_snapshot['series_assets'] ?? [],
                     'series_id' => $series->id,
                 ]),
+                ...($requiresDialogue ? ['requires_dialogue' => true] : []),
                 'mute_audio' => data_get($prompt->input_snapshot, 'audio_mode') === SeriesAudioMode::SILENT->value,
             ];
         }

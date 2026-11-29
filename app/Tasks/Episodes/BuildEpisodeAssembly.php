@@ -118,6 +118,10 @@ readonly class BuildEpisodeAssembly
             throw new RuntimeException('A trim exceeds the actual duration of a selected take.');
         }
 
+        if ($shot->requiresDialogue && ! $probe->hasAudio && ! $shot->muteAudio) {
+            throw new RuntimeException('У дубля с запланированной репликой отсутствует звуковая дорожка.');
+        }
+
         $useAudio = $probe->hasAudio && ! $shot->muteAudio;
         $audioInput = $useAudio ? [] : [
             '-f',
@@ -138,10 +142,16 @@ readonly class BuildEpisodeAssembly
             $audioFilter = 'atrim=start=' . $offset . ',asetpts=PTS-STARTPTS,' . $audioFilter;
         }
 
+        $checkLevel = $shot->requiresDialogue && $useAudio;
+
+        if ($checkLevel) {
+            $audioFilter .= ',atrim=duration=' . $this->seconds($shot->durationMs) . ',astats=measure_perchannel=none:measure_overall=Peak_level';
+        }
         $command = [
             'ffmpeg',
+            '-nostats',
             '-v',
-            'error',
+            $checkLevel ? 'info' : 'error',
             '-nostdin',
             '-y',
             '-protocol_whitelist',
@@ -187,6 +197,10 @@ readonly class BuildEpisodeAssembly
 
         if (! $result->successful() || ! is_file($output)) {
             throw new RuntimeException('Could not normalize a selected take.');
+        }
+
+        if ($checkLevel && ! preg_match('/Peak level dB: [+-]?\d+(?:\.\d+)?/', $result->errorOutput())) {
+            throw new RuntimeException('В отрезке с запланированной репликой звуковая дорожка пуста.');
         }
     }
 

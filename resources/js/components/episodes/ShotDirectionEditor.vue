@@ -43,7 +43,11 @@ function time(event: Event): number | null {
                 >
             </div>
             <fieldset>
-                <legend>Изображения для первого кадра</legend>
+                <legend>Визуальные референсы</legend>
+                <label class="block"
+                    ><input v-model="shot.direction.use_video_references" type="checkbox" /> Передать выбранные изображения также в генерацию
+                    видео</label
+                >
                 <label v-for="asset in page.props.series.assets?.filter((a) => a.format === 'image')" :key="asset.id" class="mr-3"
                     ><input v-model="shot.direction.reference_ids" type="checkbox" :value="asset.id" /> {{ asset.label }}</label
                 >

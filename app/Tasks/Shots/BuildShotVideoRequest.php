@@ -5,25 +5,29 @@ declare(strict_types=1);
 namespace App\Tasks\Shots;
 
 use App\Classes\Billing\PilotShotQuote;
+use App\Classes\Generators\VideoGenerator\Seedance\ReferenceImage;
 use App\Classes\Generators\VoiceSample;
 use App\Data\AudioReferenceData;
 use App\Data\VideoCapabilitiesData;
 use App\Data\VideoGenerationRequestData;
 use App\Enums\VideoInputMode;
+use App\Enums\VideoProvider;
 use App\Models\CharacterRevision;
 use App\Models\GenerationOperation;
 use App\Models\Prompt;
 use App\Models\Series;
+use App\Repositories\GenerationOperationRepository;
 use App\Repositories\GenerationReservationRepository;
 use App\Repositories\MediaRepository;
 use App\Repositories\PromptRepository;
 use App\Support\Integrations\Payload;
+use DomainException;
 use Illuminate\Support\Facades\File;
 use RuntimeException;
 
 class BuildShotVideoRequest
 {
-    public function __construct(private readonly PromptRepository $prompts, private readonly GenerationReservationRepository $usage, private readonly MediaRepository $media) {}
+    public function __construct(private readonly PromptRepository $prompts, private readonly GenerationReservationRepository $usage, private readonly MediaRepository $media, private readonly GenerationOperationRepository $operations) {}
 
     public function run(GenerationOperation $operation, VideoCapabilitiesData $capabilities): VideoGenerationRequestData
     {
@@ -53,6 +57,14 @@ class BuildShotVideoRequest
         }
 
         $frame = File::get($image->getPath());
+        $seriesId = $operation->request_snapshot['series_id'] ?? null;
+        $rejected = is_int($seriesId) ? $this->operations->rejectedImageHashes($seriesId, Payload::string($configuration['model'] ?? null, 'model')) : [];
+        $pins = $operation->request_snapshot['video_references'] ?? [];
+        $hashes = array_filter(array_column(is_array($pins) ? $pins : [], 'sha256'), is_string(...));
+
+        if (array_intersect($rejected, [hash('sha256', $frame), ...$hashes]) !== []) {
+            throw new DomainException(ReferenceImage::REJECTED);
+        }
 
         if (isset($operation->result_snapshot['frame_approved_at']) && hash('sha256', $frame) !== ($operation->result_snapshot['approved_frame_sha256'] ?? null)) {
             throw new RuntimeException('The approved opening frame changed.');
@@ -63,21 +75,74 @@ class BuildShotVideoRequest
         }
 
         $audio = $this->audioReferences($operation, $capabilities);
-        $imageUrl = 'data:' . ($image->mime_type ?? 'image/png') . ';base64,' . base64_encode($frame);
+        $mime = ($configuration['provider'] ?? null) === VideoProvider::SEEDANCE->value
+            ? ReferenceImage::mime($image->getPath()) : ($image->mime_type ?? 'image/png');
+        $imageUrl = 'data:' . $mime . ';base64,' . base64_encode($frame);
+
+        $images = $this->visualReferences($operation);
+        $hasReferences = $images !== [] || $audio !== [];
 
         return new VideoGenerationRequestData(
             prompt: Payload::string($operation->request_snapshot['video_prompt'] ?? null, 'video_prompt'),
             duration: $configuration['duration'],
             model: Payload::string($configuration['model'] ?? null, 'model'),
-            mode: $audio === [] ? VideoInputMode::FIRST_FRAME : VideoInputMode::REFERENCES,
-            firstFrameUrl: $audio === [] ? $imageUrl : null,
-            referenceImageUrls: $audio === [] ? [] : [$imageUrl],
+            mode: $hasReferences ? VideoInputMode::REFERENCES : VideoInputMode::FIRST_FRAME,
+            firstFrameUrl: $hasReferences ? null : $imageUrl,
+            referenceImageUrls: $hasReferences ? [$imageUrl, ...$images] : [],
             resolution: Payload::string($configuration['resolution'] ?? null, 'resolution'),
             aspectRatio: Payload::string($configuration['aspect_ratio'] ?? null, 'aspect_ratio'),
             returnLastFrame: ($configuration['return_last_frame'] ?? null) === true,
             generateAudio: ($configuration['generate_audio'] ?? null) === true,
             audioReferences: $audio,
         );
+    }
+
+    /** @return list<string> */
+    private function visualReferences(GenerationOperation $operation): array
+    {
+        $pins = $operation->request_snapshot['video_references'] ?? [];
+
+        if (! is_array($pins) || ! array_is_list($pins)) {
+            throw new RuntimeException('Invalid pinned video references.');
+        }
+
+        if ($pins === []) {
+            return [];
+        }
+
+        $pins = array_map(static function (mixed $pin): array {
+            if (! is_array($pin) || ! is_int($pin['media_id'] ?? null) || ! is_string($pin['sha256'] ?? null)
+                || (array_key_exists('revision_id', $pin) && ! is_int($pin['revision_id']))) {
+                throw new RuntimeException('Invalid pinned video reference.');
+            }
+
+            return ['media_id' => $pin['media_id'], 'sha256' => $pin['sha256'], 'revision_id' => $pin['revision_id'] ?? null];
+        }, $pins);
+        $records = $this->media->byIds(array_column($pins, 'media_id'));
+        $images = [];
+
+        foreach ($pins as $pin) {
+            $record = $records->get($pin['media_id']);
+            $character = isset($pin['revision_id']);
+            $owner = $character ? $pin['revision_id'] : $operation->request_snapshot['series_id'];
+
+            if ($record === null || $record->disk !== 'local' || (int) $record->model_id !== $owner
+                || $record->model_type !== ($character ? new CharacterRevision()->getMorphClass() : new Series()->getMorphClass())
+                || $record->collection_name !== ($character ? CharacterRevision::REFERENCES : Series::ASSETS)) {
+                throw new RuntimeException('The pinned video reference is unavailable.');
+            }
+            $path = $record->getPath();
+
+            $mime = ReferenceImage::mime($path);
+            $bytes = File::get($path);
+
+            if (hash('sha256', $bytes) !== $pin['sha256']) {
+                throw new RuntimeException('The pinned video reference changed.');
+            }
+            $images[] = 'data:' . $mime . ';base64,' . base64_encode($bytes);
+        }
+
+        return $images;
     }
 
     /** @return list<AudioReferenceData> */

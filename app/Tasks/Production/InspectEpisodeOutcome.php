@@ -47,9 +47,12 @@ readonly class InspectEpisodeOutcome
         try {
             $count = max(2, min(10, $this->frameCount));
             $frames = [];
+            $sampleTimes = [];
 
             for ($index = 0; $index < $count; $index++) {
-                $time = number_format(max(0, $duration - 100) * $index / ($count - 1) / 1000, 3, '.', '');
+                $timeMs = (int) round(max(0, $duration - 100) * $index / ($count - 1));
+                $sampleTimes[] = $timeMs;
+                $time = number_format($timeMs / 1000, 3, '.', '');
                 $path = $workspace . '/frame-' . $index . '.jpg';
                 $result = Process::timeout(30)->run([
                     'ffmpeg',
@@ -83,10 +86,31 @@ readonly class InspectEpisodeOutcome
 
             $this->assemblies->forStoryInspection($assembly);
             $revision = $assembly->episodeRevision;
+            $shots = $revision?->scenes->flatMap(fn(Scene $scene) => $scene->shots)->keyBy('id');
+            $timelineMs = 0;
+            $sampledShots = [];
+
+            foreach ($assembly->selection() as $clip) {
+                $endMs = $timelineMs + $clip['trim_end_ms'] - $clip['trim_start_ms'];
+                $shot = $shots?->get($clip['shot_id']);
+                $samples = [];
+
+                foreach ($sampleTimes as $index => $sampleMs) {
+                    if ($sampleMs >= $timelineMs && $sampleMs < $endMs) {
+                        $samples[] = ['frame' => $index + 1, 'source_ms' => $clip['trim_start_ms'] + $sampleMs - $timelineMs];
+                    }
+                }
+
+                if ($samples !== [] && $shot !== null) {
+                    $sampledShots[] = ['frames' => $samples, 'action' => $shot->action, 'direction' => $shot->direction()?->notes,
+                        'visible_character_ids' => $shot->direction()?->visible_character_ids];
+                }
+                $timelineMs = $endMs;
+            }
             $input = json_encode([
                 'language' => data_get($revision?->context_snapshot, 'specification.language', 'en'),
                 'characters' => $revision?->characterRevisions->map(fn($character): array => [
-                    'name' => $character->character?->name, 'description' => $character->description,
+                    'character_id' => $character->character_id, 'name' => $character->character?->name, 'description' => $character->description,
                 ]),
                 'planned_episode_for_assessment_only' => [
                     'objective' => $revision?->objective,
@@ -97,6 +121,7 @@ readonly class InspectEpisodeOutcome
                         'has_dialogue' => $scene->shots->contains(fn(Shot $shot): bool => $shot->dialogue !== []),
                     ]),
                 ],
+                'sampled_shot_plans' => $sampledShots,
                 'duration_ms' => $duration,
                 'frame_times' => array_map(fn(Image $image): ?string => $image->name(), $frames),
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
@@ -105,6 +130,8 @@ readonly class InspectEpisodeOutcome
 Inspect the attached chronological frames from the actual finished episode. Write in the supplied language. First record visible changes from the opening through the middle to the ending. confirmed_events and character_state must contain only observed events and the final visible state. Never replace observations with intended screenplay events. Do not invent dialogue, sounds, motives, off-screen events or new identities.
 
 planned_episode_for_assessment_only describes the intended goal and ending, not evidence that they occurred. Use it only to assess whether the visible action delivers the progression and kind of ending required by that scene. Accept a coherent variation on the plan; do not require exact choreography. A scene can develop a relationship, reveal information, hold tension or deliberately leave a conflict open; do not impose a physical gag, resolution of the entire series, or closure of an intentional loop or cliffhanger.
+
+Use sampled_shot_plans to match each frame to its intended action at the indicated source time after montage trims. Check for duplicated or swapped identities, an unintended change of scale or camera position, and whether witnesses stay present through the result when required. Report the frame numbers for a visible contradiction.
 
 Mark usable false for a missing required focal subject, unreadable scene, severe visual corruption, or a result that cannot support reliable story memory. Reject a missing physical consequence or payoff only when the plan requires that visible result and the sampled frames clearly contradict it, such as a repeated gesture in place of the required physical change. A smile or surprised face alone does not resolve a specified physical goal. An unplanned duplicated, disappearing or teleporting plot-critical object that contradicts the plan and breaks observable causal continuity is a generation defect, not a new story mystery. Explicitly intended transformations, disappearance, destruction, consumption, magic or surreal events are valid within the scene's plan. Small visual variations are acceptable.
 

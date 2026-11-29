@@ -41,6 +41,8 @@ readonly class ProduceSeriesMediaSubAction
         $episode = $run->episode ?? throw new RuntimeException('The production episode is unavailable.');
         $revision = $episode->currentRevision ?? throw new RuntimeException('The production screenplay is unavailable.');
         $shots = $revision->scenes->flatMap(fn(Scene $scene) => $scene->shots)->values();
+        $accepted = $episode->acceptedAssembly;
+        $chosen = $accepted?->episode_revision_id === $revision->id ? array_column($accepted->selection(), null, 'shot_id') : [];
         $selections = [];
         $previousPromptId = null;
 
@@ -53,10 +55,12 @@ readonly class ProduceSeriesMediaSubAction
                 return;
             }
 
-            $ready = $shot->prompts->where('generated', true)->sortByDesc('take_number')->first();
+            $takes = $shot->prompts->where('generated', true);
+            $clip = $chosen[$shot->id] ?? null;
+            $ready = $clip !== null ? $takes->firstWhere('id', $clip['prompt_id']) : $takes->sortByDesc('take_number')->first();
 
             if ($ready !== null) {
-                $selections[] = new AssemblyShotData($ready->id, 0, $shot->duration_ms);
+                $selections[] = new AssemblyShotData($ready->id, $clip['trim_start_ms'] ?? 0, $clip['trim_end_ms'] ?? $shot->duration_ms);
                 $previousPromptId = $ready->id;
 
                 continue;
@@ -78,7 +82,7 @@ readonly class ProduceSeriesMediaSubAction
             }
 
             $shot = $this->shotContext->run($shot);
-            $source = $shot->transition_mode === TransitionMode::NEW_SCENE ? null : $previousPromptId;
+            $source = $shot->transition_mode === TransitionMode::NEW_SCENE || $shot->source_assembly_id !== null ? null : ($shot->source_prompt_id ?? $previousPromptId);
             $snapshot = $this->shotInput->run($shot, $actor, $source);
             $take = $this->createTake->run($shot, $snapshot, 'production-' . $run->id . '-shot-' . $shot->id, false, $run);
             $operation = $take->generationOperations->first(fn(GenerationOperation $operation): bool => $operation->stage === GenerationOperationStage::IMAGE && $operation->status === GenerationOperationStatus::PLANNED);

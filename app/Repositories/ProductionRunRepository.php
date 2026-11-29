@@ -36,6 +36,7 @@ readonly class ProductionRunRepository extends EloquentRepository
             'series.characters.currentRevision.media',
             'series.characters.revisions' => fn($query) => $query->with('media')->orderByDesc('number'),
             'series.episodes' => fn($query) => $query->orderByDesc('number')->limit(1),
+            'episode.acceptedAssembly',
             'episode.currentRevision.scenes.shots.prompts.operations',
             'episode.currentRevision.scenes.shots.prompts.media',
             'seriesAssembly.media',

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Actions\Shots;
 
+use App\Classes\Generators\VideoGenerator\Seedance\InputRejection;
+use App\Classes\Generators\VideoGenerator\Seedance\ReferenceImage;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
@@ -20,6 +22,8 @@ use App\Tasks\Shots\ClaimGenerationOperation;
 use App\Tasks\Shots\DownloadShotVideo;
 use App\Tasks\Shots\RenderShotImage;
 use App\Tasks\Shots\UpdateGenerationOperation;
+use DomainException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use RuntimeException;
 use Throwable;
@@ -45,6 +49,7 @@ readonly class SubmitShotGenerationAction
                 return;
             }
 
+            $request = null;
             $submittedId = null;
             $submittedProvider = null;
             $submittedModel = null;
@@ -106,7 +111,25 @@ readonly class SubmitShotGenerationAction
                 $extendedLimit = $operation->result_snapshot['retry_limit'] ?? null;
                 $limit = is_int($extendedLimit) ? max(3, $extendedLimit) : 3;
                 $retryDownload = $operation->stage === GenerationOperationStage::DOWNLOAD && $operation->check_count < $limit;
-                $this->update->run($operation, $retryDownload ? GenerationOperationStatus::PLANNED : GenerationOperationStatus::FAILED, ['error_code' => $exception::class]);
+                $attributes = [];
+                $code = $exception instanceof DomainException && $exception->getMessage() === ReferenceImage::REJECTED
+                    ? ReferenceImage::REJECTED
+                    : $exception::class;
+
+                if ($operation->stage === GenerationOperationStage::VIDEO && $exception instanceof RequestException) {
+                    $summary = InputRejection::providerError($exception->response);
+                    $code = rtrim('HTTP ' . $exception->response->status() . ' ' . $summary);
+
+                    if (isset($provider) && $provider === VideoProvider::SEEDANCE && $request !== null
+                        && str_starts_with($summary, 'InputImageSensitiveContentDetected')) {
+                        $rejected = ReferenceImage::rejectedHashes($request, InputRejection::indexes($summary));
+
+                        if ($rejected !== []) {
+                            $attributes['result_snapshot'] = [...($operation->result_snapshot ?? []), 'rejected_image_hashes' => $rejected];
+                        }
+                    }
+                }
+                $this->update->run($operation, $retryDownload ? GenerationOperationStatus::PLANNED : GenerationOperationStatus::FAILED, [...$attributes, 'error_code' => $code]);
 
                 if ($retryDownload) {
                     SubmitShotGenerationJob::dispatch($operation->id)->delay(now()->addMinute())->afterCommit();

@@ -42,6 +42,14 @@ readonly class MediaRepository extends EloquentRepository
         return Media::query()->whereIn('model_type', $types)->where('disk', 'public')->lazyById();
     }
 
+    /** @return Collection<int, Media> */
+    public function screenplayImages(int $seriesId): Collection
+    {
+        return Media::query()->where('model_type', new Series()->getMorphClass())->where('model_id', $seriesId)
+            ->where('collection_name', Series::ASSETS)->where('disk', 'local')->whereLike('mime_type', 'image/%')
+            ->whereIn('custom_properties->kind', ['location', 'ensemble', 'prop', 'insert'])->orderBy('id')->get();
+    }
+
     public function seasonAsset(int $seriesId, int $id): Media
     {
         return Media::query()->where('model_type', new Series()->getMorphClass())->where('model_id', $seriesId)

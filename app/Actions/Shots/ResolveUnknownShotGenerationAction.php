@@ -61,7 +61,7 @@ readonly class ResolveUnknownShotGenerationAction
                     'provider' => $operation->provider,
                     'model' => $operation->model,
                     'result_snapshot' => $metadata,
-                    'error_code' => $exception::class,
+                    'error_code' => $exception->providerError ?? $exception::class,
                 ], GenerationOperationStatus::SUBMISSION_UNKNOWN);
 
                 return true;

@@ -142,6 +142,14 @@ readonly class PromptRepository extends EloquentRepository
         return $shot->prompts()->latest('take_number')->first();
     }
 
+    /** @return EloquentCollection<int, Prompt> */
+    public function readyContinuationTakes(Shot $shot, int $projectId): EloquentCollection
+    {
+        return $shot->prompts()->where('project_id', $projectId)->where('generated', true)
+            ->whereHas('media', fn($query) => $query->where('collection_name', Prompt::SHOT_VIDEO))
+            ->orderByDesc('take_number')->limit(2)->get(['id']);
+    }
+
     public function forContinuation(int $sourcePromptId): Prompt
     {
         return Prompt::query()->with('shot.scene.episodeRevision', 'media')->findOrFail($sourcePromptId);

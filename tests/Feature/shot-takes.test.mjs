@@ -23,3 +23,9 @@ test('После остановки дубль показывает оконча
     assert.equal(activeTake(stopped), false);
     assert.equal(takeStatus(retrying), 'Загрузка ролика');
 });
+
+test('Отказ по входному вложению виден в списке дублей', () => {
+    const operation = { stage: 'video', status: 'failed', status_label: 'Ошибка' };
+    assert.equal(takeStatus({ operations: [operation] }), 'Ошибка');
+    assert.equal(takeStatus({ operations: [{ ...operation, rejected_inputs: ['Образец голоса «Анна» №45'] }] }), 'Seedance отклонил вложения');
+});

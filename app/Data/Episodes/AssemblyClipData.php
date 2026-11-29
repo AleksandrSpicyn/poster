@@ -24,6 +24,7 @@ class AssemblyClipData extends Data
         public readonly array $cues = [],
         public readonly array $assets = [],
         public readonly ?int $seriesId = null,
+        public readonly bool $requiresDialogue = false,
     ) {}
 
     public static function fromSnapshot(mixed $shot): self
@@ -48,6 +49,7 @@ class AssemblyClipData extends Data
             array_values(array_map(ShotCueData::from(...), is_array($shot['cues'] ?? null) ? $shot['cues'] : [])),
             is_array($shot['assets'] ?? null) ? $shot['assets'] : [],
             is_int($shot['series_id'] ?? null) ? $shot['series_id'] : null,
+            ($shot['requires_dialogue'] ?? false) === true,
         );
     }
 }

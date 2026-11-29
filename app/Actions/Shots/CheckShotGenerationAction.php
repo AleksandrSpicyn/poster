@@ -79,7 +79,7 @@ readonly class CheckShotGenerationAction
             } catch (VideoGenerationPendingException) {
                 CheckShotGenerationJob::dispatch($operation->id)->delay(now()->addMinute())->afterCommit();
             } catch (VideoGeneratingException $exception) {
-                $this->update->run($operation, GenerationOperationStatus::FAILED, ['error_code' => $exception::class]);
+                $this->update->run($operation, GenerationOperationStatus::FAILED, ['error_code' => $exception->providerError ?? $exception::class]);
             } catch (Throwable $exception) {
                 $this->update->run($operation, GenerationOperationStatus::SUBMISSION_UNKNOWN, ['error_code' => $exception::class]);
             }

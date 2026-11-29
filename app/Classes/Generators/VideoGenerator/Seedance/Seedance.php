@@ -168,7 +168,13 @@ readonly class Seedance extends AsyncVideoGenerator
         );
 
         if ($status !== GenerationStatus::SUCCEEDED) {
-            throw VideoGeneratingException::withUsage('Seedance task ended with status: ' . $status->value, $usage);
+            $failure = VideoGeneratingException::withUsage('Seedance task ended with status: ' . $status->value, $usage);
+
+            if ($status === GenerationStatus::FAILED) {
+                $failure->providerError = InputRejection::providerError($response) ?: null;
+            }
+
+            throw $failure;
         }
 
         $hasAudio = $response->json('generate_audio');

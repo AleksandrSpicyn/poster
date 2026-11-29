@@ -7,7 +7,11 @@ namespace App\Tasks\Episodes;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Classes\Story\EpisodeScriptSchema;
 use App\Data\Episodes\EpisodeScriptData;
+use App\Repositories\GenerationOperationRepository;
+use App\Repositories\MediaRepository;
 use Illuminate\Container\Attributes\Config;
+use Illuminate\Validation\ValidationException;
+use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 use function Laravel\Ai\agent;
 
@@ -15,6 +19,8 @@ readonly class GenerateEpisodeScript
 {
     public function __construct(
         private EpisodeScriptSchema $schema,
+        private MediaRepository $media,
+        private GenerationOperationRepository $operations,
         private VideoGeneratorFactory $generators,
         #[Config('services.codex.timeout')] private int $timeout,
     ) {}
@@ -23,7 +29,17 @@ readonly class GenerateEpisodeScript
     public function run(array $context, string $brief): EpisodeScriptData
     {
         $capabilities = $this->generators->make($this->generators->primary())->capabilities();
+        $seriesId = $context['series_id'] ?? null;
+
+        if (! is_int($seriesId)) {
+            throw ValidationException::withMessages(['series' => 'Сериал для сценария не найден.']);
+        }
+
+        $rejected = $this->operations->rejectedImageHashes($seriesId, $capabilities->model);
+        $assets = $this->media->screenplayImages($seriesId)->reject(fn(Media $asset): bool => in_array($asset->getCustomProperty('checksum'), $rejected, true));
         $input = json_encode([
+            'available_images' => $assets->map(fn($asset): array => ['id' => $asset->id, 'subject' => $asset->name, 'kind' => $asset->getCustomProperty('kind')])->values()->all(),
+            'additional_image_slots' => max(0, min(10, $capabilities->maxReferenceImages - 1)),
             'context' => $context,
             'brief' => $brief,
             'video_capabilities' => [
@@ -52,12 +68,52 @@ Confirmed events and the accepted continuity are evidence of what happened. prev
 FILMABLE TIMING
 Use the requested runtime for setup, development and payoff, roughly 20%, 50% and 30%. For a ten-second single shot, make the goal and obstacle legible in the first two seconds, show one simple attempt or change of tactic in the middle, and reserve the final three seconds for the result and reaction. Write ordered, time-bounded beats in shot.action; these are phases within the shot, not extra shots. Simplify an overloaded idea instead of rushing through several attempts, transformations or reveals. Put the development and payoff into the actual shot action or permitted dialogue, not only in objective or expected_final_state. Keep camera movement simple enough to read the scene. Follow the declared scene and shot structure; do not invent montage cuts within a continuous shot. A planned time loop, transformation or recurring action is allowed when each recurrence changes the story; accidental looping or resetting is not. Set is_closed according to the local scene's planned outcome.
 
+SHOT DIRECTION AND SPEECH
+For each shot identify the visible cast with stable character IDs, including silent witnesses. An empty list means an unoccupied frame. One portrait per visible character is attached automatically when the video model supports it. Within additional_image_slots, reserve those portrait slots and select only relevant location, prop or effect IDs from available_images. Do not invent IDs. In direction.notes describe the opening arrangement, what the camera reveals, the observable change and the ending arrangement. Specify which people or objects remain present. In the same scene continue from the preceding final composition; use new_shot for a motivated change of angle. Write dialogue.text as natural spoken lines in specification.language (default English), even when the brief is written in another language. Write numbers as they should be pronounced. Give every line a feasible start_ms and end_ms, with time for breath, delivery and response. Put delivery and listener reactions in direction.notes; do not repeat spoken words there or in action. Check that the visible result still fulfils the scene objective after any simplification.
+
 OUTPUT CONTRACT
 Use only supplied approved character revision IDs; dialogue uses stable character IDs. When specification.audio_mode is silent or video_capabilities.supports_dialogue is false, every shot dialogue must be empty and the story must read without speech or explanatory text. Prefer specification.shot_duration_seconds (default 15) for each generation. When episode duration is an exact multiple of that duration and the model supports it, use exactly that many shots of that duration: a 60-second episode at 15 seconds per generation has four shots. Do not collapse them into longer generations. Use whole-second shots within video_capabilities min/max; when allowed_shot_seconds is nonempty choose only those durations. The sum must equal specification.episode_duration_seconds exactly. Distinguish planned initial/final states from confirmed history. Before returning, check that every shot has feasible action, the ending is visible, the story is different from recent episodes, and all duration and character constraints are satisfied.
 TEXT,
             schema: $this->schema->schema(...),
         )->prompt($input, provider: 'codex', timeout: $this->timeout);
 
-        return EpisodeScriptData::validateAndCreate($response->toArray());
+        $script = EpisodeScriptData::validateAndCreate($response->toArray());
+
+        $language = data_get($context, 'specification.language', 'en');
+        $english = is_string($language) && preg_match('/^(?:en(?:[-_].*)?|english)$/i', trim($language)) === 1;
+
+        foreach ($script->scenes as $scene) {
+            foreach ($scene->shots as $shot) {
+                foreach ($shot->dialogue as $line) {
+                    if ($english && preg_match_all('/\p{Cyrillic}/u', $line->text) > preg_match_all('/\p{Latin}/u', $line->text)) {
+                        throw ValidationException::withMessages(['dialogue' => 'Для английской озвучки нужна реплика на английском языке.']);
+                    }
+                    $words = str_word_count($line->text);
+
+                    if ($english && $line->start_ms !== null && $line->end_ms !== null
+                        && $words > 2 + 4 * ($line->end_ms - $line->start_ms) / 1000) {
+                        throw ValidationException::withMessages(['dialogue' => 'Сократите английскую реплику или увеличьте её экранное время.']);
+                    }
+                }
+
+                $direction = $shot->direction;
+
+                if ($direction === null) {
+                    continue;
+                }
+
+                if (array_diff($direction->reference_ids, $assets->modelKeys()) !== []) {
+                    throw ValidationException::withMessages(['references' => 'Сценарий указывает отсутствующее изображение сериала.']);
+                }
+                $count = count($direction->visible_character_ids ?? []) + count($direction->reference_ids);
+                $direction->use_video_references = $count > 0 && $capabilities->maxReferenceImages > 1;
+
+                if ($direction->use_video_references && $count > min(10, $capabilities->maxReferenceImages - 1)) {
+                    throw ValidationException::withMessages(['references' => 'Для этого состава кадра превышен лимит изображений видеомодели.']);
+                }
+            }
+        }
+
+        return $script;
     }
 }

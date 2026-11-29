@@ -49,47 +49,24 @@ readonly class RenderShotImage
                     throw new RuntimeException('The pinned continuation source changed.');
                 }
 
-                $workFile = Storage::disk('local')->path('shot-work/' . Str::uuid() . '.png');
-                File::ensureDirectoryExists(dirname($workFile), 0700);
-                $time = $snapshot['source_time_ms'] ?? null;
-                $seek = is_int($time) && $time > 0 ? ['-ss', (string) ($time / 1000)] : ['-sseof', '-1'];
-                $frames = is_int($time) && $time > 0 ? ['-frames:v', '1'] : [];
-                $input = [
-                    'ffmpeg',
-                    '-nostdin',
-                    '-v',
-                    'error',
-                    '-protocol_whitelist',
-                    'file,pipe',
-                    '-f',
-                    'mov',
-                ];
-                $output = [
-                    '-i',
-                    $source->getPath(),
-                    '-map',
-                    '0:v:0',
-                    '-fps_mode',
-                    'passthrough',
-                    ...$frames,
-                    '-update',
-                    '1',
-                    '-y',
-                    $workFile,
-                ];
-                Process::timeout(60)->run([
-                    ...$input,
-                    ...$seek,
-                    ...$output,
-                ])->throw();
+                $native = $snapshot['source_last_frame'] ?? null;
 
-                // An audio tail can extend beyond the final second of video.
-                if ($frames === [] && ! File::isFile($workFile)) {
-                    Process::timeout(60)->run([...$input, ...$output])->throw();
-                }
+                if (is_array($native) && is_int($native['media_id'] ?? null)) {
+                    $frame = $this->media->findOrFail($native['media_id']);
 
-                if (! File::isFile($workFile) || @getimagesize($workFile) === false) {
-                    throw new RuntimeException('The selected continuation point has no readable frame.');
+                    if ($frame->model_type !== new Prompt()->getMorphClass() || (int) $frame->model_id !== ($snapshot['source_prompt_id'] ?? null)
+                        || $frame->collection_name !== Prompt::SHOT_LAST_FRAME || $frame->disk !== 'local'
+                        || hash_file('sha256', $frame->getPath()) !== ($native['sha256'] ?? null)) {
+                        throw new RuntimeException('The pinned native last frame changed.');
+                    }
+
+                    $workFile = Storage::disk('local')->path('shot-work/' . Str::uuid() . '.' . $frame->extension);
+                    File::ensureDirectoryExists(dirname($workFile), 0700);
+                    File::copy($frame->getPath(), $workFile);
+                } else {
+                    $workFile = Storage::disk('local')->path('shot-work/' . Str::uuid() . '.png');
+                    File::ensureDirectoryExists(dirname($workFile), 0700);
+                    $this->extractFrame($source->getPath(), $workFile, $snapshot['source_time_ms'] ?? null, $snapshot['source_trim_end_ms'] ?? null);
                 }
             }
 
@@ -201,6 +178,57 @@ readonly class RenderShotImage
             if ($workFile !== null && File::isFile($workFile)) {
                 File::delete($workFile);
             }
+        }
+    }
+
+    private function extractFrame(string $sourcePath, string $workFile, mixed $time, mixed $trimEnd): void
+    {
+        $seek = is_int($time) && $time > 0 ? ['-ss', (string) ($time / 1000)] : ['-sseof', '-1'];
+        $frames = is_int($time) && $time > 0 ? ['-frames:v', '1'] : [];
+        $fallback = [];
+
+        if (is_int($trimEnd) && $trimEnd > 0) {
+            $startMs = max(0, $trimEnd - 1000);
+            $seek = ['-ss', (string) ($startMs / 1000), '-t', (string) (($trimEnd - $startMs) / 1000)];
+            $fallback = ['-t', (string) ($trimEnd / 1000)];
+        }
+
+        $input = [
+            'ffmpeg',
+            '-nostdin',
+            '-v',
+            'error',
+            '-protocol_whitelist',
+            'file,pipe',
+            '-f',
+            'mov',
+        ];
+        $output = [
+            '-i',
+            $sourcePath,
+            '-map',
+            '0:v:0',
+            '-fps_mode',
+            'passthrough',
+            ...$frames,
+            '-update',
+            '1',
+            '-y',
+            $workFile,
+        ];
+        Process::timeout(60)->run([
+            ...$input,
+            ...$seek,
+            ...$output,
+        ])->throw();
+
+        // An audio tail can extend beyond the final second of video.
+        if ($frames === [] && ! File::isFile($workFile)) {
+            Process::timeout(60)->run([...$input, ...$fallback, ...$output])->throw();
+        }
+
+        if (! File::isFile($workFile) || @getimagesize($workFile) === false) {
+            throw new RuntimeException('The selected continuation point has no readable frame.');
         }
     }
 }

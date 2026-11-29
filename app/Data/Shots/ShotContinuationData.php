@@ -13,5 +13,7 @@ class ShotContinuationData extends Data
         public readonly ?string $sourceChecksum,
         public readonly ?int $sourcePromptId,
         public readonly ?int $sourceAssemblyId,
+        public readonly ?PinnedReferenceData $lastFrame = null,
+        public readonly ?int $trimEndMs = null,
     ) {}
 }

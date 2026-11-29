@@ -9,6 +9,8 @@ use Exception;
 
 class VideoGeneratingException extends Exception
 {
+    public ?string $providerError = null;
+
     public ?VideoUsageData $usage = null;
 
     public static function withUsage(string $message, VideoUsageData $usage): self

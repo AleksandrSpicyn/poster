@@ -13,6 +13,7 @@ use App\Classes\Generators\ImageGenerator\ImageGenerator;
 use App\Classes\Generators\VoiceSample;
 use App\Data\Series\SeriesCastData;
 use App\Data\Shots\ResolveShotGenerationData;
+use App\Enums\AssemblyStatus;
 use App\Enums\BillingProduct;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
@@ -23,6 +24,7 @@ use App\Jobs\SubmitShotGenerationJob;
 use App\Models\Character;
 use App\Models\CharacterRevision;
 use App\Models\Episode;
+use App\Models\EpisodeAssembly;
 use App\Models\EpisodeRevision;
 use App\Models\GenerationOperation;
 use App\Models\Prompt;
@@ -101,7 +103,8 @@ test('завершённый дубль хранится приватно без
     fakeSerialOpeningFrame();
     Http::fake([
         '*contents/generations/tasks' => Http::response(['id' => 'remote-1']),
-        '*contents/generations/tasks/remote-1' => Http::response(['status' => 'succeeded', 'usage' => ['completion_tokens' => 324900], 'generate_audio' => true, 'content' => ['video_url' => 'https://cdn.example.com/video.mp4']]),
+        '*contents/generations/tasks/remote-1' => Http::response(['status' => 'succeeded', 'usage' => ['completion_tokens' => 324900], 'generate_audio' => true, 'content' => ['video_url' => 'https://cdn.example.com/video.mp4', 'last_frame_url' => 'https://cdn.example.com/native.png']]),
+        'https://cdn.example.com/native.png' => Http::response(File::get(base_path('tests/Fixtures/portrait.png'))),
         'https://cdn.example.com/video.mp4' => Http::response(File::get(base_path('tests/Fixtures/shot.mp4'))),
     ]);
 
@@ -117,6 +120,7 @@ test('завершённый дубль хранится приватно без
     $download = $prompt->generationOperations()->where('stage', GenerationOperationStage::DOWNLOAD)->firstOrFail();
     app(SubmitShotGenerationAction::class)->run($download->id);
 
+    expect($prompt->fresh()?->getFirstMedia(Prompt::SHOT_LAST_FRAME)?->getCustomProperty('checksum'))->toBe(hash_file('sha256', base_path('tests/Fixtures/portrait.png')));
     expect($prompt->refresh()->generated)->toBeTrue();
     assertDatabaseCount('generation_reservations', 1);
     assertDatabaseHas('generation_reservations', ['owner_id' => $actor->id, 'prompt_id' => $prompt->id, 'request_hash' => $prompt->input_hash, 'status' => 'consumed']);
@@ -126,7 +130,7 @@ test('завершённый дубль хранится приватно без
     expect($prompt->getFirstMedia(Prompt::SHOT_IMAGE)?->disk)->toBe('local');
     expect($prompt->posts()->exists())->toBeFalse();
     Storage::disk('public')->assertMissing('generated-images/serial-frame.png');
-    Http::assertSentCount(3);
+    Http::assertSentCount(4);
     Http::assertSent(function (Request $request): bool {
         $image = data_get($request->data(), 'content.1.image_url.url');
 
@@ -205,14 +209,21 @@ test('отмена запланированного дубля предотвр�
     Http::assertNothingSent();
 });
 
-test('продолжение использует финальный кадр готового предыдущего дубля', function (): void {
+test('продолжение использует финальный кадр готового предыдущего дубля', function (bool $native): void {
     ['shot' => $firstShot, 'actor' => $actor] = serialShotFixture();
-    $shot = Shot::factory()->for($firstShot->scene ?? throw new RuntimeException('Scene missing.'))->create(['position' => 2, 'transition_mode' => TransitionMode::CONTINUE_SCENE]);
+    $scene = $firstShot->scene ?? throw new RuntimeException('Scene missing.');
+    $scene->update(['is_closed' => true]);
+    $shot = Shot::factory()->for($scene)->create(['position' => 2, 'transition_mode' => TransitionMode::CONTINUE_SCENE, 'source_anchor' => ['time_ms' => 0]]);
     $source = Prompt::factory()->recycle(workspaceOwner())->create(['project_id' => $firstShot->scene->episodeRevision?->episode?->series?->project_id, 'shot_id' => $firstShot->id, 'take_number' => 1, 'generated' => true]);
     $source->addMediaFromString('synthetic previous video')->usingFileName('previous.mp4')->toMediaCollection(Prompt::SHOT_VIDEO, 'local');
     Bus::fake();
     mock(ImageGenerator::class)->shouldNotReceive('generate');
     Process::preventStrayProcesses();
+
+    if ($native) {
+        $source->addMedia(base_path('tests/Fixtures/landscape.png'))->preservingOriginal()
+            ->withCustomProperties(['checksum' => hash_file('sha256', base_path('tests/Fixtures/landscape.png'))])->toMediaCollection(Prompt::SHOT_LAST_FRAME, 'local');
+    }
     Process::fake(['*ffmpeg*' => function (PendingProcess $process): ProcessResult {
         $command = $process->command;
         expect($command)->toBeArray();
@@ -232,13 +243,19 @@ test('продолжение использует финальный кадр г
         return Process::result();
     }]);
 
-    $prompt = app(RequestShotGenerationAction::class)->run($shot, $actor, $source->id, 'continue-1');
+    $prompt = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'continue-1');
     app(SubmitShotGenerationAction::class)->run($prompt->generationOperations()->firstOrFail()->id);
 
     expect($prompt->getFirstMedia(Prompt::SHOT_IMAGE)?->disk)->toBe('local');
     expect($prompt->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->exists())->toBeTrue();
-    Process::assertRan(fn(PendingProcess $process): bool => is_array($process->command) && in_array('-sseof', $process->command, true));
-});
+
+    if ($native) {
+        Process::assertNothingRan();
+        expect(hash_file('sha256', $prompt->getFirstMediaPath(Prompt::SHOT_IMAGE)))->toBe(hash_file('sha256', base_path('tests/Fixtures/landscape.png')));
+    } else {
+        Process::assertRan(fn(PendingProcess $process): bool => is_array($process->command) && in_array('-sseof', $process->command, true));
+    }
+})->with([true, false]);
 
 /** @return array{shot: Shot, actor: User} */
 function serialShotFixture(): array
@@ -342,7 +359,7 @@ test('реплики и голос персонажа фиксируются в 
     $prompt = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'dialogue-1');
 
     expect(data_get($prompt->input_snapshot, 'characters.0'))->not->toHaveKey('voice_sample');
-    expect($prompt->prompt)->toContain('The adventure begins.', 'calm and warm', 'series language', 'pinned voice blueprint');
+    expect($prompt->prompt)->toContain('The adventure begins.', 'calm and warm', 'Spoken language: en', 'pinned voice blueprint');
     expect(data_get($prompt->input_snapshot, 'video.generate_audio'))->toBeTrue();
     expect(data_get($prompt->input_snapshot, 'audio_mode'))->toBe('native');
     Http::assertNothingSent();
@@ -1009,3 +1026,165 @@ test('два голоса остаются за своими репликами 
     '3 и 12 секунд в общем лимите Mini' => [21, 'dreamina-seedance-2-0-mini-260615', 12],
     'максимум 15 секунд на голос у модели 2.5' => [21, 'dreamina-seedance-2-5-260628', 15],
 ]);
+
+test('передаёт закреплённый портрет в видео и останавливает подмену до отправки', function (bool $changed): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    $cast = $shot->scene?->episodeRevision?->characterRevisions()->sole() ?? throw new RuntimeException();
+    $portrait = $cast->getFirstMedia(CharacterRevision::REFERENCES) ?? throw new RuntimeException();
+    $series = $cast->character->series ?? throw new RuntimeException();
+    $prop = $series->addMedia(base_path('tests/Fixtures/landscape.png'))->preservingOriginal()
+        ->withCustomProperties(['kind' => 'prop', 'checksum' => hash_file('sha256', base_path('tests/Fixtures/landscape.png'))])
+        ->toMediaCollection(Series::ASSETS, 'local');
+    $shot->update(['camera' => ['direction' => ['reference_ids' => [$prop->id], 'visible_character_ids' => [$cast->character_id], 'use_video_references' => true]]]);
+    Bus::fake();
+    fakeSerialOpeningFrame();
+    Http::fake(['*contents/generations/tasks' => Http::response(['id' => 'visual-take'])]);
+
+    $take = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'visual-reference');
+    app(SubmitShotGenerationAction::class)->run($take->generationOperations()->sole()->id);
+    $video = $take->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->sole();
+
+    if ($changed) {
+        File::put($portrait->getPath(), File::get(base_path('tests/Fixtures/landscape.png')));
+    }
+    app(SubmitShotGenerationAction::class)->run($video->id);
+
+    if ($changed) {
+        Http::assertNothingSent();
+        expect($video->refresh()->status)->toBe(GenerationOperationStatus::FAILED);
+
+        return;
+    }
+    Http::assertSent(fn(Request $request): bool => data_get($request['content'], '2.role') === 'reference_image'
+        && data_get($request['content'], '2.image_url.url') === 'data:image/png;base64,' . base64_encode(File::get($prop->getPath()))
+        && data_get($request['content'], '3.image_url.url') === 'data:image/png;base64,' . base64_encode(File::get($portrait->getPath())));
+})->with([false, true]);
+
+test('сохраняет код отказа и номер вложения без ссылки из ответа', function (): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    Bus::fake();
+    fakeSerialOpeningFrame();
+    Http::fake(['*contents/generations/tasks' => Http::response(['error' => [
+        'code' => 'InputImageSensitiveContentDetected.PrivacyInformation',
+        'message' => 'Invalid content[1] https://example.test/private-token',
+    ]], 400)]);
+
+    $take = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'provider-rejection');
+    app(SubmitShotGenerationAction::class)->run($take->generationOperations()->sole()->id);
+    $video = $take->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->sole();
+    app(SubmitShotGenerationAction::class)->run($video->id);
+
+    expect($video->refresh()->status)->toBe(GenerationOperationStatus::FAILED)
+        ->and($video->error_code)->toBe('HTTP 400 InputImageSensitiveContentDetected.PrivacyInformation content[1]');
+    expect($video->result_snapshot['rejected_image_hashes'] ?? null)->toBe([hash_file('sha256', base_path('tests/Fixtures/portrait.png'))]);
+
+    $cast = $shot->scene?->episodeRevision?->characterRevisions()->sole() ?? throw new RuntimeException();
+    $shot->update(['camera' => ['direction' => ['visible_character_ids' => [$cast->character_id], 'use_video_references' => true]]]);
+    expect(fn() => app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'blocked-by-hash'))->toThrow(ValidationException::class);
+
+    Http::assertSentCount(1);
+});
+
+test('слишком маленький референс останавливает создание дубля до внешних этапов', function (): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    $cast = $shot->scene?->episodeRevision?->characterRevisions()->sole() ?? throw new RuntimeException();
+    $small = $cast->addMedia(base_path('tests/Fixtures/small.png'))->preservingOriginal()
+        ->toMediaCollection(CharacterRevision::REFERENCES, 'local');
+    $shot->update(['camera' => ['direction' => ['reference_ids' => [$small->id], 'use_video_references' => true]]]);
+    Bus::fake();
+    Http::fake();
+
+    expect(fn() => app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'small-ref'))->toThrow(ValidationException::class);
+
+    expect($shot->prompts()->exists())->toBeFalse();
+    Bus::assertNothingDispatched();
+    Http::assertNothingSent();
+});
+
+test('автоматически выбирает уже использованный в успешном видео ракурс из утверждённой версии', function (): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    $cast = $shot->scene?->episodeRevision?->characterRevisions()->sole() ?? throw new RuntimeException();
+    $alternative = $cast->addMedia(base_path('tests/Fixtures/landscape.png'))->preservingOriginal()
+        ->toMediaCollection(CharacterRevision::REFERENCES, 'local');
+    $shot->update(['camera' => ['direction' => ['reference_ids' => [$alternative->id], 'use_video_references' => true]]]);
+    Bus::fake();
+    Http::fake();
+    $previous = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'prior-angle');
+    $previous->generationOperations()->sole()->update(['stage' => GenerationOperationStage::VIDEO, 'status' => GenerationOperationStatus::SUCCEEDED]);
+    $shot->update(['camera' => ['direction' => ['visible_character_ids' => [$cast->character_id], 'use_video_references' => true]]]);
+
+    $take = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'automatic-angle', newTake: true);
+
+    expect(data_get($take->input_snapshot, 'video_references.0.media_id'))->toBe($alternative->id);
+    Http::assertNothingSent();
+});
+
+test('при нескольких дублях автоматически продолжает только принятый монтаж', function (bool $hasSelection): void {
+    ['shot' => $previous, 'actor' => $actor] = serialShotFixture();
+    $scene = $previous->scene ?? throw new RuntimeException();
+    $revision = $scene->episodeRevision ?? throw new RuntimeException();
+    $episode = $revision->episode ?? throw new RuntimeException();
+    $first = null;
+
+    foreach ([1, 2] as $number) {
+        $take = Prompt::factory()->create(['project_id' => $episode->series?->project_id, 'shot_id' => $previous->id, 'take_number' => $number, 'generated' => true]);
+        $take->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO, 'local');
+        $first ??= $take->id;
+    }
+
+    if ($hasSelection) {
+        $accepted = EpisodeAssembly::factory()->for($revision, 'episodeRevision')->create(['status' => AssemblyStatus::ACCEPTED,
+            'manifest' => ['shots' => [['shot_id' => $previous->id, 'prompt_id' => $first, 'trim_start_ms' => 0, 'trim_end_ms' => 400]]]]);
+        $episode->update(['accepted_assembly_id' => $accepted->id]);
+    }
+    $shot = Shot::factory()->for($scene)->create(['position' => 2, 'transition_mode' => TransitionMode::CONTINUE_SCENE]);
+    Bus::fake();
+    Http::fake();
+    $request = fn() => app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'chosen-continuation');
+
+    if ($hasSelection) {
+        $continuation = $request();
+        $snapshot = $continuation->input_snapshot;
+        app(SubmitShotGenerationAction::class)->run($continuation->generationOperations()->sole()->id);
+        $expected = Storage::disk('local')->path('trim-frame.png');
+        Process::run(['ffmpeg', '-v', 'error', '-nostdin', '-i', base_path('tests/Fixtures/shot.mp4'), '-t', '0.4', '-map', '0:v:0',
+            '-fps_mode', 'passthrough', '-update', '1', '-y', $expected])->throw();
+        expect(hash_file('sha256', $continuation->getFirstMediaPath(Prompt::SHOT_IMAGE)))->toBe(hash_file('sha256', $expected));
+        expect(data_get($snapshot, 'source_prompt_id'))->toBe($first)
+            ->and(data_get($snapshot, 'source_trim_end_ms'))->toBe(400);
+    } else {
+        expect($request)->toThrow(ValidationException::class);
+        expect($shot->prompts()->exists())->toBeFalse();
+    }
+
+    Http::assertNothingSent();
+})->with([true, false]);
+
+test('сохраняет безопасную причину отказа голосовой пробы при опросе Seedance', function (): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    $cast = $shot->scene()->firstOrFail()->episodeRevision()->firstOrFail()->characterRevisions()->sole();
+    $wav = serialVoiceWav();
+    $cast->addMediaFromString($wav)->usingFileName('voice.wav')
+        ->withCustomProperties(['duration_ms' => 3000, 'checksum' => hash('sha256', $wav)])
+        ->toMediaCollection(CharacterRevision::VOICE_SAMPLE);
+    $shot->update(['dialogue' => [['character_id' => $cast->character_id, 'text' => 'Come in.']]]);
+    Bus::fake();
+    fakeSerialOpeningFrame();
+    Http::fake([
+        '*contents/generations/tasks' => Http::response(['id' => 'voice-rejection']),
+        '*tasks/voice-rejection' => Http::response(['status' => 'failed', 'error' => ['code' => 'InputAudioSensitiveContentDetected',
+            'param' => 'content[2].audio_url', 'message' => 'private-source-token']]),
+    ]);
+
+    $take = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'poll-rejection');
+    app(SubmitShotGenerationAction::class)->run($take->generationOperations()->sole()->id);
+    $video = $take->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->sole();
+    app(SubmitShotGenerationAction::class)->run($video->id);
+    travel(61)->seconds();
+    app(CheckShotGenerationAction::class)->run($video->id);
+
+    expect($video->refresh()->status)->toBe(GenerationOperationStatus::FAILED)
+        ->and($video->error_code)->toBe('InputAudioSensitiveContentDetected content[2]');
+    Http::assertSent(fn(Request $request): bool => data_get($request->data(), 'content.2.role') === 'reference_audio');
+    Http::assertSentCount(2);
+});

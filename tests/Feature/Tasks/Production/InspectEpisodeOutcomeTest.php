@@ -30,9 +30,10 @@ test('извлекает кадры готового монтажа и сохр�
             'expected_final_state' => ['description' => 'The cat is asleep inside the box.'],
             'is_closed' => true,
         ]);
-    Shot::factory()
+    $shot = Shot::factory()
         ->for($scene)
-        ->create(['dialogue' => $hasDialogue ? [['character_id' => 1, 'text' => 'Let us make a bed.']] : []]);
+        ->create(['action' => 'Unfold the box.', 'dialogue' => $hasDialogue ? [['character_id' => 1, 'text' => 'Let us make a bed.']] : []]);
+    $assembly->update(['manifest' => ['shots' => [['shot_id' => $shot->id, 'prompt_id' => 1, 'trim_start_ms' => 400, 'trim_end_ms' => 1400]]]]);
     $assembly->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()
         ->withCustomProperties(['checksum' => hash_file('sha256', base_path('tests/Fixtures/shot.mp4'))])
         ->toMediaCollection(EpisodeAssembly::VIDEO);
@@ -56,6 +57,9 @@ test('извлекает кадры готового монтажа и сохр�
 
             $request = json_decode(Str::before(Str::after($process->input, "\n"), "\n"), true, flags: JSON_THROW_ON_ERROR);
             $input = json_decode(Payload::string(data_get($request, 'messages.0.content'), 'content'), true, flags: JSON_THROW_ON_ERROR);
+            expect(data_get($input, 'sampled_shot_plans.0.frames.0'))->toBe(['frame' => 1, 'source_ms' => 400])
+                ->and(data_get($input, 'sampled_shot_plans.0.frames.5.source_ms'))->toBe(1300)
+                ->and(data_get($input, 'sampled_shot_plans.0.action'))->toBe('Unfold the box.');
             expect(data_get($input, 'planned_episode_for_assessment_only'))->toBe([
                 'objective' => 'The cat builds a bed.',
                 'scenes' => [[

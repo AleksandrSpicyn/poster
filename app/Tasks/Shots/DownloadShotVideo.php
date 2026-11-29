@@ -10,6 +10,7 @@ use App\Models\Prompt;
 use App\Repositories\GenerationReservationRepository;
 use App\Repositories\PromptRepository;
 use App\Support\Integrations\Payload;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
@@ -83,11 +84,52 @@ class DownloadShotVideo
 
             MeteredVideo::assertMatchesQuote($path, $this->usage->quotedSeconds($prompt->id), data_get($prompt->input_snapshot, 'video.resolution') === '480p');
 
+            $this->saveLastFrame($prompt, $operation->result_snapshot['last_frame_url'] ?? null, $host);
+
             return $prompt->addMedia($path)->toMediaCollection(Prompt::SHOT_VIDEO, 'local');
         } finally {
             if (File::isFile($path)) {
                 File::delete($path);
             }
+        }
+    }
+
+    private function saveLastFrame(Prompt $prompt, mixed $url, string $videoHost): void
+    {
+        if (! is_string($url) || parse_url($url, PHP_URL_SCHEME) !== 'https'
+            || parse_url($url, PHP_URL_HOST) !== $videoHost || parse_url($url, PHP_URL_USER) !== null
+            || ! in_array(parse_url($url, PHP_URL_PORT), [443, null], true)) {
+            return;
+        }
+
+        try {
+            $response = Http::connectTimeout(5)->timeout(15)->withoutRedirecting()->withOptions([
+                'progress' => static function (int|float $total, int|float $received): void {
+                    if (max($total, $received) >= 5 * 1024 * 1024) {
+                        throw new RuntimeException('Last frame exceeds the supported size.');
+                    }
+                },
+            ])->get($url);
+        } catch (ConnectionException|RuntimeException) {
+            return;
+        }
+
+        $bytes = $response->body();
+
+        if (! $response->successful() || $bytes === '' || strlen($bytes) >= 5 * 1024 * 1024) {
+            return;
+        }
+        $mime = (@getimagesizefromstring($bytes))['mime'] ?? null;
+        $extension = match ($mime) {
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+            default => null,
+        };
+
+        if ($extension !== null) {
+            $prompt->addMediaFromString($bytes)->usingFileName('last-frame.' . $extension)
+                ->withCustomProperties(['checksum' => hash('sha256', $bytes)])
+                ->toMediaCollection(Prompt::SHOT_LAST_FRAME, 'local');
         }
     }
 }

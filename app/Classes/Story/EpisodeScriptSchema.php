@@ -16,6 +16,8 @@ class EpisodeScriptSchema
         $dialogue = $schema->object([
             'character_id' => $schema->integer()->min(1)->required(),
             'text' => $schema->string()->max(2000)->required(),
+            'start_ms' => $schema->integer()->min(0)->required(),
+            'end_ms' => $schema->integer()->min(1)->required(),
         ]);
         $shot = $schema->object([
             'title' => $schema->string()->max(255)->required(),
@@ -24,6 +26,11 @@ class EpisodeScriptSchema
             'action' => $schema->string()->required(),
             'camera' => $schema->string()->required(),
             'transition_mode' => $schema->string()->enum(TransitionMode::values())->required(),
+            'direction' => $schema->object([
+                'visible_character_ids' => $schema->array()->items($schema->integer()->min(1))->max(10)->required(),
+                'reference_ids' => $schema->array()->items($schema->integer()->min(1))->max(10)->required(),
+                'notes' => $schema->string()->max(3000)->required(),
+            ])->required(),
             'dialogue' => $schema->array()->items($dialogue)->required(),
         ]);
         $scene = $schema->object([

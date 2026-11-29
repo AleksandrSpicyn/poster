@@ -299,6 +299,35 @@ function refresh() {
                 >
                     Предыдущий принятый эпизод изменился. Проверьте источник и сохраните новую версию сценария перед продолжением или публикацией.
                 </p>
+                <details
+                    v-if="panel === 'shots'"
+                    class="studio-panel"
+                    @toggle="($event.target as HTMLDetailsElement).open && !previousTakes && router.reload({ only: ['previousTakes'] })"
+                >
+                    <summary>Дубли предыдущих версий сценария</summary>
+                    <p v-if="!previousTakes">Загрузка…</p>
+                    <p v-else-if="!previousTakes.items.length">В предыдущих версиях пока нет готовых роликов.</p>
+                    <template v-else>
+                        <ul>
+                            <li v-for="old in previousTakes.items" :key="old.id">
+                                <a :href="old.url" target="_blank" rel="noopener"
+                                    >Версия {{ old.revision }} · сцена {{ old.scene }} · кадр {{ old.shot }} · дубль {{ old.take }}</a
+                                >
+                            </li>
+                        </ul>
+                        <Link
+                            v-if="previousTakes.previous"
+                            :href="previousTakes.previous + '#shots'"
+                            :only="['previousTakes']"
+                            preserve-state
+                            preserve-scroll
+                            >Назад</Link
+                        >
+                        <Link v-if="previousTakes.next" :href="previousTakes.next + '#shots'" :only="['previousTakes']" preserve-state preserve-scroll
+                            >Дальше</Link
+                        >
+                    </template>
+                </details>
                 <EpisodeShotList
                     v-if="panel === 'shots' && revision"
                     :revision="revision"

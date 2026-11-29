@@ -23,6 +23,7 @@ use App\Models\Series;
 use App\Models\Shot;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
@@ -84,6 +85,19 @@ readonly class EpisodeRepository extends EloquentRepository
             ->orderByDesc('created_at')->orderByDesc('id')->get();
 
         return new EpisodeWorkspaceData($episode, $characters, $assemblies, $publications, $channels);
+    }
+
+    /** @return Paginator<int, Prompt> */
+    public function previousTakes(Episode $episode, int $projectId): Paginator
+    {
+        return Prompt::query()
+            ->where('project_id', $projectId)
+            ->where('generated', true)
+            ->whereRelation('shot.scene.episodeRevision', 'episode_id', $episode->id)
+            ->whereRelation('shot.scene', 'episode_revision_id', '!=', $episode->current_revision_id)
+            ->whereHas('media', fn($media) => $media->where('collection_name', Prompt::SHOT_VIDEO)->where('disk', 'local'))
+            ->with(['shot.scene.episodeRevision', 'media' => fn($media) => $media->where('collection_name', Prompt::SHOT_VIDEO)->where('disk', 'local')])
+            ->latest('id')->simplePaginate(20, ['id', 'shot_id', 'take_number'], 'takes_page');
     }
 
     private function includeMontageTakes(EpisodeRevision $revision, EpisodeAssembly $assembly, int $projectId): void

@@ -22,11 +22,12 @@ class ShotDirectionData extends Data
         #[DataCollectionOf(ShotCueData::class), Max(20)] public array $cues = [],
         public bool $review_frame = false,
         #[Max(3000)] public ?string $notes = null,
+        public bool $use_video_references = false,
     ) {}
 
-    /** @return array<string, DistinctModelIdRule> */
+    /** @return array<string, DistinctModelIdRule|list<string>> */
     public static function rules(): array
     {
-        return ['visible_character_ids.*' => new DistinctModelIdRule(), 'reference_ids.*' => new DistinctModelIdRule()];
+        return ['reference_ids' => ['sometimes', 'array', 'max:10'], 'visible_character_ids.*' => new DistinctModelIdRule(), 'reference_ids.*' => new DistinctModelIdRule()];
     }
 }

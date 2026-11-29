@@ -187,7 +187,8 @@ test('проводит выпуск до публикации и продолж�
         'credentials' => ['access_token' => 'test-token', 'channel_id' => 'ig-production']]);
     $videoPath = $disk->path('provider-video.mp4');
     Process::run(['ffmpeg', '-v', 'error', '-nostdin', '-y', '-stream_loop', '-1',
-        '-i', base_path('tests/Fixtures/shot.mp4'), '-t', '5', '-c', 'copy', $videoPath])->throw();
+        '-i', base_path('tests/Fixtures/shot.mp4'), '-f', 'lavfi', '-i', 'sine=frequency=440:duration=5',
+        '-t', '5', '-c:v', 'copy', '-c:a', 'aac', $videoPath])->throw();
     Http::fake([
         '*contents/generations/tasks' => Http::response(['id' => 'production-video']),
         '*contents/generations/tasks/production-video' => Http::response(['status' => 'succeeded', 'generate_audio' => true,

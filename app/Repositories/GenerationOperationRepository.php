@@ -23,6 +23,33 @@ readonly class GenerationOperationRepository extends EloquentRepository
         return GenerationOperation::class;
     }
 
+    /** @return list<string> */
+    public function rejectedImageHashes(int $seriesId, string $model): array
+    {
+        return array_values(GenerationOperation::query()->where('stage', GenerationOperationStage::VIDEO)
+            ->where('request_snapshot->series_id', $seriesId)
+            ->where('request_snapshot->video->model', $model)
+            ->whereNotNull('result_snapshot->rejected_image_hashes')
+            ->get(['result_snapshot'])->flatMap(static function (GenerationOperation $operation): array {
+                $hashes = $operation->result_snapshot['rejected_image_hashes'] ?? [];
+
+                return is_array($hashes) ? array_filter($hashes, is_string(...)) : [];
+            })->unique()->all());
+    }
+
+    /** @return list<string> */
+    public function successfulReferenceHashes(int $seriesId, string $model): array
+    {
+        $images = GenerationOperation::query()->where('stage', GenerationOperationStage::VIDEO)
+            ->where('status', GenerationOperationStatus::SUCCEEDED)
+            ->where('request_snapshot->series_id', $seriesId)->where('request_snapshot->video->model', $model)
+            ->whereNotNull('request_snapshot->video_references')
+            ->select('request_snapshot->video_references as images')->withCasts(['images' => 'array'])
+            ->get()->pluck('images')->collapse()->pluck('sha256');
+
+        return array_values(array_filter($images->unique()->all(), is_string(...)));
+    }
+
     /** @return Collection<int, GenerationOperation> */
     public function forReconciliation(int $limit): Collection
     {

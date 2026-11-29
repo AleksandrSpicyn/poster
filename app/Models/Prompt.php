@@ -117,6 +117,8 @@ class Prompt extends Model implements HasMedia
 
     public const string SHOT_VIDEO = 'shot-video';
 
+    public const string SHOT_LAST_FRAME = 'shot-last-frame';
+
     /** @return HasMany<VideoUpscaleOperation, $this> */
     public function upscales(): HasMany
     {
@@ -128,6 +130,7 @@ class Prompt extends Model implements HasMedia
         $this->addMediaCollection('default')->useDisk('local');
         $this->addMediaCollection(self::SHOT_IMAGE)->useDisk('local');
         $this->addMediaCollection(self::SHOT_VIDEO)->useDisk('local');
+        $this->addMediaCollection(self::SHOT_LAST_FRAME)->useDisk('local')->singleFile();
     }
 
     /** @return HasMany<GenerationOperation, $this> */

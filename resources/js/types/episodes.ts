@@ -17,11 +17,19 @@ interface GenerationOperation {
     stage: string;
     status: string;
     status_label: string;
+    rejected_inputs?: string[];
     error_code: string | null;
     cancel_requested_at: string | null;
 }
 export interface ShotTake {
-    inputs?: { images: number[]; speakers: { name: string; sample: number | null }[]; prompt: string; duration: number; model: string };
+    inputs?: {
+        video_images: number[];
+        images: number[];
+        speakers: { name: string; sample: number | null }[];
+        prompt: string;
+        duration: number;
+        model: string;
+    };
     id: number;
     shot_id: number;
     take_number: number;
@@ -122,6 +130,7 @@ interface ShotDirection {
     notes?: string | null;
     visible_character_ids: number[] | null;
     reference_ids: number[];
+    use_video_references?: boolean;
     review_frame: boolean;
     cues: ShotCue[];
 }
@@ -168,6 +177,11 @@ export interface ContinuationSource {
 }
 
 export interface EpisodeWorkspaceProps {
+    previousTakes?: {
+        items: { id: number; revision: number; scene: number; shot: number; take: number; url: string }[];
+        previous: string | null;
+        next: string | null;
+    };
     project: Pick<ProjectSummary, 'id' | 'name' | 'is_active' | 'cover'>;
     series: SeriesSummary;
     episode: EpisodeSummary;

@@ -165,3 +165,25 @@ test('монтирует титр, вставку и записанный зву
     $streams = Process::run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', $path]);
     expect($streams->output())->toContain('audio')->toContain('video');
 });
+
+test('останавливает монтаж кадра с репликой без слышимого сигнала', function (bool $silentTrack): void {
+    $disk = Storage::fake('local');
+    Queue::fake([BuildEpisodeAssemblyJob::class]);
+    ['revision' => $revision, 'prompt' => $prompt, 'media' => $media] = assemblyFixture();
+
+    if ($silentTrack) {
+        $path = $disk->path('silent-source.mp4');
+        Process::run(['ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', $media->getPath(), '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+            '-shortest', '-c:v', 'copy', '-c:a', 'aac', $path])->throw();
+        $media->delete();
+        $prompt->addMedia($path)->toMediaCollection('shot-video', 'local');
+    }
+    $shot = $prompt->shot()->firstOrFail();
+    $shot->update(['dialogue' => [['character_id' => 1, 'text' => 'Come in.', 'start_ms' => 100, 'end_ms' => 800]]]);
+    $assembly = app(RequestEpisodeAssemblyAction::class)->run($revision, new AssemblyManifestData([new AssemblyShotData($prompt->id, 0, 1000)]));
+
+    expect(fn() => app(BuildEpisodeAssemblyAction::class)->run($assembly))->toThrow(RuntimeException::class, $silentTrack ? 'дорожка пуста' : 'отсутствует звуковая дорожка');
+
+    expect($assembly->refresh()->status)->toBe(AssemblyStatus::FAILED);
+    expect($assembly->getFirstMedia(EpisodeAssembly::VIDEO))->toBeNull();
+})->with([false, true]);
