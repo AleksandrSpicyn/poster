@@ -1050,9 +1050,9 @@ test('передаёт закреплённый портрет в видео и 
     app(SubmitShotGenerationAction::class)->run($take->generationOperations()->sole()->id);
     $video = $take->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->sole();
 
-    expect($take->input_snapshot['video_prompt'])
+    expect(data_get($take->input_snapshot, 'video_prompt'))
         ->toContain('Keep the prop from @Image 2 beside the character from @Image 3.')
-        ->and($take->input_snapshot['image_prompt'])
+        ->and(data_get($take->input_snapshot, 'image_prompt'))
         ->not->toContain('(ref #');
 
     if ($changed) {
