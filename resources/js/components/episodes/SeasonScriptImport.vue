@@ -5,7 +5,12 @@ import { useFormApi } from '@/lib/api/useFormApi';
 import type { SeriesSummary } from '@/types/series';
 import type { EpisodeWorkspaceProps } from '@/types/episodes';
 import { Button } from '@/components/ui/button';
-const props = defineProps<{ series: SeriesSummary; episode: EpisodeWorkspaceProps['episode']; disabled: boolean }>();
+const props = defineProps<{
+    series: SeriesSummary;
+    episode: EpisodeWorkspaceProps['episode'];
+    disabled: boolean;
+    prepareSavedPage: (page: { url: string; props: Record<string, unknown> }) => void;
+}>();
 const scripts = computed(() => props.series.assets?.filter((asset) => asset.format === 'json' && asset.kind === 'season') ?? []);
 const submit = useFormApi();
 const season = useForm({ lock_version: props.episode.lock_version });
@@ -13,6 +18,7 @@ function importEpisode(assetId: number) {
     season.lock_version = props.episode.lock_version;
     submit(season, ['episodes.scripts.season', { series: props.series.id, episode: props.episode.id, assetId }], {
         preserveScroll: true,
+        onBeforeUpdate: props.prepareSavedPage,
         preserveState: 'errors',
     });
 }

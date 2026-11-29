@@ -176,11 +176,23 @@ export function useEpisodeScreenplay(props: EpisodeWorkspaceProps) {
             : 'Не удалось сохранить изменения. Оставьте вкладку открытой и повторите отправку.';
         return false as const;
     }
+    function prepareSavedPage(page: { url: string; props: Record<string, unknown> }) {
+        const url = new URL(page.url, location.href);
+        if (url.pathname !== location.pathname) return;
+        // Drop the old draft before the replacement page mounts and restores session storage.
+        const failed = Object.keys(page.props.errors ?? {}).length > 0;
+        if (!failed) clearDraft();
+        if (!/^#screenplay(?:\/\d+)?$/.test(location.hash)) return;
+        const saved = page.props.screenplay as Screenplay | null;
+        const count = (failed ? scriptForm.script : saved)?.scenes.length ?? 0;
+        const index = Math.min(Number(location.hash.split('/')[1]) || 1, count);
+        page.url = url.pathname + url.search + (index ? '#screenplay/' + index : '#screenplay');
+    }
     function postScript(script: Screenplay | Record<string, unknown>) {
         scriptForm.transform((data) => ({ ...data, script }));
         submitForm(scriptForm, ['episodes.scripts.store', params], {
             preserveState: 'errors',
-            onSuccess: clearDraft,
+            onBeforeUpdate: prepareSavedPage,
             onNetworkError: failed,
             onHttpException: (response) => (response.status === 419 ? undefined : failed()),
             onFinish: () => {
@@ -205,12 +217,13 @@ export function useEpisodeScreenplay(props: EpisodeWorkspaceProps) {
         if (parsed) postScript(parsed);
     }
     function generateScript() {
-        submitForm(generateForm, ['episodes.scripts.generate', params], { preserveState: 'errors', onSuccess: clearDraft });
+        submitForm(generateForm, ['episodes.scripts.generate', params], { preserveState: 'errors', onBeforeUpdate: prepareSavedPage });
     }
     function approveScript() {
         if (revision.value)
             submitForm(approveForm, ['episodes.scripts.approve', { ...params, revision: revision.value.id }], {
                 preserveScroll: true,
+                onBeforeUpdate: prepareSavedPage,
                 preserveState: 'errors',
             });
     }
@@ -235,6 +248,7 @@ export function useEpisodeScreenplay(props: EpisodeWorkspaceProps) {
         approveErrors,
         editorStale,
         clearDraft,
+        prepareSavedPage,
         hasDraft,
         changedFields,
         saveScript,

@@ -43,6 +43,9 @@ test('рабочая область отдаёт сценарий и скрыв�
         ->assertInertia(fn(Assert $page): Assert => $page
             ->component('Episodes/Show')
             ->where('episode.id', $context['episode']->id)
+            ->where('episode.revisions.0.number', $context['revision']->number)
+            ->where('episode.revisions.0.title', $context['revision']->title)
+            ->where('episode.revisions.0.status', $context['revision']->status->value)
             ->where('episode.current_revision.scenes.0.shots.0.id', $context['shot']->id)
             ->where('episode.current_revision.scenes.0.shots.0.title', 'Указатель')
             ->where('screenplay.scenes.0.shots.0.plan_type', 'Крупный план')

@@ -10,6 +10,8 @@ import EpisodeOverview from '@/components/episodes/EpisodeOverview.vue';
 import EpisodeRelease from '@/components/episodes/EpisodeRelease.vue';
 import EpisodeShotList from '@/components/episodes/EpisodeShotList.vue';
 import SeasonScriptImport from '@/components/episodes/SeasonScriptImport.vue';
+import ScreenplayDialog from './ScreenplayDialog.vue';
+import ScreenplayEpisodeSettings from './ScreenplayEpisodeSettings.vue';
 import SceneScriptEditor from '@/components/episodes/SceneScriptEditor.vue';
 import Heading from '@/components/Heading.vue';
 import ProjectArtwork from '@/components/projects/ProjectArtwork.vue';
@@ -67,6 +69,7 @@ const {
     approveErrors,
     editorStale,
     clearDraft,
+    prepareSavedPage,
     hasDraft,
     changedFields,
     saveScript,
@@ -110,7 +113,11 @@ const panelTitles: Record<string, string> = {
 const panel = ref('screenplay');
 const detail = ref<number | null>(null);
 const memoryOpen = ref(false);
-const overview = computed(() => panel.value !== 'shots' && panel.value !== 'release' && !!revision.value && detail.value === null);
+function selectScene(index: number) {
+    detail.value = index;
+    history.replaceState(history.state, '', '#screenplay/' + (index + 1));
+}
+const overview = computed(() => panel.value === 'montage' && !!revision.value && detail.value === null);
 const editingShot = computed(() => (panel.value === 'montage' && detail.value !== null ? shots.value[detail.value] : null));
 const editingTake = computed(() => editingShot.value?.takes.find((take) => take.id === assemblyForm.shots[detail.value ?? 0]?.prompt_id));
 const editingVideo = computed(() => editingTake.value?.media.find((m) => m.collection === 'shot-video'));
@@ -153,10 +160,19 @@ function restorePanel() {
               : Number(row) - 1;
     detail.value =
         Number.isInteger(index) && index >= 0 && index < (key === 'screenplay' ? scriptForm.script.scenes.length : shots.value.length) ? index : null;
+    if (key === 'screenplay' && row && detail.value === null && scriptForm.script.scenes.length) {
+        selectScene(0);
+    }
     leaveDialogueFocus();
     panel.value = panels.some((item) => item.key === key) ? key : 'screenplay';
 }
 useHashNavigation(restorePanel);
+watch(
+    () => scriptForm.script.scenes.length,
+    (count) => {
+        if (panel.value === 'screenplay' && detail.value !== null && detail.value >= count && count > 0) selectScene(count - 1);
+    },
+);
 const preview = computed(() => allAssemblies.value.flatMap((item) => item.media).find((item) => item.collection === 'episode-video'));
 function refresh() {
     router.get(
@@ -184,7 +200,6 @@ function refresh() {
                 'episode-release-page': panel === 'release',
                 'screenplay-page': panel === 'screenplay' && !dialogueFocus,
                 'episode-overview-page': overview,
-                'scene-detail-page': panel === 'screenplay' && detail !== null && !dialogueFocus,
                 'trim-detail-page': panel === 'montage' && detail !== null,
             }"
             @keydown.esc="leaveDialogueFocus"
@@ -204,7 +219,8 @@ function refresh() {
                 <div v-show="!dialogueFocus" class="flex flex-wrap items-start justify-between gap-4">
                     <Heading
                         v-if="panel !== 'shots'"
-                        :title="panel === 'release' ? episode.title : (panelTitles[panel] ?? 'Сценарий эпизода')"
+                        class="min-w-0 wrap-anywhere"
+                        :title="panel === 'release' || panel === 'screenplay' ? episode.title : (panelTitles[panel] ?? 'Сценарий эпизода')"
                         :description="series.name + ' / Эпизод ' + String(episode.number).padStart(2, '0')"
                     />
                     <div v-else class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
@@ -218,15 +234,8 @@ function refresh() {
                         @click="buildAssembly"
                         >Собрать монтаж</Button
                     >
-                    <Button
-                        v-else-if="overview && panel === 'screenplay'"
-                        class="h-11"
-                        :disabled="!online || archived || scriptForm.processing || editorStale || !characters.length"
-                        @click="saveScript"
-                        >Сохранить черновик</Button
-                    >
                     <ConfirmationDialog
-                        v-else-if="hasDraft && panel !== 'release'"
+                        v-if="hasDraft && panel !== 'release' && panel !== 'screenplay' && !overview"
                         heading="Сброс несохранённых изменений"
                         title="Сбросить черновик?"
                         description="Несохранённые изменения будут заменены последней сохранённой версией сценария."
@@ -258,131 +267,34 @@ function refresh() {
                             <dd>{{ changedFields.join(', ') || 'Черновик сценария' }}</dd>
                         </div>
                     </ConfirmationDialog>
-                    <Button v-else-if="panel !== 'release'" variant="outline" class="h-11" @click="refresh"
+                    <Button v-else-if="panel !== 'release' && panel !== 'screenplay' && !overview" variant="outline" class="h-11" @click="refresh"
                         ><RefreshCw class="size-4" aria-hidden="true" /><span :class="{ 'sr-only': panel === 'shots' }"
                             >Обновить результаты</span
                         ></Button
                     >
-                </div>
-            </template>
-            <nav v-show="!dialogueFocus" aria-label="Этапы эпизода" class="flex flex-wrap gap-2">
-                <a
-                    v-for="item in panels"
-                    :key="item.key"
-                    :href="'#' + item.key"
-                    :aria-current="!memoryOpen && panel === item.key ? 'page' : undefined"
-                    class="bg-muted aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground inline-flex min-h-10 items-center rounded-lg px-4 text-sm"
-                    @click="panel = item.key"
-                    >{{ item.label }}</a
-                >
-                <a
-                    v-if="revision?.source_assembly_id || sourceAssembly"
-                    :aria-current="memoryOpen ? 'page' : undefined"
-                    href="#history"
-                    class="bg-muted aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground inline-flex min-h-10 items-center rounded-lg px-4 text-sm"
-                    >История</a
-                >
-            </nav>
-            <EpisodeRelease v-if="panel === 'release'" :workspace="props" :assemblies="allAssemblies" />
-            <EpisodeMemory v-else-if="memoryOpen" :workspace="props" :assembly="revision ? memoryAssembly : sourceAssembly" />
-            <template v-else>
-                <p v-if="archived" class="bg-muted text-muted-foreground rounded-lg border p-4 text-sm">
-                    Сериал в архиве. Сохранённые сценарии, дубли и монтажи доступны для просмотра.
-                </p>
-                <p v-if="!project.is_active" role="status" class="bg-muted text-muted-foreground rounded-lg border p-4 text-sm">
-                    Проект выключен. Включите его в настройках, чтобы создавать и публиковать новые видео.
-                </p>
-                <p
-                    v-if="episode.validity === 'requires_review'"
-                    role="alert"
-                    class="border-destructive/30 text-destructive rounded-lg border p-4 text-sm"
-                >
-                    Предыдущий принятый эпизод изменился. Проверьте источник и сохраните новую версию сценария перед продолжением или публикацией.
-                </p>
-                <EpisodeShotList
-                    v-if="panel === 'shots' && revision"
-                    :revision="revision"
-                    :selected-take-ids="acceptedTakeIds"
-                    :detail="detail"
-                    :params="params"
-                    :archived="archived"
-                    :project-enabled="project.is_active"
-                    :request-key="requestKey"
-                    :ready-sources-for="readySourcesFor"
-                />
-                <p v-else-if="panel === 'shots'" class="studio-panel">Сохраните первую версию сценария, чтобы перейти к кадрам.</p>
-                <div v-else class="episode-columns grid items-start gap-4 md:grid-cols-[min(34%,400px)_minmax(0,1fr)]">
-                    <aside v-show="dialogueFocus" class="dialogue-preview studio-panel">
-                        <ProjectArtwork :name="project.name" :cover="project.cover" loading="eager" class="rounded-lg" />
-                        <h2>{{ series.name }}</h2>
-                        <p>Эпизод {{ String(episode.number).padStart(2, '0') }}</p>
-                    </aside>
-                    <aside v-if="editingShot && !dialogueFocus" class="studio-panel trim-player">
-                        <h2>Предпросмотр</h2>
-                        <video
-                            v-if="editingVideo"
-                            :key="editingVideo.id"
-                            :src="editingVideo.url"
-                            :poster="editingImage?.url"
-                            controls
-                            preload="metadata"
-                            aria-label="Предпросмотр выбранного дубля"
-                            @loadedmetadata="selectedDuration = ($event.target as HTMLVideoElement).duration"
-                        />
-                        <p v-if="editingTake">
-                            Кадр {{ String((detail ?? 0) + 1).padStart(2, '0') }} · дубль {{ String(editingTake.take_number).padStart(2, '0') }}
-                        </p>
-                        <p v-else>Выберите готовый дубль</p>
-                    </aside>
-                    <EpisodePreview v-else-if="!dialogueFocus && preview" class="episode-video" :src="preview.url" :poster="firstThumbnail" />
-                    <div v-else-if="!dialogueFocus" class="studio-panel">
-                        <h2>Предпросмотр эпизода</h2>
-                        <p>Видео появится после сборки.</p>
-                    </div>
-                    <div class="min-w-0 space-y-5">
-                        <EpisodeOverview
-                            v-if="overview && revision"
-                            :panel="panel"
-                            :revision="revision"
-                            :screenplay="scriptForm.script"
-                            :selection="assemblyForm.shots"
-                            @open="openRow"
-                        />
-                        <a
-                            v-if="detail !== null && !dialogueFocus"
-                            :href="'#' + panel"
-                            class="text-muted-foreground inline-block text-sm underline"
-                            >{{ panelTitles[panel] }}</a
-                        >
-                        <section
-                            v-if="panel === 'screenplay' && !dialogueFocus && (scriptRestored || scriptSaveError || editorStale)"
-                            class="studio-panel space-y-3"
-                            role="status"
-                        >
-                            <h2>Черновик</h2>
-                            <strong>{{
-                                editorStale ? 'Серверная версия изменилась' : scriptSaveError ? 'Сохранение не выполнено' : 'Черновик восстановлен'
-                            }}</strong>
-                            <p v-if="editorStale">
-                                В другой вкладке сохранена версия {{ revision?.number }}. Ваш ввод основан на версии {{ sourceVersion }}.
-                            </p>
-                            <p v-else>{{ scriptSaveError || 'Ввод из этой вкладки восстановлен после перезагрузки.' }}</p>
-                            <div v-if="editorStale && scriptConflict" class="grid gap-3 sm:grid-cols-2">
-                                <p>В этой вкладке<br />{{ scriptConflict.local }}</p>
-                                <p>На сервере<br />{{ scriptConflict.server }}</p>
-                                <p>{{ scriptConflict.label }}</p>
-                            </div>
-                            <div class="flex flex-wrap gap-3">
-                                <Button v-if="editorStale" variant="outline" @click="keepLocalVersion">Оставить локальную копию</Button>
-                                <Button v-else :disabled="!online || archived || scriptForm.processing" @click="saveScript">{{
-                                    scriptSaveError ? 'Повторить сохранение' : 'Сохранить изменения'
-                                }}</Button>
-                                <Button variant="outline" @click="loadServerVersion">{{
-                                    editorStale ? 'Загрузить версию ' + revision?.number : 'Сбросить'
-                                }}</Button>
-                            </div>
-                        </section>
-                        <div v-show="!overview && panel === 'screenplay'" class="script-workspace space-y-5">
+                    <div v-if="panel === 'screenplay'" class="flex flex-wrap items-center gap-3">
+                        <span class="bg-muted rounded-full px-3 py-1 text-sm">{{
+                            revision ? 'Версия ' + revision.number + ' · ' + revisionStatusLabels[revision.status] : 'Новый черновик'
+                        }}</span>
+                        <ScreenplayDialog title="Действия со сценарием" label="Действия">
+                            <ScreenplayEpisodeSettings
+                                v-model="scriptForm.script"
+                                :characters="characters"
+                                :errors="editorErrors"
+                                :disabled="archived || scriptForm.processing || editorStale"
+                            />
+                            <details class="rounded-lg border p-3">
+                                <summary>История версий</summary>
+                                <ul class="mt-2 grid gap-2">
+                                    <li v-for="version in episode.revisions" :key="version.number">
+                                        Версия {{ version.number }} · {{ revisionStatusLabels[version.status] }} · {{ version.title }}
+                                    </li>
+                                </ul>
+                                <p v-if="!revision">Сохранённых версий пока нет.</p>
+                            </details>
+                            <a v-if="revision?.source_assembly_id || sourceAssembly" href="#history" class="underline"
+                                >Контекст предыдущего эпизода</a
+                            >
                             <details class="bg-card rounded-xl border p-5 open:space-y-4 sm:p-6">
                                 <summary class="cursor-pointer font-semibold">
                                     {{ revision ? 'Память истории на момент сохранения' : 'Память истории для следующего эпизода' }}
@@ -422,12 +334,8 @@ function refresh() {
                                     }}
                                 </p>
                             </details>
-                            <section
-                                v-if="!archived"
-                                class="bg-card space-y-4 rounded-xl border p-5 sm:p-7"
-                                aria-labelledby="script-generation-title"
-                            >
-                                <h2 id="script-generation-title" class="text-lg font-semibold">Подготовка сценария</h2>
+                            <details v-if="!archived" class="grid gap-3" aria-labelledby="script-generation-title">
+                                <summary id="script-generation-title">Подготовка сценария</summary>
                                 <form class="grid gap-3" @submit.prevent="generateScript">
                                     <Label for="script-brief">Что должно произойти в эпизоде?</Label
                                     ><textarea
@@ -444,6 +352,7 @@ function refresh() {
                                             type="submit"
                                             class="h-11"
                                             :disabled="
+                                                !online ||
                                                 !project.is_active ||
                                                 editorStale ||
                                                 generateForm.processing ||
@@ -464,25 +373,173 @@ function refresh() {
                                     Чтобы написать эпизод, утвердите образ хотя бы одного персонажа.
                                     <Link :href="route('projects.show', project.id)" class="text-primary underline">Персонажи</Link>
                                 </p>
-                            </section>
-                            <section class="bg-card space-y-4 rounded-xl border p-5 sm:p-7" aria-labelledby="script-editor-title">
-                                <div class="flex flex-wrap items-center justify-between gap-3">
-                                    <h2 id="script-editor-title" class="text-lg font-semibold">Редактор сценария</h2>
-                                    <span v-if="revision" class="text-muted-foreground text-sm"
-                                        >Версия {{ revision.number
-                                        }}<template v-if="revisionStatusLabels[revision.status]">
-                                            · {{ revisionStatusLabels[revision.status] }}</template
-                                        ></span
-                                    >
-                                </div>
-                                <p class="text-muted-foreground text-sm">
-                                    Выберите персонажей, расположите сцены по порядку и опишите кадры. После сохранения предыдущие версии останутся в
-                                    истории.
-                                </p>
-                                <p v-if="editorStale" role="alert" class="text-destructive text-sm">
-                                    Появилась новая версия эпизода. Скопируйте изменения из черновика перед загрузкой новой версии.
-                                </p>
-                                <form class="grid gap-5" @submit.prevent="saveScript" @invalid.capture="leaveDialogueFocus">
+                            </details>
+                            <ScreenplayJsonDialog
+                                v-if="panel === 'screenplay' && !dialogueFocus"
+                                v-model="scriptText"
+                                :episode-id="episode.id"
+                                :screenplay="scriptForm.script"
+                                :json-error="jsonError"
+                                :save-error="scriptSaveError || scriptErrors"
+                                :draft-stored="draftStored"
+                                :read-only="archived"
+                                :processing="scriptForm.processing"
+                                :disabled="archived || editorStale || !online"
+                                :check-json="checkJson"
+                                @import="importScript"
+                                ><SeasonScriptImport
+                                    v-if="!archived"
+                                    :series="series"
+                                    :episode="episode"
+                                    :prepare-saved-page="prepareSavedPage"
+                                    :disabled="editorStale || !online || scriptForm.processing"
+                            /></ScreenplayJsonDialog>
+
+                            <ConfirmationDialog
+                                v-if="hasDraft"
+                                heading="Сброс несохранённых изменений"
+                                title="Сбросить черновик?"
+                                description="Ввод будет заменён сохранённой версией."
+                                action="Сбросить изменения"
+                                destructive
+                                @confirm="refresh"
+                                ><template #trigger><Button variant="outline">Обновить результаты</Button></template></ConfirmationDialog
+                            >
+                            <Button v-else variant="outline" @click="refresh">Обновить результаты</Button></ScreenplayDialog
+                        >
+                    </div>
+                </div>
+            </template>
+            <nav v-show="!dialogueFocus" aria-label="Этапы эпизода" class="flex flex-wrap gap-2">
+                <a
+                    v-for="item in panels"
+                    :key="item.key"
+                    :href="'#' + item.key"
+                    :aria-current="!memoryOpen && panel === item.key ? 'page' : undefined"
+                    class="bg-muted aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground inline-flex min-h-10 items-center rounded-lg px-4 text-sm"
+                    @click="panel = item.key"
+                    >{{ item.label }}</a
+                >
+                <a
+                    v-if="panel !== 'screenplay' && (revision?.source_assembly_id || sourceAssembly)"
+                    :aria-current="memoryOpen ? 'page' : undefined"
+                    href="#history"
+                    class="bg-muted aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground inline-flex min-h-10 items-center rounded-lg px-4 text-sm"
+                    >История</a
+                >
+            </nav>
+            <EpisodeRelease v-if="panel === 'release'" :workspace="props" :assemblies="allAssemblies" />
+            <EpisodeMemory v-else-if="memoryOpen" :workspace="props" :assembly="revision ? memoryAssembly : sourceAssembly" />
+            <template v-else>
+                <p v-if="archived" class="bg-muted text-muted-foreground rounded-lg border p-4 text-sm">
+                    Сериал в архиве. Сохранённые сценарии, дубли и монтажи доступны для просмотра.
+                </p>
+                <p v-if="!project.is_active" role="status" class="bg-muted text-muted-foreground rounded-lg border p-4 text-sm">
+                    Проект выключен. Включите его в настройках, чтобы создавать и публиковать новые видео.
+                </p>
+                <p
+                    v-if="episode.validity === 'requires_review'"
+                    role="alert"
+                    class="border-destructive/30 text-destructive rounded-lg border p-4 text-sm"
+                >
+                    Предыдущий принятый эпизод изменился. Проверьте источник и сохраните новую версию сценария перед продолжением или публикацией.
+                </p>
+                <EpisodeShotList
+                    v-if="panel === 'shots' && revision"
+                    :revision="revision"
+                    :selected-take-ids="acceptedTakeIds"
+                    :detail="detail"
+                    :params="params"
+                    :archived="archived"
+                    :project-enabled="project.is_active"
+                    :request-key="requestKey"
+                    :ready-sources-for="readySourcesFor"
+                />
+                <p v-else-if="panel === 'shots'" class="studio-panel">Сохраните первую версию сценария, чтобы перейти к кадрам.</p>
+                <div
+                    v-else
+                    class="episode-columns grid min-w-0 items-start gap-4"
+                    :class="{ 'md:grid-cols-[min(34%,400px)_minmax(0,1fr)]': panel !== 'screenplay' }"
+                >
+                    <aside v-show="dialogueFocus" class="dialogue-preview studio-panel">
+                        <ProjectArtwork :name="project.name" :cover="project.cover" loading="eager" class="rounded-lg" />
+                        <h2>{{ series.name }}</h2>
+                        <p>Эпизод {{ String(episode.number).padStart(2, '0') }}</p>
+                    </aside>
+                    <aside v-if="editingShot && !dialogueFocus" class="studio-panel trim-player">
+                        <h2>Предпросмотр</h2>
+                        <video
+                            v-if="editingVideo"
+                            :key="editingVideo.id"
+                            :src="editingVideo.url"
+                            :poster="editingImage?.url"
+                            controls
+                            preload="metadata"
+                            aria-label="Предпросмотр выбранного дубля"
+                            @loadedmetadata="selectedDuration = ($event.target as HTMLVideoElement).duration"
+                        />
+                        <p v-if="editingTake">
+                            Кадр {{ String((detail ?? 0) + 1).padStart(2, '0') }} · дубль {{ String(editingTake.take_number).padStart(2, '0') }}
+                        </p>
+                        <p v-else>Выберите готовый дубль</p>
+                    </aside>
+                    <EpisodePreview
+                        v-else-if="panel !== 'screenplay' && !dialogueFocus && preview"
+                        class="episode-video"
+                        :src="preview.url"
+                        :poster="firstThumbnail"
+                    />
+                    <div v-else-if="panel !== 'screenplay' && !dialogueFocus" class="studio-panel">
+                        <h2>Предпросмотр эпизода</h2>
+                        <p>Видео появится после сборки.</p>
+                    </div>
+                    <div class="min-w-0 space-y-5">
+                        <EpisodeOverview
+                            v-if="overview && revision"
+                            :panel="panel"
+                            :revision="revision"
+                            :screenplay="scriptForm.script"
+                            :selection="assemblyForm.shots"
+                            @open="openRow"
+                        />
+                        <a
+                            v-if="panel !== 'screenplay' && detail !== null && !dialogueFocus"
+                            :href="'#' + panel"
+                            class="text-muted-foreground inline-block text-sm underline"
+                            >{{ panelTitles[panel] }}</a
+                        >
+                        <section
+                            v-if="panel === 'screenplay' && !dialogueFocus && (scriptRestored || scriptSaveError || editorStale)"
+                            class="studio-panel space-y-3"
+                            role="status"
+                        >
+                            <h2>Черновик</h2>
+                            <strong>{{
+                                editorStale ? 'Серверная версия изменилась' : scriptSaveError ? 'Сохранение не выполнено' : 'Черновик восстановлен'
+                            }}</strong>
+                            <p v-if="editorStale">
+                                В другой вкладке сохранена версия {{ revision?.number }}. Ваш ввод основан на версии {{ sourceVersion }}.
+                            </p>
+                            <p v-else>{{ scriptSaveError || 'Ввод из этой вкладки восстановлен после перезагрузки.' }}</p>
+                            <div v-if="editorStale && scriptConflict" class="grid gap-3 sm:grid-cols-2">
+                                <p>В этой вкладке<br />{{ scriptConflict.local }}</p>
+                                <p>На сервере<br />{{ scriptConflict.server }}</p>
+                                <p>{{ scriptConflict.label }}</p>
+                            </div>
+                            <div class="flex flex-wrap gap-3">
+                                <Button v-if="editorStale" variant="outline" @click="keepLocalVersion">Оставить локальную копию</Button>
+                                <Button v-else :disabled="!online || archived || scriptForm.processing" @click="saveScript">{{
+                                    scriptSaveError ? 'Повторить сохранение' : 'Сохранить изменения'
+                                }}</Button>
+                                <Button variant="outline" @click="loadServerVersion">{{
+                                    editorStale ? 'Загрузить версию ' + revision?.number : 'Сбросить'
+                                }}</Button>
+                            </div>
+                        </section>
+                        <div v-show="!overview && panel === 'screenplay'" class="script-workspace space-y-5">
+                            <section>
+                                <p v-if="!online" role="status" class="studio-panel mb-4">Нет связи. Изменения сохраняются в этой вкладке.</p>
+                                <form novalidate class="grid gap-5" @submit.prevent="saveScript">
                                     <SceneScriptEditor
                                         v-model="scriptForm.script"
                                         v-model:recovering-line="recoveringLine"
@@ -495,10 +552,15 @@ function refresh() {
                                         :online="online"
                                         :draft-stored="draftStored"
                                         :disabled="archived || scriptForm.processing || editorStale"
+                                        @select-scene="selectScene"
                                     />
                                     <InputError :message="scriptErrors" />
-                                    <div class="flex flex-wrap gap-3">
-                                        <Button
+                                    <div
+                                        class="studio-panel flex flex-wrap items-center justify-end gap-3 min-[800px]:ml-[15.625rem] lg:ml-[16.125rem]"
+                                    >
+                                        <span class="text-muted-foreground mr-auto text-sm">{{
+                                            scriptForm.isDirty ? 'Есть несохранённые изменения' : 'Версия сценария'
+                                        }}</span><Button
                                             type="submit"
                                             class="h-11"
                                             :disabled="!online || archived || scriptForm.processing || editorStale || !characters.length"
@@ -508,7 +570,7 @@ function refresh() {
                                             type="button"
                                             variant="outline"
                                             class="h-11"
-                                            :disabled="archived || approveForm.processing || scriptForm.isDirty"
+                                            :disabled="!online || editorStale || archived || approveForm.processing || scriptForm.isDirty"
                                             @click="approveScript"
                                             >Утвердить версию {{ revision.number }}</Button
                                         >
@@ -517,25 +579,6 @@ function refresh() {
                                 </form>
                             </section>
                         </div>
-                        <ScreenplayJsonDialog
-                            v-if="panel === 'screenplay' && !dialogueFocus"
-                            v-model="scriptText"
-                            :episode-id="episode.id"
-                            :screenplay="scriptForm.script"
-                            :json-error="jsonError"
-                            :save-error="scriptSaveError || scriptErrors"
-                            :draft-stored="draftStored"
-                            :read-only="archived"
-                            :processing="scriptForm.processing"
-                            :disabled="archived || editorStale || !online"
-                            :check-json="checkJson"
-                            @import="importScript"
-                            ><SeasonScriptImport
-                                v-if="!archived"
-                                :series="series"
-                                :episode="episode"
-                                :disabled="editorStale || !online || scriptForm.processing"
-                        /></ScreenplayJsonDialog>
                         <p v-if="panel === 'montage' && (revision?.status !== 'approved' || archived)" class="studio-panel">
                             Для нового монтажа нужен утверждённый сценарий активного сериала.
                         </p>
@@ -624,6 +667,20 @@ function refresh() {
     }
 }
 
+.screenplay-page > nav {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+    gap: 4px;
+}
+.screenplay-page > nav a:where(:not([aria-current])) {
+    background: transparent;
+}
+@media (max-width: 699px) {
+    .screenplay-page > nav a {
+        padding-inline: 8px;
+        font-size: 13px;
+    }
+}
 .screenplay-page {
     container: screenplay / inline-size;
 }
@@ -678,32 +735,6 @@ function refresh() {
     max-height: 410px;
     margin: 16px 0;
     background: #111;
-}
-.scene-detail-page .episode-columns {
-    display: block;
-}
-.scene-detail-page :is(.episode-video, .episode-columns > .studio-panel) {
-    display: none;
-}
-.scene-detail-page .script-workspace > section:has(#script-generation-title) {
-    order: 2;
-}
-.scene-detail-page .script-workspace {
-    display: flex;
-    flex-direction: column;
-}
-.scene-detail-page .script-workspace > section:has(#script-editor-title) > .flex:first-child,
-.scene-detail-page .script-workspace > section:has(#script-editor-title) > .text-muted-foreground {
-    display: none;
-}
-.scene-detail-page .script-workspace > section:has(#script-editor-title) {
-    border: none;
-    background: transparent;
-    padding: 0;
-    order: 0;
-}
-.scene-detail-page .script-workspace > details {
-    order: 1;
 }
 @media (max-width: 767px) {
     .trim-player {

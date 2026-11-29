@@ -114,6 +114,7 @@ interface EpisodeSummary {
     validity: string;
     current_revision_id: number | null;
     accepted_assembly_id: number | null;
+    revisions?: { number: number; title: string; status: string }[];
     current_revision: EpisodeRevisionSummary | null;
     accepted_assembly: EpisodeAssemblySummary | null;
     script_generation_status: string | null;

@@ -66,6 +66,24 @@ dialog{background:var(--card);color:var(--text);border:1px solid var(--line);bor
 .editor{display:grid;grid-template-columns:234px minmax(0,1fr);gap:24px;align-items:start}.panel{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:20px;min-width:0}.stack{display:grid;gap:20px}.chapter{width:100%;text-align:left;min-height:52px;padding:8px 12px;border-radius:8px;margin-top:5px;font-size:14px}.chapter.on{background:var(--sel);color:var(--ring);font-weight:bold}.chapter small,.mutedline{display:block;color:var(--muted);font-size:13px;margin-top:5px}.titlegroup{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.tag{background:var(--sel);color:var(--ring);padding:5px 9px;border-radius:6px;font-size:12px}.scenehead{padding-bottom:16px;border-bottom:1px solid var(--line)}.scenehead h2{font-size:24px;margin:3px 0}.sceneinfo{margin-top:14px}.shotpick{display:flex;gap:8px;overflow:auto;padding:2px 3px 8px}.shotpick button{flex:none}.shotpick [aria-pressed=true]{background:var(--sel);color:var(--ring)}.inner-tabs{margin:14px 0}.field{display:grid;gap:6px;font-size:14px;min-width:0}.field input,.field textarea,.field select{font:inherit;color:inherit;width:100%;min-height:48px;border:1px solid var(--input);border-radius:10px;background:var(--bg);padding:10px 12px}.field textarea{resize:vertical}.field select{appearance:none;padding-right:40px}.select-wrap{display:block;position:relative}.select-wrap .ic{position:absolute;right:14px;width:16px;height:16px;top:16px;pointer-events:none}.fields{display:grid;gap:14px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.check{display:flex;gap:10px;align-items:center;min-height:44px;font-size:14px}.check input{accent-color:var(--ring);width:17px;height:17px}.section-rule{padding-top:14px;border-top:1px solid var(--line)}.rail-time,.track{display:grid;grid-template-columns:minmax(96px,145px) minmax(0,1fr);gap:12px;align-items:center}.rail-time{color:var(--muted);font:11px Mono;margin:10px 0}.scale{display:flex;justify-content:space-between}.track{padding:8px 0;border-top:1px solid var(--line);font-size:13px}.track small{display:block;color:var(--muted)}.trackline{position:relative;height:44px;background:var(--bg);border-radius:8px;background-image:linear-gradient(to right,var(--line) 1px,transparent 1px);background-size:25% 100%}.barseg{position:absolute;min-width:44px;height:36px;top:4px;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:var(--sel);color:var(--ring);border:1px solid var(--ring);border-radius:6px;font-size:12px;padding:0 7px}.barseg.audio{color:var(--prog);border-color:var(--prog);background:var(--field)}.trackfooter{padding-top:12px;border-top:1px solid var(--line)}.refgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.refgrid img{display:block;width:100%;height:110px;object-fit:cover;border-radius:8px}.bottom-actions{display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap}.panel details summary{cursor:pointer;min-height:36px;padding-top:7px}.small{font-size:12px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}button:focus-visible,textarea:focus-visible{outline:2px solid var(--ring);outline-offset:3px}
 @media(max-width:1050px){.editor{grid-template-columns:178px minmax(0,1fr);gap:16px}.panel{padding:16px}}
 @media(max-width:799px){.editor,.pair{grid-template-columns:1fr}.editor{gap:16px}.chapters{display:flex;flex-wrap:wrap;gap:5px}.chapter{width:auto}.row .btn{white-space:normal}.rail-time,.track{grid-template-columns:85px minmax(0,1fr);gap:8px}.track small{font-size:11px}}
+
+#chapters{display:grid;gap:6px;margin:12px 0 16px}
+#shotpick{margin:14px 0 16px;gap:10px}
+.inner-tabs{margin:18px 0 22px}
+.modalbody .entity-order{display:grid;gap:10px;border-top:1px solid var(--line);padding-top:16px;margin-top:6px}
+.entity-order .row,.bottom-actions .row{gap:12px}
+.entity-delete{justify-self:start;color:var(--bad)}
+.trackfooter{margin-top:8px;padding-top:16px;gap:12px}
+@media(max-width:799px){#chapters{display:flex}.titlegroup{row-gap:14px}.modalbody .entity-order .btn{white-space:normal}}
+
+.modalbody .entity-order{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px}
+.order-start{display:flex;align-items:center;gap:12px;font-size:14px;color:var(--muted)}
+.order-control{display:inline-flex;border:1px solid var(--input);border-radius:10px}
+.order-arrow{display:grid;place-items:center;width:44px;height:44px;padding:0;font-size:19px;line-height:1;border-radius:8px}
+.order-arrow+.order-arrow{border-left:1px solid var(--line);border-top-left-radius:0;border-bottom-left-radius:0}
+.order-arrow:hover:enabled{background:var(--sel);color:var(--ring)}
+.entity-delete{color:var(--bad);padding-inline:10px;font-weight:400}
+.entity-delete:hover:enabled{background:var(--field)}
 </style></head><body>
 <svg style="display:none"><symbol id="i-ChartNoAxesColumn" viewBox="0 0 24 24"><path d="M5 21v-6"></path><path d="M12 21V3"></path><path d="M19 21V9"></path></symbol><symbol id="i-Folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></symbol><symbol id="i-Film" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M7 3v18"></path><path d="M3 7.5h4"></path><path d="M3 12h18"></path><path d="M3 16.5h4"></path><path d="M17 3v18"></path><path d="M17 7.5h4"></path><path d="M17 16.5h4"></path></symbol><symbol id="i-Clapperboard" viewBox="0 0 24 24"><path d="m12.296 3.464 3.02 3.956"></path><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z"></path><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><path d="m6.18 5.276 3.1 3.899"></path></symbol><symbol id="i-Send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"></path><path d="m21.854 2.147-10.94 10.939"></path></symbol><symbol id="i-Radio" viewBox="0 0 24 24"><path d="M16.247 7.761a6 6 0 0 1 0 8.478"></path><path d="M19.075 4.933a10 10 0 0 1 0 14.134"></path><path d="M4.925 19.067a10 10 0 0 1 0-14.134"></path><path d="M7.753 16.239a6 6 0 0 1 0-8.478"></path><circle cx="12" cy="12" r="2"></circle></symbol><symbol id="i-CreditCard" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="5" rx="2"></rect><line x1="2" x2="22" y1="10" y2="10"></line><path d="M6 14h2"></path></symbol><symbol id="i-Scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"></circle><path d="M8.12 8.12 12 12"></path><path d="M20 4 8.12 15.88"></path><circle cx="6" cy="18" r="3"></circle><path d="M14.8 14.8 20 20"></path></symbol><symbol id="i-Menu" viewBox="0 0 24 24"><path d="M4 5h16"></path><path d="M4 12h16"></path><path d="M4 19h16"></path></symbol><symbol id="i-Sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></symbol><symbol id="i-Moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"></path></symbol><symbol id="i-ChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"></path></symbol><symbol id="i-Upload" viewBox="0 0 24 24"><path d="M12 3v12"></path><path d="m17 8-5-5-5 5"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path></symbol><symbol id="i-CloudUpload" viewBox="0 0 24 24"><path d="M12 13v8"></path><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"></path><path d="m8 17 4-4 4 4"></path></symbol><symbol id="i-ArrowUpRight" viewBox="0 0 24 24"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></symbol><symbol id="i-Search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></symbol><symbol id="i-Play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"></path></symbol><symbol id="i-Pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1"></rect><rect x="5" y="3" width="5" height="18" rx="1"></rect></symbol><symbol id="i-Image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"></rect><circle cx="9" cy="9" r="2"></circle><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path></symbol><symbol id="i-AudioLines" viewBox="0 0 24 24"><path d="M2 10v3"></path><path d="M6 6v11"></path><path d="M10 3v18"></path><path d="M14 8v7"></path><path d="M18 5v13"></path><path d="M22 10v3"></path></symbol><symbol id="i-Video" viewBox="0 0 24 24"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"></path><rect x="2" y="6" width="14" height="12" rx="2"></rect></symbol><symbol id="i-FileJson" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"></path><path d="M14 2v5a1 1 0 0 0 1 1h5"></path><path d="M10 12a1 1 0 0 0-1 1v1a1 1 0 0 1-1 1 1 1 0 0 1 1 1v1a1 1 0 0 0 1 1"></path><path d="M14 18a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1 1 1 0 0 1-1-1v-1a1 1 0 0 0-1-1"></path></symbol><symbol id="i-X" viewBox="0 0 24 24"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></symbol><symbol id="i-Check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></symbol><symbol id="i-File" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"></path><path d="M14 2v5a1 1 0 0 0 1 1h5"></path></symbol><symbol id="i-Plus" viewBox="0 0 24 24"><path d="M5 12h14"></path><path d="M12 5v14"></path></symbol><symbol id="i-FolderOpen" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"></path></symbol><symbol id="i-Download" viewBox="0 0 24 24"><path d="M12 15V3"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path></symbol><symbol id="i-ListMusic" viewBox="0 0 24 24"><path d="M16 5H3"></path><path d="M11 12H3"></path><path d="M11 19H3"></path><path d="M21 16V5"></path><circle cx="18" cy="16" r="3"></circle></symbol><symbol id="i-Maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M21 8V5a2 2 0 0 0-2-2h-3"></path><path d="M3 16v3a2 2 0 0 0 2 2h3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path></symbol><symbol id="i-ChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></symbol><symbol id="i-FileText" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"></path><path d="M14 2v5a1 1 0 0 0 1 1h5"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></symbol><symbol id="i-ScrollText" viewBox="0 0 24 24"><path d="M15 12h-5"></path><path d="M15 8h-5"></path><path d="M19 17V5a2 2 0 0 0-2-2H4"></path><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"></path></symbol></svg>
 <aside aria-label="Разделы студии"><div class="brand"><span class="mark"><i></i><i></i><i></i></span><span>Poster</span></div><div id="side" class="sideitems"></div></aside>
@@ -204,15 +222,57 @@ function revise(){ $('#revision').textContent='Версия '+String(savedVersio
 $('#save').onclick=()=>{store();savedVersion++;approved=false;revise();$('#notice').textContent='Новая версия сохранена в макете.'};
 $('#approve').onclick=()=>openModal('Утвердить версию?', '<p>Эта версия станет основой для генерации кадров.</p>',()=>{approved=true;revise();$('#notice').textContent='Версия утверждена в макете.'},'Утвердить');
 let sceneParams={}, episodeParams={}, castVersions=['Эрвен · версия 2','Девочка · версия 1'];
-function entityActions(isScene){return '<div class="row">'+['Выше','Ниже','Удалить'].map((x,i)=>'<button type="button" class="btn outline" data-change="'+i+'" '+(i===2&&(isScene?scenes.length:shotNames[scene].length)<2?'disabled':'')+'>'+x+'</button>').join('')+'</div>'}
+function entityActions(isScene, index, count) {
+ const noun = isScene ? 'сцену' : 'кадр';
+ const moves = ['раньше', 'позже'].map((direction, i) => {
+  const label = 'Переместить ' + noun + ' ' + direction;
+  const disabled = i === 0 ? index === 0 : index === count - 1;
+  return '<button type="button" class="order-arrow" data-change="'+i+'" aria-label="'+label+'" title="'+label+'" '+(disabled?'disabled':'')+'><span aria-hidden="true">'+(i===0?'↑':'↓')+'</span></button>';
+ }).join('');
+ return '<section class="entity-order"><div class="order-start"><span>Порядок</span><div class="order-control" role="group" aria-label="Изменить порядок">'+moves+'</div></div><button type="button" class="btn entity-delete" data-change="2" '+(count<2?'disabled':'')+'>Удалить '+noun+'</button></section>';
+}
 function editEntity(isScene){
  const i=isScene?scene:shot,list=isScene?scenes:shotNames[scene],key=isScene?scene:scene+':'+shot,current=sceneParams[key]??{};
  const labels=['Цель сцены','Место','Время','В начале сцены','Ожидаемый финал'];
- openModal(isScene?'Параметры сцены':'Действия с кадром',fld('Название',list[i],'required')+(isScene?labels.map(x=>fld(x,current[x]??'')).join('')+ '<label class="check"><input type="checkbox">Сцена завершена</label>':'')+entityActions(isScene),()=>{
+ openModal(isScene?'Параметры сцены':'Действия с кадром',fld('Название',list[i],'required')+(isScene?labels.map(x=>fld(x,current[x]??'')).join('')+ '<label class="check"><input type="checkbox">Сцена завершена</label>':'')+entityActions(isScene,i,list.length),()=>{
  const inputs=$$('#modalFields .field input');list[i]=inputs[0].value;
  if(isScene){sceneParams[key]=Object.fromEntries(labels.map((x,j)=>[x,inputs[j+1].value]));drawList();$('#sceneMeta').textContent=[sceneParams[key]['Место'],sceneParams[key]['Время']].filter(Boolean).join(' · ')||$('#sceneMeta').textContent;$('#sceneGoal').textContent=sceneParams[key]['Цель сцены']||$('#sceneGoal').textContent}else drawList();
  },'Применить');
- for(const b of $$('[data-change]'))b.onclick=()=>{const act=+b.dataset.change;if(act===2){list.splice(i,1);if(isScene)shotNames.splice(i,1);show(isScene?Math.min(i,list.length-1):scene,isScene?0:Math.min(i,list.length-1))}else{const to=i+(act?1:-1);if(to<0||to>=list.length)return;[list[i],list[to]]=[list[to],list[i]];if(isScene)[shotNames[i],shotNames[to]]=[shotNames[to],shotNames[i]];show(isScene?to:scene,isScene?0:to)}$('#modal').close()};
+ const order = list.map((_, index) => index);
+ function changeOrder(act) {
+  store();
+  if(act===2){
+   order.splice(i,1);
+   list.splice(i,1);
+   if(isScene)shotNames.splice(i,1);
+  }else{
+   const to=i+(act?1:-1);
+   [order[i],order[to]]=[order[to],order[i]];
+   [list[i],list[to]]=[list[to],list[i]];
+   if(isScene)[shotNames[i],shotNames[to]]=[shotNames[to],shotNames[i]];
+  }
+  const previousDrafts = [...drafts];
+  drafts.clear();
+  for(const [key,value] of previousDrafts){
+   const [oldScene,oldShot]=key.split(':').map(Number);
+   const nextScene=isScene?order.indexOf(oldScene):oldScene;
+   const nextShot=!isScene&&oldScene===scene?order.indexOf(oldShot):oldShot;
+   if(nextScene>=0&&nextShot>=0)drafts.set(nextScene+':'+nextShot,value);
+  }
+  const next=act===2?Math.min(i,list.length-1):order.indexOf(i);
+  show(isScene?next:scene,isScene?0:next);
+ }
+ for(const button of $$('[data-change]'))button.onclick=()=>{
+  const action=Number(button.dataset.change);
+  if(action===2){
+   $('#modal').close();
+   const noun=isScene?'сцену':'кадр';
+   openModal('Удалить '+noun+'?', '<p>Из черновика будет удалён «'+safe(list[i])+'».'+(isScene?' Вместе со сценой удалятся её кадры.':'')+'</p>',()=>changeOrder(action),'Удалить '+noun);
+  }else{
+   changeOrder(action);
+   $('#modal').close();
+  }
+ };
 }
 function tools(){
  openModal('Действия со сценарием','<div class="fields">'+['Параметры эпизода','Персонажи и версии образов','Подготовка сценария','Контекст предыдущего эпизода','Импорт и экспорт JSON','История версий','Сбросить несохранённые изменения'].map((x,i)=>'<button type="button" class="btn outline" data-tool="'+i+'">'+x+'</button>').join('')+'</div>',()=>{});

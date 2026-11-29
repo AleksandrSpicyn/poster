@@ -39,6 +39,7 @@ readonly class EpisodeRepository extends EloquentRepository
     {
         $episode->loadMissing('series.media', 'series.project.media', 'series.project.coverFrame');
         $episode->load([
+            'revisions' => static fn(HasMany $query) => $query->select(['id', 'episode_id', 'number', 'title', 'status'])->orderByDesc('number'),
             'currentRevision.characterRevisions:character_revisions.id',
             'currentRevision.scenes.shots.prompts' => static function (HasMany $query): void {
                 $query->with('media', 'generationOperations')->orderByDesc('take_number')->limit(10);
