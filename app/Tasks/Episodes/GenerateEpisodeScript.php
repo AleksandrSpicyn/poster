@@ -88,6 +88,7 @@ TEXT,
                     if ($english && preg_match_all('/\p{Cyrillic}/u', $line->text) > preg_match_all('/\p{Latin}/u', $line->text)) {
                         throw ValidationException::withMessages(['dialogue' => 'Для английской озвучки нужна реплика на английском языке.']);
                     }
+
                     $words = str_word_count($line->text);
 
                     if ($english && $line->start_ms !== null && $line->end_ms !== null
@@ -105,6 +106,7 @@ TEXT,
                 if (array_diff($direction->reference_ids, $assets->modelKeys()) !== []) {
                     throw ValidationException::withMessages(['references' => 'Сценарий указывает отсутствующее изображение сериала.']);
                 }
+
                 $count = count($direction->visible_character_ids ?? []) + count($direction->reference_ids);
                 $direction->use_video_references = $count > 0 && $capabilities->maxReferenceImages > 1;
 

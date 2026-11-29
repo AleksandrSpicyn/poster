@@ -105,8 +105,10 @@ readonly class InspectEpisodeOutcome
                     $sampledShots[] = ['frames' => $samples, 'action' => $shot->action, 'direction' => $shot->direction()?->notes,
                         'visible_character_ids' => $shot->direction()?->visible_character_ids];
                 }
+
                 $timelineMs = $endMs;
             }
+
             $input = json_encode([
                 'language' => data_get($revision?->context_snapshot, 'specification.language', 'en'),
                 'characters' => $revision?->characterRevisions->map(fn($character): array => [

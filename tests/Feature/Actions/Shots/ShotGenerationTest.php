@@ -213,6 +213,7 @@ test('продолжение использует финальный кадр г
     ['shot' => $firstShot, 'actor' => $actor] = serialShotFixture();
     $scene = $firstShot->scene ?? throw new RuntimeException('Scene missing.');
     $scene->update(['is_closed' => true]);
+
     $shot = Shot::factory()->for($scene)->create(['position' => 2, 'transition_mode' => TransitionMode::CONTINUE_SCENE, 'source_anchor' => ['time_ms' => 0]]);
     $source = Prompt::factory()->recycle(workspaceOwner())->create(['project_id' => $firstShot->scene->episodeRevision?->episode?->series?->project_id, 'shot_id' => $firstShot->id, 'take_number' => 1, 'generated' => true]);
     $source->addMediaFromString('synthetic previous video')->usingFileName('previous.mp4')->toMediaCollection(Prompt::SHOT_VIDEO, 'local');
@@ -224,6 +225,7 @@ test('продолжение использует финальный кадр г
         $source->addMedia(base_path('tests/Fixtures/landscape.png'))->preservingOriginal()
             ->withCustomProperties(['checksum' => hash_file('sha256', base_path('tests/Fixtures/landscape.png'))])->toMediaCollection(Prompt::SHOT_LAST_FRAME, 'local');
     }
+
     Process::fake(['*ffmpeg*' => function (PendingProcess $process): ProcessResult {
         $command = $process->command;
         expect($command)->toBeArray();
@@ -1047,6 +1049,7 @@ test('передаёт закреплённый портрет в видео и 
     if ($changed) {
         File::put($portrait->getPath(), File::get(base_path('tests/Fixtures/landscape.png')));
     }
+
     app(SubmitShotGenerationAction::class)->run($video->id);
 
     if ($changed) {
@@ -1055,6 +1058,7 @@ test('передаёт закреплённый портрет в видео и 
 
         return;
     }
+
     Http::assertSent(fn(Request $request): bool => data_get($request['content'], '2.role') === 'reference_image'
         && data_get($request['content'], '2.image_url.url') === 'data:image/png;base64,' . base64_encode(File::get($prop->getPath()))
         && data_get($request['content'], '3.image_url.url') === 'data:image/png;base64,' . base64_encode(File::get($portrait->getPath())));
@@ -1137,6 +1141,7 @@ test('при нескольких дублях автоматически про
             'manifest' => ['shots' => [['shot_id' => $previous->id, 'prompt_id' => $first, 'trim_start_ms' => 0, 'trim_end_ms' => 400]]]]);
         $episode->update(['accepted_assembly_id' => $accepted->id]);
     }
+
     $shot = Shot::factory()->for($scene)->create(['position' => 2, 'transition_mode' => TransitionMode::CONTINUE_SCENE]);
     Bus::fake();
     Http::fake();

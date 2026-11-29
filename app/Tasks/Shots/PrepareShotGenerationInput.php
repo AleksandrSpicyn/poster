@@ -81,15 +81,18 @@ readonly class PrepareShotGenerationInput
                     if ($portrait === null) {
                         throw ValidationException::withMessages(['references' => 'Для персонажа ' . $member->name . ' нужен новый утверждённый референс.']);
                     }
+
                     $selected[] = $portrait->media_id;
                 }
             }
         }
+
         $videoReferences = [];
 
         if ($direction?->use_video_references && ($selected === [] || count($selected) + 1 > $settings->capabilities->maxReferenceImages)) {
             throw ValidationException::withMessages(['references' => 'Выберите референсы в пределах лимита видеомодели, учитывая стартовый кадр.']);
         }
+
         $assetIds = [...$selected, ...array_filter(array_map(static fn(ShotCueData $cue): ?int => $cue->asset_id, $direction->cues ?? []))];
         $assets = [];
 
@@ -145,14 +148,17 @@ readonly class PrepareShotGenerationInput
                     } catch (InvalidArgumentException $exception) {
                         throw ValidationException::withMessages(['references' => $exception->getMessage()]);
                     }
+
                     $pin = $pins[$id] ?? ['media_id' => $id, 'sha256' => $assets[$id]['checksum'], 'label' => $assets[$id]['label']];
 
                     if (in_array($pin['sha256'], $rejected, true)) {
                         throw ValidationException::withMessages(['references' => 'Видеомодель ранее отклонила изображение ' . $pin['label'] . '. Выберите другой файл.']);
                     }
+
                     $videoReferences[] = $pin;
                 }
             }
+
             $referenceMediaIds = $selected;
             $sourceReferencePosition = $sourceReferencePosition === null ? null : count($selected);
         }
@@ -294,7 +300,7 @@ TEXT;
             ...($direction instanceof ShotDirectionData ? ['direction' => $direction->toArray(), 'series_assets' => $assets] : []),
             'source_reference_position' => $sourceReferencePosition,
             'source_media_id' => $sourceMediaId,
-            ...($continuation->lastFrame === null ? [] : ['source_last_frame' => $continuation->lastFrame->toArray()]),
+            ...($continuation->lastFrame instanceof PinnedReferenceData ? ['source_last_frame' => $continuation->lastFrame->toArray()] : []),
             'source_sha256' => $sourceChecksum,
             'source_prompt_id' => $sourcePromptId,
             'source_assembly_id' => $sourceAssemblyId,

@@ -147,6 +147,7 @@ readonly class BuildEpisodeAssembly
         if ($checkLevel) {
             $audioFilter .= ',atrim=duration=' . $this->seconds($shot->durationMs) . ',astats=measure_perchannel=none:measure_overall=Peak_level';
         }
+
         $command = [
             'ffmpeg',
             '-nostats',

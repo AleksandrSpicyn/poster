@@ -49,7 +49,7 @@ final class InputRejection
         $audio = preg_match('/\bInputAudio[A-Za-z0-9_.-]*/', $error) === 1;
         $indexes = self::indexes($error);
 
-        if (! $image && ! $audio && ! ($indexes !== [] && preg_match('/\b(?:InvalidParameter|InvalidArgument|InputSensitiveContentDetected)\b|^HTTP (400|422) (?:content\[|slots=)/', $error))) {
+        if (! $image && ! $audio && ($indexes === [] || ! preg_match('/\b(?:InvalidParameter|InvalidArgument|InputSensitiveContentDetected)\b|^HTTP (400|422) (?:content\[|slots=)/', $error))) {
             return [];
         }
 

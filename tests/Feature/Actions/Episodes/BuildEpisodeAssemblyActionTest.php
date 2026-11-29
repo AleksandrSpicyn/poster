@@ -178,8 +178,10 @@ test('останавливает монтаж кадра с репликой б�
         $media->delete();
         $prompt->addMedia($path)->toMediaCollection('shot-video', 'local');
     }
+
     $shot = $prompt->shot()->firstOrFail();
     $shot->update(['dialogue' => [['character_id' => 1, 'text' => 'Come in.', 'start_ms' => 100, 'end_ms' => 800]]]);
+
     $assembly = app(RequestEpisodeAssemblyAction::class)->run($revision, new AssemblyManifestData([new AssemblyShotData($prompt->id, 0, 1000)]));
 
     expect(fn() => app(BuildEpisodeAssemblyAction::class)->run($assembly))->toThrow(RuntimeException::class, $silentTrack ? 'дорожка пуста' : 'отсутствует звуковая дорожка');

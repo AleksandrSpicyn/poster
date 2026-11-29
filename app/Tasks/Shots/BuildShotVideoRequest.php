@@ -131,6 +131,7 @@ class BuildShotVideoRequest
                 || $record->collection_name !== ($character ? CharacterRevision::REFERENCES : Series::ASSETS)) {
                 throw new RuntimeException('The pinned video reference is unavailable.');
             }
+
             $path = $record->getPath();
 
             $mime = ReferenceImage::mime($path);
@@ -139,6 +140,7 @@ class BuildShotVideoRequest
             if (hash('sha256', $bytes) !== $pin['sha256']) {
                 throw new RuntimeException('The pinned video reference changed.');
             }
+
             $images[] = 'data:' . $mime . ';base64,' . base64_encode($bytes);
         }
 

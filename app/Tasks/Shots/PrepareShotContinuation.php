@@ -53,6 +53,7 @@ readonly class PrepareShotContinuation
                     if ($ready->count() > 1) {
                         throw ValidationException::withMessages(['source_prompt_id' => 'У предыдущего кадра несколько готовых дублей. Выберите источник продолжения.']);
                     }
+
                     $sourcePromptId = $ready->first()?->id;
                 }
             }
@@ -92,6 +93,7 @@ readonly class PrepareShotContinuation
                     if ($native->disk !== 'local' || ! is_string($checksum) || ! is_file($native->getPath()) || hash_file('sha256', $native->getPath()) !== $checksum) {
                         throw ValidationException::withMessages(['source' => 'Финальный кадр исходного дубля изменился.']);
                     }
+
                     $lastFrame = new PinnedReferenceData($native->id, $checksum);
                 }
             } elseif ($sourceAssemblyId !== null) {

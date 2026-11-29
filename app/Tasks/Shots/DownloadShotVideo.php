@@ -119,6 +119,7 @@ class DownloadShotVideo
         if (! $response->successful() || $bytes === '' || strlen($bytes) >= 5 * 1024 * 1024) {
             return;
         }
+
         $mime = (@getimagesizefromstring($bytes))['mime'] ?? null;
         $extension = match ($mime) {
             'image/jpeg' => 'jpg',

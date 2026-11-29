@@ -7,6 +7,7 @@ namespace App\Actions\Shots;
 use App\Classes\Generators\VideoGenerator\Seedance\InputRejection;
 use App\Classes\Generators\VideoGenerator\Seedance\ReferenceImage;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
+use App\Data\VideoGenerationRequestData;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
 use App\Enums\VideoProvider;
@@ -120,7 +121,7 @@ readonly class SubmitShotGenerationAction
                     $summary = InputRejection::providerError($exception->response);
                     $code = rtrim('HTTP ' . $exception->response->status() . ' ' . $summary);
 
-                    if (isset($provider) && $provider === VideoProvider::SEEDANCE && $request !== null
+                    if (isset($provider) && $provider === VideoProvider::SEEDANCE && $request instanceof VideoGenerationRequestData
                         && str_starts_with($summary, 'InputImageSensitiveContentDetected')) {
                         $rejected = ReferenceImage::rejectedHashes($request, InputRejection::indexes($summary));
 
@@ -129,6 +130,7 @@ readonly class SubmitShotGenerationAction
                         }
                     }
                 }
+
                 $this->update->run($operation, $retryDownload ? GenerationOperationStatus::PLANNED : GenerationOperationStatus::FAILED, [...$attributes, 'error_code' => $code]);
 
                 if ($retryDownload) {
