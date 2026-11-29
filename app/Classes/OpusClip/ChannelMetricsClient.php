@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Classes\OpusClip;
 
-use App\Classes\Channels\FacebookOAuth;
 use App\Classes\Tiktok\TiktokClient;
 use App\Enums\ChannelType;
 use App\Models\Channel;
@@ -59,7 +58,7 @@ final readonly class ChannelMetricsClient
 
         if ($channel->type === ChannelType::FACEBOOK) {
             $scopes = $credentials['granted_scopes'] ?? [];
-            $insights = is_array($scopes) && array_all(FacebookOAuth::INSIGHTS_SCOPES, fn(string $scope): bool => in_array($scope, $scopes, true));
+            $insights = is_array($scopes) && in_array('read_insights', $scopes, true);
             yield from $this->facebook->read(Http::withToken($token), $account, $references, $insights);
 
             return;

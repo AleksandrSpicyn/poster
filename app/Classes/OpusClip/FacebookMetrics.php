@@ -40,7 +40,7 @@ final readonly class FacebookMetrics
 
             if ($insights) {
                 $report = $http->get($id . '/video_insights', [
-                    'metric' => 'fb_reels_total_plays,post_impressions_unique,post_video_avg_time_watched,post_video_view_time,post_video_social_actions',
+                    'metric' => 'fb_reels_total_plays,post_video_avg_time_watched,post_video_view_time,post_video_social_actions',
                     'period' => 'lifetime',
                 ]);
 
@@ -57,7 +57,6 @@ final readonly class FacebookMetrics
                     } elseif (is_int($value) || is_float($value)) {
                         $metrics += match ($name) {
                             'fb_reels_total_plays' => ['views' => $value],
-                            'post_impressions_unique' => ['reach' => $value],
                             'post_video_avg_time_watched' => ['averageViewDuration' => $value / 1000],
                             'post_video_view_time' => ['estimatedMinutesWatched' => $value / 60000],
                             default => [],

@@ -14,6 +14,7 @@ use App\Models\Project;
 use App\Models\Prompt;
 use App\Models\PublicationObservation;
 use App\Models\User;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -115,7 +116,7 @@ test('сохраняет дневную статистику Reels выбран�
     $channel = Channel::factory()->for($project)->create([
         'type' => ChannelType::FACEBOOK,
         'external_account' => '42',
-        'credentials' => ['channel_id' => '42', 'access_token' => 'page-token', 'granted_scopes' => ['read_insights', 'pages_manage_engagement']],
+        'credentials' => ['channel_id' => '42', 'access_token' => 'page-token', 'granted_scopes' => ['read_insights']],
     ]);
     $prompt = Prompt::factory()->for($project)->create();
     $post = Post::factory()->for($prompt)->for($channel)->create(['external_id' => '123', 'url' => null]);
@@ -129,7 +130,6 @@ test('сохраняет дневную статистику Reels выбран�
             ['name' => 'post_video_social_actions', 'values' => [['value' => ['SHARE' => 3, 'COMMENT' => 2]]]],
             ['name' => 'post_video_avg_time_watched', 'values' => [['value' => 4500]]],
             ['name' => 'post_video_view_time', 'values' => [['value' => 90000]]],
-            ['name' => 'post_impressions_unique', 'values' => [['value' => 21]]],
         ]]),
     ]);
 
@@ -139,7 +139,7 @@ test('сохраняет дневную статистику Reels выбран�
     $observation = PublicationObservation::query()->sole();
     expect($observation->post_id)->toBe($post->id)
         ->and($observation->metrics)->toEqual([
-            'views' => 27, 'likes' => 0, 'comments' => 2, 'shares' => 3, 'reach' => 21,
+            'views' => 27, 'likes' => 0, 'comments' => 2, 'shares' => 3,
             'averageViewDuration' => 4.5, 'estimatedMinutesWatched' => 1.5,
         ]);
     assertDatabaseHas('publication_metric_identities', ['platform' => 'facebook', 'account' => '42', 'media_id' => '123']);
@@ -147,6 +147,8 @@ test('сохраняет дневную статистику Reels выбран�
     actingAs($project->owner()->firstOrFail());
     get(route('dashboard.analytics', ['platform' => 'facebook', 'channel' => $channel->id]))
         ->assertInertia(fn(Assert $page): Assert => $page->where('analytics.publications.0.snapshots.' . now('UTC')->toDateString(), 27));
+    Http::assertSent(fn(Request $request): bool => str_contains($request->url(), '/123/video_insights?')
+        && $request['metric'] === 'fb_reels_total_plays,post_video_avg_time_watched,post_video_view_time,post_video_social_actions');
     Http::assertSentCount(6);
 });
 
@@ -167,7 +169,7 @@ test('сохраняет базовые метрики при отказе Faceb
     $project = Project::factory()->create();
     $channel = Channel::factory()->for($project)->create([
         'type' => ChannelType::FACEBOOK,
-        'credentials' => ['channel_id' => '42', 'access_token' => 'token', 'granted_scopes' => ['read_insights', 'pages_manage_engagement']],
+        'credentials' => ['channel_id' => '42', 'access_token' => 'token', 'granted_scopes' => ['read_insights']],
     ]);
     Post::factory()->for(Prompt::factory()->for($project))->for($channel)->create(['external_id' => '123']);
     Http::fake([
