@@ -212,8 +212,30 @@ readonly class PrepareShotGenerationInput
             }
         }
 
+        $slots = [];
+
+        foreach ($videoReferences as $index => $reference) {
+            $slots['Image'][$reference['media_id']] = ['number' => $index + 2, 'label' => $reference['label']];
+        }
+
+        $sampleDurations = [];
+        $voiceDirections = [];
+
+        foreach ($characters as $character) {
+            if ($character->voice_sample !== null) {
+                $sampleDurations[] = $character->voice_sample->duration_ms;
+                $slots['Audio'][$character->character_id] = ['number' => count($sampleDurations), 'label' => $character->name];
+                $voiceDirections[] = 'Audio ' . count($sampleDurations) . ' is the voice of ' . $character->name . ' (character_id ' . $character->character_id . ').';
+            }
+        }
+
+        $imageAction = $this->resolveReferences($shot->action, $slots, false);
+        $videoAction = $this->resolveReferences($shot->action, $slots, true);
+        $imageNotes = $this->resolveReferences($direction->notes ?? '', $slots, false);
+
         if ($direction?->notes !== null) {
-            $sound .= ' Shot direction (staging, performance and timing; speak exclusively the scheduled dialogue; text overlays are added in editing): ' . $direction->notes;
+            $sound .= ' Shot direction (staging, performance and timing; speak exclusively the scheduled dialogue; text overlays are added in editing): '
+                . $this->resolveReferences($direction->notes, $slots, true);
         }
 
         $seriesVoice = $revision->context_snapshot['series_voice'] ?? null;
@@ -224,16 +246,6 @@ readonly class PrepareShotGenerationInput
                 $sound .= " Series voice direction for the scripted lines: $seriesVoice.";
             } elseif (is_int($lead) && in_array($lead, array_column($shot->dialogue, 'character_id'), true)) {
                 $sound .= " For character $lead, apply the series voice direction: $seriesVoice. Keep other characters' individual voice blueprints.";
-            }
-        }
-
-        $sampleDurations = [];
-        $voiceDirections = [];
-
-        foreach ($characters as $character) {
-            if ($character->voice_sample !== null) {
-                $sampleDurations[] = $character->voice_sample->duration_ms;
-                $voiceDirections[] = 'Audio ' . count($sampleDurations) . ' is the voice of ' . $character->name . ' (character_id ' . $character->character_id . ').';
             }
         }
 
@@ -255,8 +267,8 @@ Scene setting: $setting
 Scene objective: {$scene->objective}
 Scene opening state: $initialState
 Camera: $camera
-Shot direction (depict its opening instant only): {$direction?->notes}
-Action to start, not its completed outcome: {$shot->action}
+Shot direction (depict its opening instant only): $imageNotes
+Action to start, not its completed outcome: $imageAction
 Stage only the first instant of this action with the composition, relationships and tension specified by the shot. If a physical goal or obstacle is scripted, make it readable and leave space for the required movement; do not invent physical obstacles or props for a dialogue-driven or contemplative scene. Do not combine successive beats into one image or show a later result already achieved. A supplied previous-scene frame is the current physical state and takes precedence over the scene opening state when continuing or changing camera.
 Use the series visual style, including animation when specified. Keep each referenced character recognisable. Character references define identity, not a requirement to repeat their pose, background or previous activity. Preserve the number and attachment of permanent accessories unless a change is explicitly required at this instant; do not accidentally turn a worn detail into a second loose prop. Include only props and characters needed by this shot, without adding activities from the series premise or personality description. Output one portrait 9:16 frame, with no text, captions, logos or watermark.
 TEXT;
@@ -268,7 +280,7 @@ Scene: $setting
 Scene objective: {$scene->objective}
 Scene opening state (background context): $initialState
 Camera: $camera
-Action: {$shot->action}
+Action: $videoAction
 Shot endpoint: $finalState
 Transition: {$shot->transition_mode->value}. Begin directly from the supplied first frame; its visible state takes precedence over an earlier scene opening state. Preserve appearance, clothing, object positions and coherent motion except for the changes explicitly scripted. Execute the beats in the intended order so each develops the action, relationship, knowledge or tension required by the scene. Dialogue and stillness can carry the progression; do not replace them with an invented physical gag. Allocate time for the specified result and hold it long enough to read. Do not add an unplanned gesture loop, reset, reversal or mystery, or substitute staring and smiling for required events. Respect a deliberate story loop, ambiguous ending or cliffhanger when explicitly scripted; do not impose a resolution on an unfinished scene.
 Preserve the identity and number of props except where the action explicitly calls for a transformation, duplication, disappearance, destruction, consumption or teleportation. Show such changes as part of the intended causal action, not as unexplained continuity errors. Permanent accessories stay attached unless the script requires otherwise. The series premise and character descriptions guide style and identity; they do not authorize extra events or recurring props absent from this shot.
@@ -310,5 +322,25 @@ TEXT;
             'video_prompt' => $videoPrompt,
             'video' => $voiceDirections === [] && $videoReferences === [] ? $settings->videoSnapshot() : [...$settings->videoSnapshot(), 'aspect_ratio' => '9:16'],
         ];
+    }
+
+    /**
+     * Image bindings use media IDs. Audio bindings use the speaking character's ID.
+     *
+     * @param array<string, array<int, array{number: int, label: string}>> $slots
+     */
+    private function resolveReferences(string $text, array $slots, bool $video): string
+    {
+        return preg_replace_callback(
+            '/@(Image|Audio) [1-9][0-9]* \(ref #([1-9][0-9]*)\)/',
+            static function (array $match) use ($slots, $video): string {
+                $slot = $slots[$match[1]][(int) $match[2]] ?? throw ValidationException::withMessages([
+                    'references' => 'Missing prompt reference ' . $match[0] . '. Update the shot direction or restore the attachment.',
+                ]);
+
+                return $video ? '@' . $match[1] . ' ' . $slot['number'] : $slot['label'];
+            },
+            $text,
+        ) ?? throw new RuntimeException('Could not resolve shot prompt references.');
     }
 }

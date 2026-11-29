@@ -969,7 +969,7 @@ test('два голоса остаются за своими репликами 
         $expectedWav = VoiceSample::fromPcm($pcm)->wav;
     }
 
-    $shot->update(['dialogue' => [
+    $shot->update(['action' => "The reply takes its timbre from @Audio 1 (ref #{$character->id}).", 'dialogue' => [
         ['character_id' => $character->id, 'text' => 'Кто на мосту?'],
         ['character_id' => $first->character_id, 'text' => 'Это я.'],
     ]]);
@@ -1019,6 +1019,7 @@ test('два голоса остаются за своими репликами 
 
         return is_string($text) && str_contains($text, 'Кто на мосту?') && str_contains($text, 'Это я.')
             && str_contains($text, 'Audio 1 is the voice of ' . $first->character?->name . ' (character_id ' . $first->character_id . ')')
+            && str_contains($text, 'The reply takes its timbre from @Audio 2.')
             && str_contains($text, 'Audio 2 is the voice of ' . $character->name . ' (character_id ' . $character->id . ')')
             && data_get($request['content'], '2.audio_url.url') === 'data:audio/wav;base64,' . base64_encode($firstWav)
             && data_get($request['content'], '3.audio_url.url') === 'data:audio/wav;base64,' . base64_encode($expectedWav);
@@ -1037,7 +1038,10 @@ test('передаёт закреплённый портрет в видео и 
     $prop = $series->addMedia(base_path('tests/Fixtures/landscape.png'))->preservingOriginal()
         ->withCustomProperties(['kind' => 'prop', 'checksum' => hash_file('sha256', base_path('tests/Fixtures/landscape.png'))])
         ->toMediaCollection(Series::ASSETS, 'local');
-    $shot->update(['camera' => ['direction' => ['reference_ids' => [$prop->id], 'visible_character_ids' => [$cast->character_id], 'use_video_references' => true]]]);
+    $shot->update([
+        'action' => "Keep the prop from @Image 3 (ref #{$prop->id}) beside the character from @Image 2 (ref #{$portrait->id}).",
+        'camera' => ['direction' => ['reference_ids' => [$prop->id], 'visible_character_ids' => [$cast->character_id], 'use_video_references' => true]],
+    ]);
     Bus::fake();
     fakeSerialOpeningFrame();
     Http::fake(['*contents/generations/tasks' => Http::response(['id' => 'visual-take'])]);
@@ -1045,6 +1049,11 @@ test('передаёт закреплённый портрет в видео и 
     $take = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'visual-reference');
     app(SubmitShotGenerationAction::class)->run($take->generationOperations()->sole()->id);
     $video = $take->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->sole();
+
+    expect($take->input_snapshot['video_prompt'])
+        ->toContain('Keep the prop from @Image 2 beside the character from @Image 3.')
+        ->and($take->input_snapshot['image_prompt'])
+        ->not->toContain('(ref #');
 
     if ($changed) {
         File::put($portrait->getPath(), File::get(base_path('tests/Fixtures/landscape.png')));
@@ -1063,6 +1072,16 @@ test('передаёт закреплённый портрет в видео и 
         && data_get($request['content'], '2.image_url.url') === 'data:image/png;base64,' . base64_encode(File::get($prop->getPath()))
         && data_get($request['content'], '3.image_url.url') === 'data:image/png;base64,' . base64_encode(File::get($portrait->getPath())));
 })->with([false, true]);
+
+test('требует вернуть удалённый референс из постановки', function (): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    $shot->update(['action' => 'Set down the boot from @Image 2 (ref #987654321).']);
+    Http::fake();
+
+    expect(fn() => app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'missing-script-reference'))
+        ->toThrow(ValidationException::class, 'Missing prompt reference');
+    Http::assertNothingSent();
+});
 
 test('сохраняет код отказа и номер вложения без ссылки из ответа', function (): void {
     ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
