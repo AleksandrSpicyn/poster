@@ -315,7 +315,12 @@ TEXT;
 
         if ($seedance25) {
             if ($authoredOpening !== '' && $videoReferences !== [] && $visible !== null) {
-                $characterPrompt = collect($characters)->map(static function (PinnedCharacterData $person) use ($visible): string {
+                $speakers = array_column($shot->dialogue, 'character_id');
+                $characterPrompt = collect($characters)->map(static function (PinnedCharacterData $person) use ($visible, $speakers): string {
+                    if (! in_array($person->character_id, $speakers, true)) {
+                        return $person->name . ' (on screen, silent)';
+                    }
+
                     $role = in_array($person->character_id, $visible, true) ? 'on screen' : 'voice only';
                     $voice = $person->voice_sample instanceof PinnedVoiceSampleData ? ('') : $person->voice['description'] ?? '';
 
