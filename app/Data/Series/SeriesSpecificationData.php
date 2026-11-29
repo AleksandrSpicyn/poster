@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Data\Series;
 
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Enums\ContentAudience;
 use App\Enums\CycleSceneMode;
 use App\Enums\CycleStructure;
@@ -12,6 +13,7 @@ use Spatie\LaravelData\Attributes\Validation\Max;
 use Spatie\LaravelData\Attributes\Validation\Min;
 use Spatie\LaravelData\Attributes\Validation\Required;
 use Spatie\LaravelData\Data;
+use Spatie\LaravelData\Optional;
 
 class SeriesSpecificationData extends Data
 {
@@ -33,5 +35,6 @@ class SeriesSpecificationData extends Data
         public CycleStructure $cycle_structure = CycleStructure::CONTINUOUS_STORY,
         public CycleSceneMode $scene_mode = CycleSceneMode::SCRIPTED,
         #[Min(4), Max(30)] public int $shot_duration_seconds = 15,
+        public Model|Optional|null $video_model = new Optional(),
     ) {}
 }

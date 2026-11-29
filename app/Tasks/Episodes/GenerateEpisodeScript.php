@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Episodes;
 
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Classes\Story\EpisodeScriptSchema;
 use App\Data\Episodes\EpisodeScriptData;
@@ -28,7 +29,7 @@ readonly class GenerateEpisodeScript
     /** @param array<string, mixed> $context */
     public function run(array $context, string $brief): EpisodeScriptData
     {
-        $capabilities = $this->generators->make($this->generators->primary())->capabilities();
+        $capabilities = $this->generators->seriesCapabilities(Model::fromSpecification($context['specification'] ?? null));
         $seriesId = $context['series_id'] ?? null;
 
         if (! is_int($seriesId)) {

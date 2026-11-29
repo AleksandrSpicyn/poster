@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Classes\Generators\VideoGenerator;
 
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
+use App\Data\VideoCapabilitiesData;
 use App\Enums\VideoProvider;
 use Illuminate\Container\Attributes\Config;
 use Illuminate\Contracts\Container\Container;
@@ -32,9 +34,14 @@ readonly class VideoGeneratorFactory
         return $instance;
     }
 
-    public function primary(): VideoProvider
+    public function primary(?Model $model = null): VideoProvider
     {
-        return VideoProvider::from($this->provider);
+        return $model instanceof Model ? VideoProvider::SEEDANCE : VideoProvider::from($this->provider);
+    }
+
+    public function seriesCapabilities(?Model $model): VideoCapabilitiesData
+    {
+        return $this->make($this->primary($model))->capabilities($model?->value);
     }
 
     public function fallback(): VideoProvider

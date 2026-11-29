@@ -1212,3 +1212,23 @@ test('сохраняет безопасную причину отказа гол
     Http::assertSent(fn(Request $request): bool => data_get($request->data(), 'content.2.role') === 'reference_audio');
     Http::assertSentCount(2);
 });
+
+test('передаёт модель сериала и реплику в запрос Flash', function (): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    $revision = $shot->scene->episodeRevision ?? throw new RuntimeException();
+    $series = $revision->episode->series ?? throw new RuntimeException();
+    $cast = $revision->characterRevisions()->sole();
+    $series->update(['specification' => [...$series->specification, 'video_model' => 'dreamina-seedance-2-5-flash-261115']]);
+    $shot->update(['dialogue' => [['character_id' => $cast->character_id, 'start_ms' => 1000, 'end_ms' => 3000, 'text' => 'Stay here.']]]);
+    config(['services.video.provider' => 'runway', 'services.seedance.model' => 'dreamina-seedance-2-0-mini-260615']);
+    Bus::fake();
+    fakeSerialOpeningFrame();
+    Http::fake(['*contents/generations/tasks' => Http::response(['id' => 'flash-shot'])]);
+
+    $take = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'flash-model-passport');
+    app(SubmitShotGenerationAction::class)->run($take->generationOperations()->oldest('id')->firstOrFail()->id);
+    app(SubmitShotGenerationAction::class)->run($take->generationOperations()->latest('id')->firstOrFail()->id);
+
+    Http::assertSent(fn(Request $request): bool => $request['model'] === 'dreamina-seedance-2-5-flash-261115'
+        && is_string($text = data_get($request->data(), 'content.0.text')) && str_contains($text, '{Stay here.}'));
+});

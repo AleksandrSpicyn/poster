@@ -335,3 +335,27 @@ test('владелец сохраняет расписание проекта о
 
     expect($project->refresh()->schedule_time)->toBe('08:35');
 });
+
+test('сохраняет и сбрасывает модель видео в паспорте', function (): void {
+    $actor = serialOperator();
+    $project = Project::factory()->recycle(workspaceOwner())->create(['content_mode' => ProjectContentMode::SERIES]);
+    $series = Series::factory()->recycle(workspaceOwner())->for($project)->create();
+    $payload = seriesProjectPayload();
+    $payload['automation_enabled'] = false;
+    $payload['series_specification']['video_model'] = 'dreamina-seedance-2-5-flash-261115';
+
+    actingAs($actor)->patch(route('projects.update', $project), [...$payload, 'series_lock_version' => $series->lock_version])
+        ->assertSessionHasNoErrors();
+
+    expect($series->refresh()->specification['video_model'])->toBe('dreamina-seedance-2-5-flash-261115');
+
+    $payload['series_specification']['video_model'] = 'unavailable';
+    actingAs($actor)->patchJson(route('projects.update', $project), [...$payload, 'series_lock_version' => $series->lock_version])
+        ->assertJsonValidationErrors('series_specification.video_model');
+
+    $payload['series_specification']['video_model'] = null;
+    actingAs($actor)->patch(route('projects.update', $project), [...$payload, 'series_lock_version' => $series->lock_version])
+        ->assertSessionHasNoErrors();
+
+    expect($series->refresh()->specification)->not->toHaveKey('video_model');
+});

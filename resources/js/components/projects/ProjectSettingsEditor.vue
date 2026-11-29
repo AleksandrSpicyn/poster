@@ -125,7 +125,12 @@ function submit() {
             else if (Object.keys(errors).some((key) => key.startsWith('schedule.'))) window.location.hash = isSeries.value ? 'plan' : 'automation';
             else if (isSeries.value && !errors.settings_version)
                 window.location.hash = Object.keys(errors).some((key) =>
-                    ['series_specification.visual_style', 'series_specification.language', 'series_specification.audience'].includes(key),
+                    [
+                        'series_specification.video_model',
+                        'series_specification.visual_style',
+                        'series_specification.language',
+                        'series_specification.audience',
+                    ].includes(key),
                 )
                     ? 'main'
                     : 'plan';
@@ -380,6 +385,7 @@ function submit() {
                         :processing="form.processing || conflict"
                         :errors="formErrors"
                         :audiences="audiences"
+                        :video-models="videoModels"
                         :audio-modes="audioModes"
                     />
                     <ProjectScheduleFields

@@ -16,6 +16,25 @@ enum Model: string
     case V2_0_FAST = 'dreamina-seedance-2-0-fast-260128';
     case V2_0_MINI = 'dreamina-seedance-2-0-mini-260615';
 
+    /** Read the optional model from a stored series brief or screenplay snapshot. */
+    public static function fromSpecification(mixed $specification): ?self
+    {
+        $model = is_array($specification) ? $specification['video_model'] ?? null : null;
+
+        return is_string($model) ? self::from($model) : null;
+    }
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::V2_5 => 'Seedance 2.5',
+            self::V2_5_FLASH => 'Seedance 2.5 Flash',
+            self::V2_0 => 'Seedance 2.0',
+            self::V2_0_FAST => 'Seedance 2.0 Fast',
+            self::V2_0_MINI => 'Seedance 2.0 Mini',
+        };
+    }
+
     public function maxDuration(): int
     {
         return match ($this) {

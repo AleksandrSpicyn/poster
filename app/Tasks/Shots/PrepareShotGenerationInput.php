@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Classes\Generators\VideoGenerator\Seedance\ReferenceImage;
+use App\Data\Episodes\DialogueLineData;
 use App\Data\Episodes\ShotCueData;
 use App\Data\Episodes\ShotDirectionData;
 use App\Data\Shots\PinnedCharacterData;
@@ -163,7 +165,7 @@ readonly class PrepareShotGenerationInput
             $sourceReferencePosition = $sourceReferencePosition === null ? null : count($selected);
         }
 
-        $specification = json_encode(collect($series->specification)->except('story_outline')->all(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $specification = json_encode(collect($series->specification)->except(['story_outline', 'video_model'])->all(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         $characterPrompt = json_encode(collect($characters)->map(fn(PinnedCharacterData $character): array => [
             'id' => $character->id,
             'character_id' => $character->character_id,
@@ -198,6 +200,22 @@ readonly class PrepareShotGenerationInput
             : 'This is an intermediate shot. Perform only its scripted action; do not skip forward to the scene resolution.';
         $language = data_get($revision->context_snapshot, 'specification.language') ?? $series->specification['language'] ?? 'en';
         $spokenLanguage = is_string($language) && trim($language) !== '' ? $language : 'en';
+        $seedance25 = in_array($settings->capabilities->model, [Model::V2_5->value, Model::V2_5_FLASH->value], true);
+
+        if ($seedance25 && $hasDialogue) {
+            $cast = collect($characters)->keyBy('character_id');
+            $lines = [];
+
+            foreach ($shot->dialogue as $entry) {
+                $line = DialogueLineData::from($entry);
+                $speaker = $cast->get($line->character_id) ?? throw new RuntimeException('Missing dialogue speaker.');
+                $timing = $line->start_ms !== null && $line->end_ms !== null ? $line->start_ms . '–' . $line->end_ms . ' ms ' : '';
+                $lines[] = $timing . $speaker->name . ' (' . $spokenLanguage . '): {' . $line->text . '}';
+            }
+
+            $dialogue = implode("\n", $lines);
+        }
+
         $sound = match (true) {
             $audioMode === SeriesAudioMode::SILENT => 'Completely silent video. No speech, narration, music, singing, sound effects or any other audio.',
             $hasDialogue => "Spoken language: $spokenLanguage. Speak only these exact dialogue lines at their scheduled times, using each character's pinned voice blueprint and delivery: $dialogue. Keep voices distinct and consistent. Do not narrate the production instructions.",
@@ -272,7 +290,25 @@ Action to start, not its completed outcome: $imageAction
 Stage only the first instant of this action with the composition, relationships and tension specified by the shot. If a physical goal or obstacle is scripted, make it readable and leave space for the required movement; do not invent physical obstacles or props for a dialogue-driven or contemplative scene. Do not combine successive beats into one image or show a later result already achieved. A supplied previous-scene frame is the current physical state and takes precedence over the scene opening state when continuing or changing camera.
 Use the series visual style, including animation when specified. Keep each referenced character recognisable. Character references define identity, not a requirement to repeat their pose, background or previous activity. Preserve the number and attachment of permanent accessories unless a change is explicitly required at this instant; do not accidentally turn a worn detail into a second loose prop. Include only props and characters needed by this shot, without adding activities from the series premise or personality description. Output one portrait 9:16 frame, with no text, captions, logos or watermark.
 TEXT;
-        $videoPrompt = <<<TEXT
+
+        if ($seedance25) {
+            $style = is_string($series->specification['visual_style'] ?? null) ? $series->specification['visual_style'] : '';
+            $rules = is_string($series->specification['narrative_rules'] ?? null) ? $series->specification['narrative_rules'] : '';
+            $videoPrompt = <<<TEXT
+$duration seconds. $videoAction
+Setting: $setting
+Scene intent: {$scene->objective}
+Starting state: $initialState. Follow the supplied opening composition where it differs.
+Style: $style
+Camera: $camera
+$finalState
+Direction: $rules
+Cast: $characterPrompt
+$sound
+No extra speech, subtitles, logos or watermark.
+TEXT;
+        } else {
+            $videoPrompt = <<<TEXT
 Produce this scripted {$duration}-second shot.
 Series world, style and constraints (not additional events to enact): $specification
 Pinned character versions: $characterPrompt
@@ -287,12 +323,13 @@ Preserve the identity and number of props except where the action explicitly cal
 Sound: $sound
 No extra dialogue, printed captions, logos or watermark. Do not replace the series style with an unrelated style.
 TEXT;
+        }
 
         if ($videoReferences !== []) {
-            $videoPrompt .= "\nImage 1 sets the opening composition.";
+            $videoPrompt .= $seedance25 ? "\nUse @Image 1 as the first frame." : "\nImage 1 sets the opening composition.";
 
             foreach ($videoReferences as $index => $reference) {
-                $videoPrompt .= ' Image ' . ($index + 2) . ' is the visual reference for ' . $reference['label'] . '.';
+                $videoPrompt .= ($seedance25 ? ' @Image ' : ' Image ') . ($index + 2) . ' is the visual reference for ' . $reference['label'] . '.';
             }
         }
 

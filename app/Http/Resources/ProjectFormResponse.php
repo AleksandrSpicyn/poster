@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Resources;
 
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Data\ProjectData;
 use App\Data\Projects\ProjectFormData;
 use App\Enums\ContentAudience;
@@ -32,6 +33,7 @@ final class ProjectFormResponse
             'channels' => ChannelResource::collection($details->channels)->resolve(),
             'selectedChannelIds' => $details->selectedChannelIds,
             'audiences' => ContentAudience::labels(),
+            'videoModels' => Model::labels(),
             'audioModes' => SeriesAudioMode::labels(),
             'outputModes' => SeriesOutputMode::labels(),
             'cycleStructures' => CycleStructure::labels(),

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Classes\Billing;
 
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\Billing\ProductionQuoteData;
 use App\Enums\SeriesAudioMode;
@@ -21,8 +22,9 @@ final readonly class ProductionQuoteCalculator
     {
         $duration = $series instanceof Series ? $series->specification['shot_duration_seconds'] ?? 15 : ($this->settings->duration);
         $audio = $series->specification['audio_mode'] ?? SeriesAudioMode::NATIVE->value;
-        $provider = $this->generators->primary();
-        $caps = $this->generators->make($provider)->capabilities();
+        $model = Model::fromSpecification($series?->specification);
+        $provider = $this->generators->primary($model);
+        $caps = $this->generators->seriesCapabilities($model);
         $video = [
             'provider' => $provider->value,
             'model' => $caps->model,

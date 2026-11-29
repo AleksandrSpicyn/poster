@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\Shots\ShotVideoSettingsData;
 use App\Data\VideoGenerationRequestData;
@@ -23,9 +24,9 @@ readonly class PrepareShotVideoSettings
         $revision = $scene->episodeRevision ?? throw new RuntimeException('Shot screenplay is missing.');
         $episode = $revision->episode ?? throw new RuntimeException('Shot episode is missing.');
         $series = $episode->series ?? throw new RuntimeException('Shot series is missing.');
-        $provider = $this->generators->primary();
-        $generator = $this->generators->make($provider);
-        $capabilities = $generator->capabilities();
+        $model = Model::fromSpecification($series->specification);
+        $provider = $this->generators->primary($model);
+        $capabilities = $this->generators->seriesCapabilities($model);
         $duration = intdiv($shot->duration_ms, 1000);
         $hasDialogue = $shot->dialogue !== [];
         $audioModeValue = data_get($revision->context_snapshot, 'specification.audio_mode', $series->specification['audio_mode'] ?? SeriesAudioMode::NATIVE->value);

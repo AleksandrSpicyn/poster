@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Production;
 
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Models\EpisodeRevision;
 use App\Models\Scene;
@@ -23,7 +24,7 @@ readonly class AssertProductionScreenplay
         $shots = $revision->scenes->flatMap(fn(Scene $scene) => $scene->shots);
         $individual = $revision->context_snapshot['target_duration_seconds'] ?? null;
         $duration = $individual ?? data_get($revision->context_snapshot, 'specification.episode_duration_seconds');
-        $capabilities = $this->generators->make($this->generators->primary())->capabilities();
+        $capabilities = $this->generators->seriesCapabilities(Model::fromSpecification($revision->loadMissing('episode.series')->episode?->series?->specification));
 
         if (! is_int($duration) || $shots->isEmpty() || $shots->sum('duration_ms') !== $duration * 1000) {
             throw ValidationException::withMessages(['screenplay' => 'The automatic screenplay must match the configured episode duration exactly. Review the draft.']);

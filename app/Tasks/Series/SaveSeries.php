@@ -14,6 +14,7 @@ use App\Models\Series;
 use App\Repositories\ProjectRepository;
 use App\Repositories\SeriesRepository;
 use Illuminate\Validation\ValidationException;
+use Spatie\LaravelData\Optional;
 
 class SaveSeries
 {
@@ -59,6 +60,12 @@ class SaveSeries
 
         $specification = $data->specification->toArray();
         $specification['narrative_rules'] = $data->specification->narrative_rules ?? '';
+
+        if ($data->specification->video_model instanceof Optional && isset($series->specification['video_model'])) {
+            $specification['video_model'] = $series->specification['video_model'];
+        } elseif ($data->specification->video_model === null) {
+            unset($specification['video_model']);
+        }
 
         if ($data->output_mode === SeriesOutputMode::EPISODES) {
             unset($specification['cycle_structure'], $specification['scene_mode']);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Episodes;
 
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\Episodes\EpisodeScriptData;
 use App\Models\CharacterRevision;
@@ -38,7 +39,7 @@ readonly class ReadSeasonScreenplay
             throw ValidationException::withMessages(['season' => 'В плане отсутствует сценарий этой серии.']);
         }
 
-        $availableSlots = $this->generators->make($this->generators->primary())->capabilities()->maxReferenceImages;
+        $availableSlots = $this->generators->seriesCapabilities(Model::fromSpecification($episode->loadMissing('series')->series?->specification))->maxReferenceImages;
         $cast = [];
         $available = $this->revisions->approvedForSeason($episode->series_id);
 

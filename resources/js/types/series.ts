@@ -7,6 +7,7 @@ export interface SeriesSpecification {
     language: string;
     audience: string;
     episode_duration_seconds: number;
+    video_model?: string | null;
     shot_duration_seconds?: number;
     narrative_rules: string;
     audio_mode: string;

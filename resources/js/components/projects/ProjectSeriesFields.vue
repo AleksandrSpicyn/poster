@@ -17,6 +17,7 @@ const props = defineProps<{
     processing: boolean;
     errors: Record<string, string | undefined>;
     audiences: Record<string, string>;
+    videoModels: Record<string, string>;
     audioModes: Record<string, string>;
     outputModes: Record<string, string>;
     cycleStructures: Record<string, string>;
@@ -138,6 +139,14 @@ const labels: Record<string, string> = {
                     :disabled="processing"
                 /><InputError :message="errors['series_specification.episode_duration_seconds']" />
             </div>
+        </div>
+        <div v-if="section === 'main'" class="grid gap-2">
+            <Label for="series-video-model">Модель видео</Label>
+            <select id="series-video-model" v-model="specification.video_model" :disabled="processing" class="list-select">
+                <option :value="null">По умолчанию в Poster</option>
+                <option v-for="(label, value) in videoModels" :key="value" :value="value">{{ label }}</option>
+            </select>
+            <InputError :message="errors['series_specification.video_model']" />
         </div>
         <div v-if="section === 'plan'" class="grid gap-2">
             <Label for="series-audio">Звук</Label>
