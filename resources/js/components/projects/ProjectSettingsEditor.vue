@@ -127,6 +127,7 @@ function submit() {
                 window.location.hash = Object.keys(errors).some((key) =>
                     [
                         'series_specification.video_model',
+                        'series_specification.video_resolution',
                         'series_specification.visual_style',
                         'series_specification.language',
                         'series_specification.audience',
@@ -386,6 +387,7 @@ function submit() {
                         :errors="formErrors"
                         :audiences="audiences"
                         :video-models="videoModels"
+                        :video-resolutions="videoResolutions"
                         :audio-modes="audioModes"
                     />
                     <ProjectScheduleFields

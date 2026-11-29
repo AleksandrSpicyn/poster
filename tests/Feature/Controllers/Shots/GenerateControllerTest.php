@@ -150,7 +150,7 @@ test('Flash разделяет первый кадр и последующие �
 
     $response->assertRedirect();
     $snapshot = $context['shot']->prompts()->sole()->input_snapshot;
-    expect(data_get($snapshot, 'image_prompt'))->toContain('An empty pier with the witness from Image 1.');
+    expect(data_get($snapshot, 'image_prompt'))->toContain('An empty pier with the witness from Image 1.', 'Image 1 = ' . $character->character()->firstOrFail()->name);
     expect(data_get($snapshot, 'image_prompt'))->not->toContain('The ferry lands.', 'Turn toward the water.');
     expect(data_get($snapshot, 'reference_media_ids'))->toBe([$portrait->id]);
     expect(data_get($snapshot, 'video_references.*.media_id'))->toBe([$ending->id, $portrait->id]);

@@ -39,6 +39,7 @@ export function useProjectSettingsDraft(props: ProjectFormProps) {
             audience: 'general',
             episode_duration_seconds: 15,
             video_model: null as string | null,
+            video_resolution: null as string | null,
             shot_duration_seconds: 15,
             narrative_rules: '',
             cycle_structure: 'continuous_story',

@@ -343,11 +343,25 @@ test('сохраняет и сбрасывает модель видео в па
     $payload = seriesProjectPayload();
     $payload['automation_enabled'] = false;
     $payload['series_specification']['video_model'] = 'dreamina-seedance-2-5-flash-261115';
+    $payload['series_specification']['video_resolution'] = '720p';
 
     actingAs($actor)->patch(route('projects.update', $project), [...$payload, 'series_lock_version' => $series->lock_version])
         ->assertSessionHasNoErrors();
 
-    expect($series->refresh()->specification['video_model'])->toBe('dreamina-seedance-2-5-flash-261115');
+    expect($series->refresh()->specification)->toMatchArray([
+        'video_model' => 'dreamina-seedance-2-5-flash-261115',
+        'video_resolution' => '720p',
+    ]);
+
+    $payload['series_specification']['video_resolution'] = '1080p';
+    actingAs($actor)->patchJson(route('projects.update', $project), [...$payload, 'series_lock_version' => $series->lock_version])
+        ->assertJsonValidationErrors('series_specification.video_resolution');
+
+    unset($payload['series_specification']['video_resolution']);
+    actingAs($actor)->patch(route('projects.update', $project), [...$payload, 'series_lock_version' => $series->lock_version])
+        ->assertSessionHasNoErrors();
+
+    expect($series->refresh()->specification['video_resolution'])->toBe('720p');
 
     $payload['series_specification']['video_model'] = 'unavailable';
     actingAs($actor)->patchJson(route('projects.update', $project), [...$payload, 'series_lock_version' => $series->lock_version])
@@ -357,5 +371,5 @@ test('сохраняет и сбрасывает модель видео в па
     actingAs($actor)->patch(route('projects.update', $project), [...$payload, 'series_lock_version' => $series->lock_version])
         ->assertSessionHasNoErrors();
 
-    expect($series->refresh()->specification)->not->toHaveKey('video_model');
+    expect($series->refresh()->specification)->not->toHaveKeys(['video_model', 'video_resolution']);
 });

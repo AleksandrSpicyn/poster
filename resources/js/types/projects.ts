@@ -90,6 +90,7 @@ export interface ProjectFormProps extends WorkspacePageProps {
     selectedChannelIds: number[];
     audiences: Record<string, string>;
     videoModels: Record<string, string>;
+    videoResolutions: Record<string, string[]>;
     audioModes: Record<string, string>;
     defaultAudioMode: string;
     outputModes: Record<string, string>;

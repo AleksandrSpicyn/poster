@@ -150,7 +150,7 @@ test('монтирует титр, вставку и записанный зву
         $cues[] = ['kind' => $kind, 'asset_id' => $asset->id, 'text' => $kind, 'start_ms' => 0, 'end_ms' => 650];
     }
 
-    $cues[] = ['kind' => 'text', 'text' => 'Маму: 100%', 'start_ms' => 600, 'end_ms' => 1000];
+    $cues[] = ['kind' => 'text', 'text' => 'Which comes first, your bread or your army?', 'start_ms' => 600, 'end_ms' => 1000];
     $direction = ['cues' => $cues];
     $shot->update(['camera' => [...$shot->camera, 'direction' => $direction]]);
     $prompt->update(['input_snapshot' => [...($prompt->input_snapshot ?? []), 'direction' => $direction, 'series_assets' => $assets]]);
@@ -164,6 +164,17 @@ test('монтирует титр, вставку и записанный зву
     $path = $assembly->getFirstMedia(EpisodeAssembly::VIDEO)?->getPath();
     $streams = Process::run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', $path]);
     expect($streams->output())->toContain('audio')->toContain('video');
+
+    $caption = Process::run(['ffmpeg', '-ss', '0.6', '-i', $path, '-frames:v', '1', '-vf', 'bbox=min_val=180', '-f', 'null', '-'])->throw();
+
+    if (preg_match('/x1:(\d+) x2:(\d+) y1:(\d+) y2:(\d+)/', $caption->errorOutput(), $bounds) !== 1) {
+        throw new RuntimeException('Caption pixels are missing from the assembled frame.');
+    }
+
+    expect((int) $bounds[1])->toBeGreaterThanOrEqual(36)
+        ->and((int) $bounds[2])->toBeLessThanOrEqual(566)
+        ->and((int) $bounds[3])->toBeGreaterThanOrEqual(154)
+        ->and((int) $bounds[4])->toBeLessThanOrEqual(960);
 });
 
 test('останавливает монтаж кадра с репликой без слышимого сигнала', function (bool $silentTrack): void {

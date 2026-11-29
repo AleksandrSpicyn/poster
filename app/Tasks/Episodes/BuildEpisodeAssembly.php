@@ -293,16 +293,17 @@ readonly class BuildEpisodeAssembly
         preg_match_all('/.{1,22}(?=\h|$)|.{1,22}/um', $text, $matches);
         $lines = array_values(array_filter(array_map(trim(...), $matches[0]), static fn(string $line): bool => $line !== ''));
         $count = max(1, count($lines));
-        $font = max(1, (int) min($width / 16, $height / ($count * 2)));
+        $columns = max([1, ...array_map(mb_strwidth(...), $lines)]);
+        $font = max(1, (int) min($width * 0.05, $width * 0.67 / ($columns * 0.62), $height * 0.54 / (($count + 1) * 1.3)));
         $spacing = (int) ceil($font * 1.3);
         $boxHeight = ($count + 1) * $spacing;
-        $top = (int) min($height * 0.72, $height * 0.94 - $boxHeight);
+        $top = (int) ($height * 0.74) - $boxHeight;
         $svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' . $width . '" height="' . $height . '">'
-            . '<rect x="3%" y="' . $top . '" width="94%" height="' . $boxHeight . '" rx="8" fill="black" fill-opacity="0.65"/>';
+            . '<rect x="6%" y="' . $top . '" width="72%" height="' . $boxHeight . '" rx="8" fill="black" fill-opacity="0.65"/>';
 
         foreach ($lines as $index => $line) {
             $baseline = $top + ($index + 1) * $spacing;
-            $svg .= '<text x="50%" y="' . $baseline . '" text-anchor="middle" fill="white" font-family="DejaVu Sans,sans-serif" font-size="' . $font . '">' . htmlspecialchars($line, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</text>';
+            $svg .= '<text x="42%" y="' . $baseline . '" text-anchor="middle" fill="white" font-family="DejaVu Sans Mono,monospace" font-size="' . $font . '">' . htmlspecialchars($line, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</text>';
         }
 
         return $svg . '</svg>';

@@ -14,4 +14,12 @@ enum Resolution: string
     case HD = '720p';
     case FULL_HD = '1080p';
     case UHD = '4k';
+
+    /** @param array<array-key, mixed>|null $specification */
+    public static function fromSpecification(?array $specification): ?self
+    {
+        $value = $specification['video_resolution'] ?? null;
+
+        return is_string($value) ? self::from($value) : null;
+    }
 }

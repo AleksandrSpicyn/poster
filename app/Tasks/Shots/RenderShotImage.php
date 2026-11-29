@@ -110,7 +110,8 @@ readonly class RenderShotImage
                         throw new RuntimeException('An approved reference changed after this take was requested.');
                     }
 
-                    $data = new ImageReferenceData($media->getPath(), 'Character ' . $character['character_id'] . ', version ' . $character['id'] . ', view ' . ($index + 1));
+                    $name = is_string($character['name'] ?? null) ? $character['name'] : 'Character ' . $character['character_id'];
+                    $data = new ImageReferenceData($media->getPath(), $name . ', version ' . $character['id'] . ', view ' . ($index + 1));
 
                     $preparedReferences[$media->id] = $data;
                 }

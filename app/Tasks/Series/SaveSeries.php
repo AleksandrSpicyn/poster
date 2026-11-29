@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Tasks\Series;
 
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Resolution;
 use App\Classes\Story\Snapshot;
 use App\Data\Series\SeriesCastData;
 use App\Data\Series\SeriesData;
@@ -61,10 +63,22 @@ class SaveSeries
         $specification = $data->specification->toArray();
         $specification['narrative_rules'] = $data->specification->narrative_rules ?? '';
 
-        if ($data->specification->video_model instanceof Optional && isset($series->specification['video_model'])) {
-            $specification['video_model'] = $series->specification['video_model'];
-        } elseif ($data->specification->video_model === null) {
-            unset($specification['video_model']);
+        foreach (['video_model', 'video_resolution'] as $field) {
+            if ($data->specification->{$field} instanceof Optional && isset($series->specification[$field])) {
+                $specification[$field] = $series->specification[$field];
+            } elseif ($data->specification->{$field} === null) {
+                unset($specification[$field]);
+            }
+        }
+
+        if ($data->specification->video_model === null && $data->specification->video_resolution instanceof Optional) {
+            unset($specification['video_resolution']);
+        }
+
+        $resolution = Resolution::fromSpecification($specification);
+
+        if ($resolution instanceof Resolution && ! Model::fromSpecification($specification)?->supports($resolution)) {
+            throw ValidationException::withMessages(['series_specification.video_resolution' => 'Выберите разрешение, поддерживаемое выбранной видеомоделью.']);
         }
 
         if ($data->output_mode === SeriesOutputMode::EPISODES) {

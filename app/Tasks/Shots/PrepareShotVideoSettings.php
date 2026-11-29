@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tasks\Shots;
 
 use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Resolution;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\Shots\ShotVideoSettingsData;
 use App\Data\VideoGenerationRequestData;
@@ -46,7 +47,7 @@ readonly class PrepareShotVideoSettings
             throw ValidationException::withMessages(['dialogue' => 'This video model cannot generate dialogue. Select a model with native audio.']);
         }
 
-        $resolution = $capabilities->defaultResolution;
+        $resolution = Resolution::fromSpecification($series->specification)->value ?? $capabilities->defaultResolution;
 
         try {
             $capabilities->assertSupports(new VideoGenerationRequestData(

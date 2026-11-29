@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Data\Series;
 
 use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Resolution;
 use App\Enums\ContentAudience;
 use App\Enums\CycleSceneMode;
 use App\Enums\CycleStructure;
@@ -36,5 +37,6 @@ class SeriesSpecificationData extends Data
         public CycleSceneMode $scene_mode = CycleSceneMode::SCRIPTED,
         #[Min(4), Max(30)] public int $shot_duration_seconds = 15,
         public Model|Optional|null $video_model = new Optional(),
+        public Resolution|Optional|null $video_resolution = new Optional(),
     ) {}
 }

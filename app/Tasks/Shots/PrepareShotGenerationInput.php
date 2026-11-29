@@ -167,7 +167,7 @@ readonly class PrepareShotGenerationInput
             $sourceReferencePosition = $sourceReferencePosition === null ? null : count($selected);
         }
 
-        $specification = json_encode(collect($series->specification)->except(['story_outline', 'video_model'])->all(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $specification = json_encode(collect($series->specification)->except(['story_outline', 'video_model', 'video_resolution'])->all(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         $characterPrompt = json_encode(collect($characters)->map(fn(PinnedCharacterData $character): array => [
             'id' => $character->id,
             'character_id' => $character->character_id,
@@ -304,13 +304,24 @@ TEXT;
             $referenceMediaIds = array_values(array_diff($referenceMediaIds, $videoOnly));
             $sourceReferencePosition = $sourceReferencePosition === null ? null : count($referenceMediaIds);
             $openingSlots = [];
+            $referenceLabels = array_column($videoReferences, 'label', 'media_id');
+            $openingLabels = [];
 
             foreach ($referenceMediaIds as $index => $id) {
-                $openingSlots['Image'][$id] = ['number' => $index + 1, 'label' => 'Image ' . ($index + 1)];
+                $label = 'Image ' . ($index + 1);
+                $openingSlots['Image'][$id] = ['number' => $index + 1, 'label' => $label];
+
+                if (isset($referenceLabels[$id])) {
+                    $openingLabels[] = $label . ' = ' . $referenceLabels[$id];
+                }
             }
 
             $opening = $this->resolveReferences($authoredOpening, $openingSlots, false);
             $imagePrompt = "Create one vertical 9:16 opening frame. $opening\nSetting: $shotSetting\nVisual style: $style\nUse the supplied references for the specified identities and geography. Leave the frame free of captions and watermarks.";
+
+            if ($openingLabels !== []) {
+                $imagePrompt .= "\nOpening reference order: " . implode('; ', $openingLabels) . '.';
+            }
         }
 
         if ($seedance25) {

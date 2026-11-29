@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Classes\Billing;
 
 use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
+use App\Classes\Generators\VideoGenerator\Seedance\Enums\Resolution;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\Billing\ProductionQuoteData;
 use App\Enums\SeriesAudioMode;
@@ -28,7 +29,7 @@ final readonly class ProductionQuoteCalculator
         $video = [
             'provider' => $provider->value,
             'model' => $caps->model,
-            'resolution' => $caps->defaultResolution,
+            'resolution' => Resolution::fromSpecification($series?->specification)->value ?? $caps->defaultResolution,
             'aspect_ratio' => $caps->defaultAspectRatio,
             'generate_audio' => $audio === SeriesAudioMode::NATIVE->value && $caps->supportsAudioGeneration,
             'duration' => $duration,

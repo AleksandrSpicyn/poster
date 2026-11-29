@@ -2,7 +2,7 @@
 import InputError from '@/components/InputError.vue';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import type { CharacterSummary, SeriesCast, SeriesSpecification } from '@/types/series';
 
 const specification = defineModel<SeriesSpecification & { story_outline: string }>('specification', { required: true });
@@ -18,11 +18,21 @@ const props = defineProps<{
     errors: Record<string, string | undefined>;
     audiences: Record<string, string>;
     videoModels: Record<string, string>;
+    videoResolutions: Record<string, string[]>;
     audioModes: Record<string, string>;
     outputModes: Record<string, string>;
     cycleStructures: Record<string, string>;
     sceneModes: Record<string, string>;
 }>();
+const resolutions = computed(() => props.videoResolutions[specification.value.video_model ?? ''] ?? []);
+watch(
+    () => specification.value.video_model,
+    () => {
+        if (specification.value.video_resolution && !resolutions.value.includes(specification.value.video_resolution)) {
+            specification.value.video_resolution = null;
+        }
+    },
+);
 const selectedHero = computed(() => props.characters.find((character) => character.id === cast.value.lead_character_id));
 const labels: Record<string, string> = {
     episodes: 'По эпизодам',
@@ -147,6 +157,14 @@ const labels: Record<string, string> = {
                 <option v-for="(label, value) in videoModels" :key="value" :value="value">{{ label }}</option>
             </select>
             <InputError :message="errors['series_specification.video_model']" />
+        </div>
+        <div v-if="section === 'main' && specification.video_model" class="grid gap-2">
+            <Label for="series-video-resolution">Разрешение видео</Label>
+            <select id="series-video-resolution" v-model="specification.video_resolution" :disabled="processing" class="list-select">
+                <option :value="null">По умолчанию в Poster</option>
+                <option v-for="resolution in resolutions" :key="resolution" :value="resolution">{{ resolution }}</option>
+            </select>
+            <InputError :message="errors['series_specification.video_resolution']" />
         </div>
         <div v-if="section === 'plan'" class="grid gap-2">
             <Label for="series-audio">Звук</Label>
