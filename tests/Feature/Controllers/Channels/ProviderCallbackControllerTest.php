@@ -9,6 +9,9 @@ use App\Models\Project;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Monolog\Handler\TestHandler;
+use Monolog\Logger;
+use Monolog\LogRecord;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\get;
@@ -66,7 +69,8 @@ test('сбой Instagram OAuth пишет только безопасные да
     $channel = Channel::factory()->recycle(workspaceOwner())->create(['type' => ChannelType::INSTAGRAM]);
     actingAs(serialOperator());
     $state = channelOAuthState($channel);
-    Log::spy();
+    $log = new TestHandler();
+    Log::swap(new Logger('oauth-test', [$log]));
     $error = $stage === 'authorization_code'
         ? ['code' => 100, 'error_message' => 'private provider response']
         : ['error' => ['code' => 100, 'error_subcode' => 33, 'message' => 'private provider response']];
@@ -84,13 +88,17 @@ test('сбой Instagram OAuth пишет только безопасные да
         ->assertRedirect(route('channels.edit', $channel))
         ->assertSessionHasErrors('oauth');
 
-    Log::shouldHaveReceived('warning')->with('Instagram OAuth request rejected.', [
+    $records = collect($log->getRecords())
+        ->filter(fn(LogRecord $record): bool => $record->message === 'Instagram OAuth request rejected.');
+
+    expect($records)->toHaveCount(1);
+    expect($records->first()?->context)->toBe([
         'channel' => $channel->id,
         'stage' => $stage,
         'status' => 400,
         'provider_code' => 100,
         'provider_subcode' => $stage === 'authorization_code' ? null : 33,
-    ])->once();
+    ]);
     expect($channel->refresh()->credentials)->toBeNull();
     Http::assertSentCount($sent);
 })->with([
