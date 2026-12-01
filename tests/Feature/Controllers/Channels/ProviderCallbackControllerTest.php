@@ -8,6 +8,7 @@ use App\Models\Channel;
 use App\Models\Project;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\get;
@@ -60,6 +61,43 @@ test('Instagram callback обменивает короткий токен и п�
     Http::assertSent(fn(Request $request): bool => str_contains($request->url(), '/access_token?') && $request['grant_type'] === 'ig_exchange_token' && $request['access_token'] === 'short-token');
     Http::assertSentCount(3);
 })->with([true, false]);
+
+test('сбой Instagram OAuth пишет только безопасные данные шага', function (string $stage, int $sent): void {
+    $channel = Channel::factory()->recycle(workspaceOwner())->create(['type' => ChannelType::INSTAGRAM]);
+    actingAs(serialOperator());
+    $state = channelOAuthState($channel);
+    Log::spy();
+    $error = $stage === 'authorization_code'
+        ? ['code' => 100, 'error_message' => 'private provider response']
+        : ['error' => ['code' => 100, 'error_subcode' => 33, 'message' => 'private provider response']];
+    Http::fake([
+        'https://api.instagram.com/oauth/access_token' => $stage === 'authorization_code'
+            ? Http::response($error, 400)
+            : Http::response(['access_token' => 'short-token']),
+        'https://graph.instagram.com/access_token*' => $stage === 'long_lived_token'
+            ? Http::response($error, 400)
+            : Http::response(['access_token' => 'long-token']),
+        'https://graph.instagram.com/me*' => Http::response($error, 400),
+    ]);
+
+    get(route('channels.provider-callback', [$channel->type, 'state' => $state, 'code' => 'private-code']))
+        ->assertRedirect(route('channels.edit', $channel))
+        ->assertSessionHasErrors('oauth');
+
+    Log::shouldHaveReceived('warning')->with('Instagram OAuth request rejected.', [
+        'channel' => $channel->id,
+        'stage' => $stage,
+        'status' => 400,
+        'provider_code' => 100,
+        'provider_subcode' => $stage === 'authorization_code' ? null : 33,
+    ])->once();
+    expect($channel->refresh()->credentials)->toBeNull();
+    Http::assertSentCount($sent);
+})->with([
+    ['authorization_code', 1],
+    ['long_lived_token', 2],
+    ['profile', 3],
+]);
 
 test('чужой провайдер и неизвестное состояние не получают токен', function (): void {
     $channel = Channel::factory()->recycle(workspaceOwner())->create(['type' => ChannelType::YOUTUBE]);
