@@ -33,7 +33,7 @@ final readonly class GenerationReservationRepository
         $mode = DB::table('billing_accounts')->where('owner_id', $project->owner_id)->lockForUpdate()->value('accounting_mode');
 
         if ($mode === GenerationAccountingMode::ENFORCED->value && $seconds === null) {
-            throw ValidationException::withMessages(['video' => 'Пакет покрывает вертикальный дубль Seedance Mini 480p или 720p с нативным звуком длительностью от 4 до 15 секунд.']);
+            throw ValidationException::withMessages(['video' => 'Для пакета выберите вертикальный дубль с нативным звуком и поддерживаемую модель Seedance Mini или Loopling.']);
         }
 
         if ($seconds === null || ! in_array($mode, [GenerationAccountingMode::SHADOW->value, GenerationAccountingMode::ENFORCED->value], true)) {
@@ -51,6 +51,16 @@ final readonly class GenerationReservationRepository
 
                 if (data_get($quote, 'seconds') !== $seconds) {
                     throw ValidationException::withMessages(['balance' => 'Длительность кадра изменилась после резервирования.']);
+                }
+
+                foreach (['provider', 'model', 'resolution', 'aspect_ratio', 'generate_audio'] as $field) {
+                    if (data_get($quote, 'video.' . $field) !== data_get($video, $field)) {
+                        throw ValidationException::withMessages(['balance' => 'Параметры видео изменились после резервирования.']);
+                    }
+                }
+
+                if (isset($snapshot['animatic'])) {
+                    throw ValidationException::withMessages(['balance' => 'Резерв производства рассчитан без аниматика.']);
                 }
 
                 DB::table('generation_reservations')->where('id', $slot->id)->update([

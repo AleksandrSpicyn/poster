@@ -14,5 +14,6 @@ class RequestShotData extends Data
         #[Min(1)] public ?int $source_prompt_id = null,
         #[Max(100)] public ?string $request_key = null,
         public bool $new_take = false,
+        #[Min(1)] public ?int $animatic_id = null,
     ) {}
 }

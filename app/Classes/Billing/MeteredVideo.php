@@ -9,7 +9,7 @@ use RuntimeException;
 
 final class MeteredVideo
 {
-    public static function assertMatchesQuote(string $path, ?int $seconds, bool $standardDefinition = false): void
+    public static function assertMatchesQuote(string $path, ?int $seconds, string $resolution = '720p'): void
     {
         if ($seconds === null) {
             return;
@@ -35,7 +35,12 @@ final class MeteredVideo
         $duration = $video['duration'] ?? $metadata['format']['duration'] ?? null;
 
         $geometry = [$video['width'] ?? null, $video['height'] ?? null];
-        $validGeometry = $standardDefinition ? in_array($geometry, [[480, 854], [486, 864], [496, 864]], true) : $geometry === [720, 1280];
+        $validGeometry = match ($resolution) {
+            '480p' => in_array($geometry, [[480, 854], [486, 864], [496, 864]], true),
+            '720p' => $geometry === [720, 1280],
+            '1080p' => $geometry === [1080,1920],
+            default => false,
+        };
 
         if (! $validGeometry || ! is_numeric($duration)
             || abs((float) $duration - $seconds) > 0.5 || ! $streams->contains('codec_type', 'audio')) {

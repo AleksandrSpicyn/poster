@@ -32,6 +32,7 @@ use App\Models\Scene;
 use App\Models\Series;
 use App\Models\Shot;
 use App\Models\User;
+use App\Support\Integrations\Payload;
 use App\Tasks\Episodes\BuildEpisodeContext;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Process\ProcessResult;
@@ -45,6 +46,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Testing\AssertableInertia;
@@ -53,6 +55,7 @@ use function Pest\Laravel\actingAs;
 use function Pest\Laravel\assertDatabaseCount;
 use function Pest\Laravel\assertDatabaseHas;
 use function Pest\Laravel\assertDatabaseMissing;
+use function Pest\Laravel\get;
 use function Pest\Laravel\mock;
 use function Pest\Laravel\travel;
 use function Tests\Support\consoleCommand;
@@ -1232,4 +1235,95 @@ test('передаёт модель сериала и реплику в запр
     Http::assertSent(fn(Request $request): bool => $request['model'] === 'dreamina-seedance-2-5-flash-261115'
         && $request['resolution'] === '720p'
         && is_string($text = data_get($request->data(), 'content.0.text')) && str_contains($text, '{Stay here.}'));
+});
+
+test('Loopling отправляет закреплённый кадр с необязательным аниматиком и скачивает результат', function (string $model, bool $withAnimatic, bool $lostResponse): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    $series = $shot->scene?->episodeRevision?->episode->series ?? throw new RuntimeException('Missing series');
+    $series->update(['specification' => [...$series->specification, 'video_model' => $model]]);
+
+    $shot->update(['duration_ms' => 5000]);
+    Bus::fake();
+    config(['services.loopling.api_key' => 'test-loopling', 'filesystems.disks.loopling-inputs.root' => Storage::disk('local')->path('')]);
+    URL::forceScheme('https');
+    $framePath = getenv('AFTER_LIGHTS_OUT_FRAME') ?: base_path('tests/Fixtures/portrait.png');
+    $frame = File::get($framePath);
+    mock(ImageGenerator::class)->shouldReceive('generate')->once()->andReturnUsing(function () use ($frame): string {
+        Storage::disk('public')->put('generated-images/loopling-frame.png', $frame);
+
+        return Storage::disk('public')->url('generated-images/loopling-frame.png');
+    });
+    $animatic = null;
+
+    if ($withAnimatic) {
+        $clip = Process::run(['ffmpeg', '-v', 'error', '-stream_loop', '2', '-i', base_path('tests/Fixtures/shot.mp4'), '-t', '3', '-c', 'copy', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov', 'pipe:1'])->throw()->output();
+        $animatic = $series->addMediaFromString($clip)->usingFileName('camera.mp4')->withCustomProperties(['kind' => 'insert', 'checksum' => hash('sha256', $clip)])->toMediaCollection(Series::ASSETS);
+    }
+
+    $receipt = ['id' => 'vgen_test', 'model' => $model, 'status' => 'succeeded', 'ink_reserved' => 35, 'ink_charged' => 35, 'video' => ['url' => 'https://media.loopling.ai/test', 'duration_seconds' => 5]];
+    Http::fake([
+        'loopling.ai/v1/models/*' => Http::response(['available' => true, 'id' => $model, 'availability' => ['resolutions' => ['480p' => true, '1080p' => true]],
+            'pricing' => ['usd_payg_per_second' => ['480p' => 0.0578, '1080p' => 0.0688], 'usd_payg_per_second_with_video' => ['480p' => 0.0355]]]),
+        'loopling.ai/v1/video/generations' => $lostResponse ? Http::sequence()->pushStatus(503)->push(['id' => 'vgen_test'], 202) : Http::response(['id' => 'vgen_test'], 202),
+        'loopling.ai/v1/video/generations/vgen_test' => Http::response($receipt),
+        'media.loopling.ai/test' => Http::response(File::get(base_path('tests/Fixtures/shot.mp4'))),
+    ]);
+
+    $prompt = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'loopling-test', animaticId: $animatic?->id);
+    app(SubmitShotGenerationAction::class)->run($prompt->generationOperations()->firstOrFail()->id);
+    $video = $prompt->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->sole();
+    app(SubmitShotGenerationAction::class)->run($video->id);
+
+    if ($lostResponse) {
+        expect($video->refresh()->status)->toBe(GenerationOperationStatus::SUBMISSION_UNKNOWN);
+        travel(61)->seconds();
+        app(SubmitShotGenerationAction::class)->run($video->id);
+    }
+
+    expect($video->refresh()->status)->toBe(GenerationOperationStatus::SUBMITTED);
+    $requests = Http::recorded(fn(Request $r): bool => $r->method() === 'POST');
+    expect($requests)->toHaveCount($lostResponse ? 2 : 1);
+
+    foreach ($requests as [$sent]) {
+        expect($sent->hasHeader('Idempotency-Key', $video->idempotency_key))->toBeTrue()
+            ->and($sent->data())->toBe($requests->firstOrFail()[0]->data());
+    }
+
+    $submitted = $requests->firstOrFail()[0];
+    expect($submitted->hasHeader('Idempotency-Key', $video->idempotency_key))->toBeTrue();
+    expect(isset($submitted['reference_video_urls']))->toBe($withAnimatic);
+
+    $url = Payload::string($submitted['first_frame_url'] ?? data_get($submitted->data(), 'reference_image_urls.0'), 'frame');
+    expect($url)->toStartWith('https://')->toContain('/generation-inputs/', 'signature=');
+    expect(hash('sha256', get($url)->assertOk()->streamedContent()))->toBe(hash('sha256', $frame));
+
+    if ($withAnimatic) {
+        expect(hash('sha256', get(Payload::string(data_get($submitted->data(), 'reference_video_urls.0'), 'animatic'))->assertOk()->streamedContent()))->toBe($animatic->getCustomProperty('checksum'));
+    }
+
+    travel(61)->seconds();
+    app(CheckShotGenerationAction::class)->run($video->id);
+    $download = $prompt->generationOperations()->where('stage', GenerationOperationStage::DOWNLOAD)->sole();
+    app(SubmitShotGenerationAction::class)->run($download->id);
+
+    expect($prompt->refresh()->generated)->toBeTrue();
+    assertDatabaseHas('generation_provider_usage', ['provider' => 'loopling', 'external_id' => 'vgen_test', 'charge_e8' => 35000000, 'currency' => 'USD']);
+})->with([['seedance-2.5-flash', false, false], ['seedance-2.5-flash', true, false], ['magi-2', false, false], ['seedance-2.5-flash', false, true]]);
+
+test('отклоняет аниматик из другого сериала до создания дубля', function (): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    $series = $shot->scene?->episodeRevision?->episode->series ?? throw new RuntimeException();
+    $series->update(['specification' => [...$series->specification, 'video_model' => 'seedance-2.5-flash']]);
+
+    $other = Series::factory()->create();
+    $clip = $other->addMediaFromString(File::get(base_path('tests/Fixtures/shot.mp4')))
+        ->usingFileName('other.mp4')
+        ->withCustomProperties(['kind' => 'insert'])
+        ->toMediaCollection(Series::ASSETS);
+
+    expect(fn() => app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'foreign-animatic', animaticId: $clip->id))
+        ->toThrow(ValidationException::class, 'Выберите MP4 из материалов этого сериала.');
+
+    expect($shot->prompts()->exists())->toBeFalse();
+    Http::assertNothingSent();
 });

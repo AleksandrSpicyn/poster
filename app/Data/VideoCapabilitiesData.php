@@ -32,6 +32,8 @@ class VideoCapabilitiesData extends Data
         public array $durations = [],
         public int $maxAudioReferences = 0,
         public int $maxReferenceAudioMs = 0,
+        public int $maxReferenceVideos = 0,
+        public bool $requiresAudio = false,
     ) {}
 
     public function assertSupports(VideoGenerationRequestData $request): void
@@ -44,6 +46,8 @@ class VideoCapabilitiesData extends Data
             || ($this->durations !== [] && ! in_array($request->duration, $this->durations, true))
             || ! in_array($request->resolution, $this->resolutions, true)
             || ! in_array($request->aspectRatio, $this->aspectRatios, true)
+            || count($request->referenceVideoUrls) > $this->maxReferenceVideos
+            || ($this->requiresAudio && ! $request->generateAudio)
             || count($request->referenceImageUrls) > $this->maxReferenceImages
             || ($request->lastFrameUrl !== null && ! $this->supportsLastFrame)
             || ($request->returnLastFrame && ! $this->supportsReturnLastFrame)

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Http\Resources;
 
-use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Classes\Generators\VideoGenerator\Seedance\Enums\Resolution;
 use App\Data\ProjectData;
 use App\Data\Projects\ProjectFormData;
@@ -14,6 +13,7 @@ use App\Enums\CycleStructure;
 use App\Enums\ProjectContentMode;
 use App\Enums\SeriesAudioMode;
 use App\Enums\SeriesOutputMode;
+use App\Enums\VideoModel;
 use App\Models\Project;
 use Inertia\Response;
 
@@ -34,8 +34,8 @@ final class ProjectFormResponse
             'channels' => ChannelResource::collection($details->channels)->resolve(),
             'selectedChannelIds' => $details->selectedChannelIds,
             'audiences' => ContentAudience::labels(),
-            'videoModels' => Model::labels(),
-            'videoResolutions' => collect(Model::cases())->mapWithKeys(static fn(Model $model): array => [
+            'videoModels' => VideoModel::labels(),
+            'videoResolutions' => collect(VideoModel::cases())->mapWithKeys(static fn(VideoModel $model): array => [
                 $model->value => array_column(array_filter(Resolution::cases(), $model->supports(...)), 'value'),
             ])->all(),
             'audioModes' => SeriesAudioMode::labels(),

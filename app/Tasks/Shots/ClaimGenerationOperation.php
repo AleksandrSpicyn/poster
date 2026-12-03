@@ -45,7 +45,9 @@ class ClaimGenerationOperation
                 return $operation;
             }
 
-            if ($operation->status !== GenerationOperationStatus::PLANNED
+            $replaying = $operation->status === GenerationOperationStatus::SUBMISSION_UNKNOWN && $operation->error_code === 'loopling_replay_pending';
+
+            if ((! $replaying && $operation->status !== GenerationOperationStatus::PLANNED)
                 || ($operation->next_check_at !== null && $operation->next_check_at->isFuture())) {
                 return null;
             }
@@ -54,6 +56,12 @@ class ClaimGenerationOperation
                 if ($context->series?->cycle_paused_at !== null || $project?->is_active !== true || $operation->cancel_requested_at !== null || ($operation->production_run_id !== null
                     && (! $productionRun instanceof ProductionRun || ! $productionRun->status->isActive()
                         || $productionRun->series === null || (! $productionRun->series->automation_enabled && ! $productionRun->wasStartedManually()) || $productionRun->series->archived_at !== null))) {
+                    if ($replaying) {
+                        $this->operations->update($operation, ['error_code' => 'loopling_replay_suspended']);
+
+                        return null;
+                    }
+
                     $this->operations->update($operation, [
                         'status' => GenerationOperationStatus::CANCELLED,
                         'cancel_requested_at' => now(),
@@ -71,6 +79,12 @@ class ClaimGenerationOperation
 
                 if (! $actor instanceof User || $actor->id !== $project->owner_id || ! Gate::forUser($actor)->allows('manageSeries')
                     || $prompt->input_hash !== Snapshot::hash($operation->request_snapshot)) {
+                    if ($replaying) {
+                        $this->operations->update($operation, ['error_code' => 'loopling_replay_suspended']);
+
+                        return null;
+                    }
+
                     $this->operations->update($operation, [
                         'status' => GenerationOperationStatus::FAILED,
                         'error_code' => 'invalid_actor_or_snapshot',
@@ -86,7 +100,8 @@ class ClaimGenerationOperation
 
             $this->operations->update($operation, [
                 'status' => GenerationOperationStatus::SUBMITTING,
-                'started_at' => now(),
+                'started_at' => $replaying ? $operation->started_at : now(),
+                'error_code' => null,
                 'next_check_at' => null,
                 'check_count' => $operation->stage === GenerationOperationStage::DOWNLOAD ? $operation->check_count + 1 : $operation->check_count,
             ]);

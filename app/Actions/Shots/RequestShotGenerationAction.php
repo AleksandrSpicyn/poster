@@ -20,7 +20,7 @@ readonly class RequestShotGenerationAction
 {
     public function __construct(private AssertShotGenerationContext $context, private PrepareShotGenerationInputSubAction $prepare, private CreateShotGeneration $create, private RefreshUser $refreshUser) {}
 
-    public function run(Shot $shot, User $actor, ?int $sourcePromptId = null, ?string $requestKey = null, bool $newTake = false): Prompt
+    public function run(Shot $shot, User $actor, ?int $sourcePromptId = null, ?string $requestKey = null, bool $newTake = false, ?int $animaticId = null): Prompt
     {
         Gate::forUser($this->refreshUser->run($actor))->authorize('manageSeries', $shot);
 
@@ -29,7 +29,7 @@ readonly class RequestShotGenerationAction
         }
 
         $shot = $this->context->run($shot);
-        $snapshot = $this->prepare->run($shot, $actor, $sourcePromptId);
+        $snapshot = $this->prepare->run($shot, $actor, $sourcePromptId, $animaticId);
         $prompt = $this->create->run($shot, $snapshot, $requestKey, $newTake);
         $operation = $prompt->generationOperations->first(fn($operation): bool => $operation->stage === GenerationOperationStage::IMAGE && $operation->status === GenerationOperationStatus::PLANNED);
 

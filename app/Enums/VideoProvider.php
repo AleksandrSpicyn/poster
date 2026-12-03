@@ -10,6 +10,7 @@ enum VideoProvider: string
 {
     use EnumTrait;
 
+    case LOOPLING = 'loopling';
     case HAILUO = 'hailuo';
     case RUNWAY = 'runway';
     case SEEDANCE = 'seedance';

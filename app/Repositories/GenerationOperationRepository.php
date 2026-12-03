@@ -7,6 +7,7 @@ namespace App\Repositories;
 use App\Data\Shots\ShotOperationClaimData;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
+use App\Enums\VideoProvider;
 use App\Events\WorkspaceUpdated;
 use App\Models\GenerationOperation;
 use App\Models\ProductionRun;
@@ -14,6 +15,7 @@ use App\Models\Project;
 use App\Models\Prompt;
 use App\Models\Series;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Str;
 
 /** @extends EloquentRepository<GenerationOperation> */
 readonly class GenerationOperationRepository extends EloquentRepository
@@ -63,6 +65,11 @@ readonly class GenerationOperationRepository extends EloquentRepository
                     ->where(function ($query): void {
                         $query->whereNull('next_check_at')->orWhere('next_check_at', '<=', now());
                     });
+            })
+            ->orWhere(function ($query): void {
+                $query->where('status', GenerationOperationStatus::SUBMISSION_UNKNOWN)->where('error_code', 'loopling_replay_pending')
+                    ->whereRaw('coalesce(next_check_at, updated_at) <= ?', [now()])
+                    ->where('updated_at', '<=', now()->subMinute());
             })
             ->orWhere(function ($query): void {
                 $query->where('status', GenerationOperationStatus::SUBMITTING)->where('updated_at', '<', now()->subMinutes(10));
@@ -196,7 +203,8 @@ readonly class GenerationOperationRepository extends EloquentRepository
             'status' => $nextStage === GenerationOperationStage::VIDEO && data_get($operation->request_snapshot, 'direction.review_frame') === true
                 ? GenerationOperationStatus::FRAME_REVIEW : GenerationOperationStatus::PLANNED,
             'request_key' => $operation->request_key,
-            'idempotency_key' => hash('sha256', $operation->request_key . ':' . $nextStage->value),
+            'idempotency_key' => $nextStage === GenerationOperationStage::VIDEO && data_get($operation->request_snapshot, 'video.provider') === VideoProvider::LOOPLING->value
+                ? (string) Str::uuid() : hash('sha256', $operation->request_key . ':' . $nextStage->value),
             'provider' => $operation->provider,
             'model' => $operation->model,
             'request_snapshot' => $operation->request_snapshot,

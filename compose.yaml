@@ -8,6 +8,7 @@ x-app: &app
       USER_ID: ${USER_ID:-1000}
       GROUP_ID: ${GROUP_ID:-1000}
   environment:
+    - LOOPING_API_KEY
     - OPUS_CLIP_API_KEY
     - YOUTUBE_DATA_API_KEY
     - POSTER_CONTACT_EMAIL

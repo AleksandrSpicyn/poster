@@ -83,7 +83,7 @@ readonly class MakeShortSubAction
             event(new ImageGenerated($imageUrl));
 
             $this->assertActive->run($project, $run);
-            $video = $this->createVideo->run($imageUrl, $prompt->prompt, $quote['video'] ?? null);
+            $video = $this->createVideo->run($imageUrl, $prompt->prompt, $quote['video'] ?? null, 'short-' . $prompt->id . '-' . hash('sha256', config()->string('app.url')));
         } catch (VideoGenerationUncertainException $error) {
             throw $error;
         } catch (Throwable $error) {

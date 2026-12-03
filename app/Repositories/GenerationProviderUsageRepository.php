@@ -30,9 +30,11 @@ class GenerationProviderUsageRepository
             'requested_model' => $settings['model'] ?? null,
             'result_model' => $usage->model,
             'duration' => $usage->duration,
-            'input_mode' => $shot ? VideoInputMode::FIRST_FRAME->value : ($settings['mode'] ?? null),
+            'input_mode' => $shot ? ($work->result_snapshot['input_mode'] ?? VideoInputMode::FIRST_FRAME->value) : ($settings['mode'] ?? null),
             'resolution' => $usage->resolution ?? $settings['resolution'] ?? null,
             'completion_tokens' => $usage->completionTokens,
+            'charge_e8' => $usage->chargedCents === null ? null : $usage->chargedCents * 1000000,
+            'currency' => $usage->chargedCents === null ? null : 'USD',
         ], static fn(mixed $value): bool => is_int($value) || is_string($value));
 
         DB::transaction(function () use ($provider, $externalId, $promptId, $usage, $details): void {

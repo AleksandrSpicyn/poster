@@ -14,5 +14,8 @@ final readonly class VideoUsageData
         public ?string $resolution = null,
         public ?string $model = null,
         public ?int $duration = null,
+        public ?int $chargedCents = null,
+        public ?int $reservedCents = null,
+        public ?int $deliveredMs = null,
     ) {}
 }

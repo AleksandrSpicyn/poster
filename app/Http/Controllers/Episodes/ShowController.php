@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Episodes;
 
 use App\Actions\Episodes\GetEpisodeAction;
+use App\Classes\Billing\LooplingQuote;
+use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\Episodes\EpisodeWorkspaceData;
 use App\Enums\TransitionMode;
+use App\Enums\VideoModel;
+use App\Enums\VideoProvider;
 use App\Http\Resources\CharacterRevisionResource;
 use App\Http\Resources\EpisodeAssemblyResource;
 use App\Http\Resources\EpisodeResource;
@@ -40,7 +44,7 @@ class ShowController
      * @response 404
      * @response 422
      */
-    public function __invoke(Series $series, Episode $episode, GetEpisodeAction $action): Response
+    public function __invoke(Series $series, Episode $episode, GetEpisodeAction $action, VideoGeneratorFactory $generators): Response
     {
         $details = fn(): EpisodeWorkspaceData => once(fn(): EpisodeWorkspaceData => $action->run($episode));
 
@@ -70,6 +74,8 @@ class ShowController
             'facebookFileError' => fn(): ?string => $details()->facebookFileError,
             'channels' => fn(): array => ProjectChannelResource::collection($details()->channels)->resolve(),
             'screenplay' => fn(): ?array => $details()->script?->toArray(),
+            'defaultLooplingModel' => $generators->primary() === VideoProvider::LOOPLING ? VideoModel::LOOPLING_FLASH->value : null,
+            'looplingRates' => LooplingQuote::RATES,
             'requestKey' => (string) Str::uuid(),
             'transitionModes' => TransitionMode::labels(),
             'memoryAssembly' => fn(): ?array => $details()->episode->currentRevision?->sourceAssembly === null

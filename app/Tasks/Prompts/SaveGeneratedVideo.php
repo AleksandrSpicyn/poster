@@ -7,6 +7,7 @@ namespace App\Tasks\Prompts;
 use App\Classes\Billing\MeteredVideo;
 use App\Models\Prompt;
 use App\Repositories\GenerationReservationRepository;
+use App\Support\Integrations\Payload;
 use RuntimeException;
 use Spatie\MediaLibrary\MediaCollections\Exceptions\FileDoesNotExist;
 use Spatie\MediaLibrary\MediaCollections\Exceptions\FileIsTooBig;
@@ -40,6 +41,6 @@ readonly class SaveGeneratedVideo
             throw new RuntimeException('Файл собранного ролика отсутствует или записан не полностью.');
         }
 
-        MeteredVideo::assertMatchesQuote($path, $this->usage->quotedSeconds($prompt->id), data_get($prompt->input_snapshot, 'video_request.resolution') === '480p');
+        MeteredVideo::assertMatchesQuote($path, $this->usage->quotedSeconds($prompt->id), Payload::string(data_get($prompt->input_snapshot, 'video_request.resolution') ?? '720p', 'resolution'));
     }
 }

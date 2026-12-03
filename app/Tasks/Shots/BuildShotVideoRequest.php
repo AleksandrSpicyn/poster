@@ -11,6 +11,7 @@ use App\Data\AudioReferenceData;
 use App\Data\VideoCapabilitiesData;
 use App\Data\VideoGenerationRequestData;
 use App\Enums\VideoInputMode;
+use App\Enums\VideoModel;
 use App\Enums\VideoProvider;
 use App\Models\CharacterRevision;
 use App\Models\GenerationOperation;
@@ -23,7 +24,9 @@ use App\Repositories\PromptRepository;
 use App\Support\Integrations\Payload;
 use DomainException;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
+use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 class BuildShotVideoRequest
 {
@@ -70,17 +73,38 @@ class BuildShotVideoRequest
             throw new RuntimeException('The approved opening frame changed.');
         }
 
-        if ($this->usage->quotedSeconds($prompt->id) !== null) {
+        $loopling = ($configuration['provider'] ?? null) === VideoProvider::LOOPLING->value;
+
+        if (! $loopling && $this->usage->quotedSeconds($prompt->id) !== null) {
             PilotShotQuote::assertVerticalFrame($frame);
         }
 
-        $audio = $this->audioReferences($operation, $capabilities);
+        $audio = $this->audioReferences($operation, $capabilities, $loopling);
         $mime = ($configuration['provider'] ?? null) === VideoProvider::SEEDANCE->value
             ? ReferenceImage::mime($image->getPath()) : ($image->mime_type ?? 'image/png');
-        $imageUrl = 'data:' . $mime . ';base64,' . base64_encode($frame);
+        $imageUrl = $loopling ? $this->signedUrl($operation, $image) : 'data:' . $mime . ';base64,' . base64_encode($frame);
 
-        $images = $this->visualReferences($operation);
-        $hasReferences = $images !== [] || $audio !== [];
+        $images = $this->visualReferences($operation, $loopling);
+        $videos = [];
+        $pin = $operation->request_snapshot['animatic'] ?? null;
+
+        if ($pin !== null) {
+            if (! $loopling || ! is_array($pin) || ! is_int($pin['media_id'] ?? null)) {
+                throw new RuntimeException('Некорректная ссылка на аниматик.');
+            }
+
+            $media = $this->media->findOrFail($pin['media_id']);
+
+            if ($media->model_type !== new Series()->getMorphClass() || (int) $media->model_id !== $seriesId
+                || $media->disk !== 'local' || $media->collection_name !== Series::ASSETS || $media->mime_type !== 'video/mp4'
+                || hash_file('sha256', $media->getPath()) !== ($pin['sha256'] ?? null)) {
+                throw new RuntimeException('Закреплённый аниматик изменился.');
+            }
+
+            $videos[] = $this->signedUrl($operation, $media);
+        }
+
+        $hasReferences = $images !== [] || $audio !== [] || $videos !== [] || $capabilities->model === VideoModel::LOOPLING_MAGI->value;
 
         return new VideoGenerationRequestData(
             prompt: Payload::string($operation->request_snapshot['video_prompt'] ?? null, 'video_prompt'),
@@ -94,11 +118,24 @@ class BuildShotVideoRequest
             returnLastFrame: ($configuration['return_last_frame'] ?? null) === true,
             generateAudio: ($configuration['generate_audio'] ?? null) === true,
             audioReferences: $audio,
+            referenceVideoUrls: $videos,
+            submissionKey: $loopling ? $operation->idempotency_key : null,
         );
     }
 
+    private function signedUrl(GenerationOperation $operation, Media $media, ?string $path = null): string
+    {
+        $expires = ($operation->started_at ?? now())->copy()->addHours(6);
+
+        if ($expires->isPast()) {
+            throw new RuntimeException('Истёк срок выдачи материалов для первоначальной попытки Loopling.');
+        }
+
+        return Storage::disk('loopling-inputs')->temporaryUrl($path ?? $media->getPathRelativeToRoot(), $expires);
+    }
+
     /** @return list<string> */
-    private function visualReferences(GenerationOperation $operation): array
+    private function visualReferences(GenerationOperation $operation, bool $loopling): array
     {
         $pins = $operation->request_snapshot['video_references'] ?? [];
 
@@ -141,14 +178,14 @@ class BuildShotVideoRequest
                 throw new RuntimeException('The pinned video reference changed.');
             }
 
-            $images[] = 'data:' . $mime . ';base64,' . base64_encode($bytes);
+            $images[] = $loopling ? $this->signedUrl($operation, $record) : 'data:' . $mime . ';base64,' . base64_encode($bytes);
         }
 
         return $images;
     }
 
     /** @return list<AudioReferenceData> */
-    private function audioReferences(GenerationOperation $operation, VideoCapabilitiesData $capabilities): array
+    private function audioReferences(GenerationOperation $operation, VideoCapabilitiesData $capabilities, bool $loopling): array
     {
         $characters = $operation->request_snapshot['characters'] ?? [];
 
@@ -188,22 +225,32 @@ class BuildShotVideoRequest
                 throw new RuntimeException('The pinned voice sample changed.');
             }
 
-            $samples[] = $bytes;
+            $samples[] = [$bytes, $record];
             $durations[] = $sample['duration_ms'];
         }
 
         $references = [];
 
         foreach ($capabilities->audioExcerptDurations($durations) as $index => $duration) {
-            $bytes = $samples[$index];
+            [$bytes, $record] = $samples[$index];
+            $relativePath = $record->getPathRelativeToRoot();
 
             if ($duration < $durations[$index]) {
                 $excerpt = VoiceSample::excerpt($bytes, $duration);
                 $bytes = $excerpt->wav;
                 $duration = $excerpt->durationMs;
+
+                if ($loopling) {
+                    $relativePath = dirname($relativePath) . '/excerpt-' . hash('sha256', $bytes) . '.wav';
+
+                    if (! Storage::disk('local')->put($relativePath, $bytes)) {
+                        throw new RuntimeException('Не удалось подготовить образец голоса.');
+                    }
+                }
             }
 
-            $references[] = new AudioReferenceData('data:audio/wav;base64,' . base64_encode($bytes), $duration);
+            $url = $loopling ? $this->signedUrl($operation, $record, $relativePath) : 'data:audio/wav;base64,' . base64_encode($bytes);
+            $references[] = new AudioReferenceData($url, $duration);
         }
 
         return $references;

@@ -29,7 +29,7 @@ readonly class CreateVideo
     ) {}
 
     /** @param array{provider: string, model: string, resolution: string, aspect_ratio: string, duration: int, generate_audio: bool}|null $quote */
-    public function run(string $imageUrl, string $idea, ?array $quote = null): VideoGenerationData
+    public function run(string $imageUrl, string $idea, ?array $quote = null, ?string $submissionKey = null): VideoGenerationData
     {
         $provider = $quote === null ? $this->generators->primary() : VideoProvider::from($quote['provider']);
         $fallbackProvider = $this->generators->fallback();
@@ -73,8 +73,14 @@ TEXT;
                 firstFrameUrl: $imageUrl,
                 resolution: $quote['resolution'],
                 aspectRatio: $quote['aspect_ratio'],
+                returnLastFrame: $generator->capabilities($quote['model'])->supportsReturnLastFrame,
                 generateAudio: $quote['generate_audio'],
             );
+
+        if ($provider === VideoProvider::LOOPLING) {
+            $request->submissionKey = $submissionKey;
+        }
+
         $generator->capabilities($request->model)->assertSupports($request);
 
         try {
@@ -94,6 +100,10 @@ TEXT;
 
             $fallback = $this->generators->make($fallbackProvider);
             $fallbackRequest = $this->request($fallback, $imageUrl, $prompt, $duration);
+
+            if ($fallbackProvider === VideoProvider::LOOPLING) {
+                $fallbackRequest->submissionKey = $submissionKey;
+            }
 
             return new VideoGenerationData($fallback->generate($fallbackRequest), $fallbackProvider, $fallback->audioSource(), $fallbackRequest);
         }

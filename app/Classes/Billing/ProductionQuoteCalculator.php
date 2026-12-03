@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Classes\Billing;
 
-use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Classes\Generators\VideoGenerator\Seedance\Enums\Resolution;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\Billing\ProductionQuoteData;
 use App\Enums\SeriesAudioMode;
+use App\Enums\VideoModel;
 use App\Models\EpisodeRevision;
 use App\Models\Series;
 use App\Repositories\ProductionBudgetRepository;
@@ -23,7 +23,7 @@ final readonly class ProductionQuoteCalculator
     {
         $duration = $series instanceof Series ? $series->specification['shot_duration_seconds'] ?? 15 : ($this->settings->duration);
         $audio = $series->specification['audio_mode'] ?? SeriesAudioMode::NATIVE->value;
-        $model = Model::fromSpecification($series?->specification);
+        $model = VideoModel::fromSpecification($series?->specification);
         $provider = $this->generators->primary($model);
         $caps = $this->generators->seriesCapabilities($model);
         $video = [
@@ -36,7 +36,7 @@ final readonly class ProductionQuoteCalculator
         ];
 
         if (PilotShotQuote::seconds($video) === null) {
-            throw ValidationException::withMessages(['video' => 'Выберите для производства Seedance Mini 480p или 720p, вертикальный кадр и нативный звук.']);
+            throw ValidationException::withMessages(['video' => 'Выберите поддерживаемую модель Seedance Mini или Loopling, вертикальный кадр и нативный звук.']);
         }
 
         $shots = $revision instanceof EpisodeRevision ? $this->missingShots($this->budgets->unproducedShotDurations($revision), $video) : [];

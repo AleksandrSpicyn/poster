@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
-use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Classes\Generators\VideoGenerator\Seedance\Enums\Resolution;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\Shots\ShotVideoSettingsData;
 use App\Data\VideoGenerationRequestData;
 use App\Enums\SeriesAudioMode;
+use App\Enums\VideoInputMode;
+use App\Enums\VideoModel;
+use App\Enums\VideoProvider;
 use App\Models\Shot;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -25,10 +27,15 @@ readonly class PrepareShotVideoSettings
         $revision = $scene->episodeRevision ?? throw new RuntimeException('Shot screenplay is missing.');
         $episode = $revision->episode ?? throw new RuntimeException('Shot episode is missing.');
         $series = $episode->series ?? throw new RuntimeException('Shot series is missing.');
-        $model = Model::fromSpecification($series->specification);
+        $model = VideoModel::fromSpecification($series->specification);
         $provider = $this->generators->primary($model);
         $capabilities = $this->generators->seriesCapabilities($model);
         $duration = intdiv($shot->duration_ms, 1000);
+
+        if ($provider === VideoProvider::LOOPLING && $duration * 1000 !== $shot->duration_ms) {
+            throw ValidationException::withMessages(['duration_ms' => 'Loopling поддерживает длительность в целых секундах.']);
+        }
+
         $hasDialogue = $shot->dialogue !== [];
         $audioModeValue = data_get($revision->context_snapshot, 'specification.audio_mode', $series->specification['audio_mode'] ?? SeriesAudioMode::NATIVE->value);
         $audioMode = is_string($audioModeValue) ? SeriesAudioMode::tryFrom($audioModeValue) : null;
@@ -49,12 +56,16 @@ readonly class PrepareShotVideoSettings
 
         $resolution = Resolution::fromSpecification($series->specification)->value ?? $capabilities->defaultResolution;
 
+        $usesFirstFrame = in_array(VideoInputMode::FIRST_FRAME, $capabilities->modes, true);
+
         try {
             $capabilities->assertSupports(new VideoGenerationRequestData(
                 prompt: $shot->action,
                 duration: $duration,
                 model: $capabilities->model,
-                firstFrameUrl: 'pending-private-frame',
+                mode: $usesFirstFrame ? VideoInputMode::FIRST_FRAME : VideoInputMode::REFERENCES,
+                firstFrameUrl: $usesFirstFrame ? 'pending-private-frame' : null,
+                referenceImageUrls: $usesFirstFrame ? [] : ['pending-private-frame'],
                 resolution: $resolution,
                 aspectRatio: $capabilities->defaultAspectRatio,
                 returnLastFrame: $capabilities->supportsReturnLastFrame,

@@ -26,6 +26,8 @@ class StoreSeriesAsset
             throw ValidationException::withMessages(['file' => 'Не удалось прочитать файл материала.']);
         }
 
+        $properties = [];
+
         if ($data->kind === SeriesAssetKind::SEASON) {
             $plan = json_decode($bytes, true);
 
@@ -42,10 +44,17 @@ class StoreSeriesAsset
             $extension = $mime === 'video/mp4' ? 'mp4' : 'webm';
             $stream = Process::timeout(15)->run([
                 'ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-f', $extension === 'mp4' ? 'mov' : 'matroska',
-                '-select_streams', 'V:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', $data->file->getPathname(),
+                '-select_streams', 'V:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', $data->file->getPathname(),
             ]);
 
-            if (! $stream->successful() || preg_match('/^[1-9][0-9]*,[1-9][0-9]*$/D', trim($stream->output())) !== 1) {
+            $info = json_decode($stream->output(), true);
+            $duration = data_get($info, 'format.duration');
+
+            if (is_numeric($duration)) {
+                $properties['duration_ms'] = (int) ceil((float) $duration * 1000);
+            }
+
+            if (! $stream->successful() || ! is_int(data_get($info, 'streams.0.width')) || ! is_int(data_get($info, 'streams.0.height'))) {
                 throw ValidationException::withMessages(['file' => 'Нужен читаемый файл MP4 или WebM с видеодорожкой.']);
             }
         } else {
@@ -60,6 +69,6 @@ class StoreSeriesAsset
         }
 
         $series->addMediaFromString($bytes)->usingName($data->label)->usingFileName(Str::uuid() . '.' . $extension)
-            ->withCustomProperties(['kind' => $data->kind->value, 'checksum' => hash('sha256', $bytes)])->toMediaCollection(Series::ASSETS);
+            ->withCustomProperties([...$properties, 'kind' => $data->kind->value, 'checksum' => hash('sha256', $bytes)])->toMediaCollection(Series::ASSETS);
     }
 }

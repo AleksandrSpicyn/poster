@@ -37,6 +37,7 @@ export interface SeriesAsset {
     kind: keyof typeof assetKinds;
     format: 'image' | 'audio' | 'video' | 'json' | null;
     extension: string;
+    duration_ms?: number | null;
     size: number;
     url: string;
 }

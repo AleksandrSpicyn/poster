@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Actions\Shots;
 
+use App\Classes\Generators\VideoGenerator\Loopling\Loopling;
 use App\Classes\Generators\VideoGenerator\Seedance\InputRejection;
 use App\Classes\Generators\VideoGenerator\Seedance\ReferenceImage;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
+use App\Classes\Story\Snapshot;
 use App\Data\VideoGenerationRequestData;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
@@ -51,6 +53,8 @@ readonly class SubmitShotGenerationAction
             }
 
             $request = null;
+            $attempt = 0;
+            $isReplay = isset($operation->result_snapshot['loopling_attempt']);
             $submittedId = null;
             $submittedProvider = null;
             $submittedModel = null;
@@ -73,6 +77,38 @@ readonly class SubmitShotGenerationAction
                     $capabilities = $generator->capabilities($model);
                     $request = $this->request->run($operation, $capabilities);
                     $capabilities->assertSupports($request);
+
+                    if ($generator instanceof Loopling) {
+                        if (! $isReplay) {
+                            $rate = data_get($operation->request_snapshot, 'loopling_quote.rate_e4');
+
+                            if (! is_int($rate)) {
+                                throw new RuntimeException('Отсутствует сохранённый тариф Loopling.');
+                            }
+
+                            $generator->verifyRate($request, $rate);
+                        }
+
+                        $receipt = $operation->result_snapshot ?? [];
+                        $binding = Snapshot::hash([
+                            'input' => $prompt->input_hash,
+                            'frame' => $receipt['approved_frame_sha256'] ?? $receipt['image_media_id'] ?? null,
+                            'scope' => $generator->credentialFingerprint(),
+                            'request' => $request->toArray(),
+                        ]);
+
+                        if ($isReplay && ($receipt['loopling_binding'] ?? null) !== $binding) {
+                            throw new VideoGenerationUncertainException('Изменились данные первоначальной отправки Loopling.');
+                        }
+
+                        $attempt = is_int($previous = $receipt['loopling_attempt'] ?? null) ? $previous + 1 : 1;
+                        $this->update->run($operation, GenerationOperationStatus::SUBMITTING, [
+                            'provider' => $provider,
+                            'model' => $model,
+                            'result_snapshot' => [...$receipt, 'loopling_binding' => $binding, 'loopling_attempt' => $attempt, 'input_mode' => $request->mode->value],
+                        ]);
+                    }
+
                     $submittedId = $generator->generate($request);
                     $submittedProvider = $provider;
                     $submittedModel = $request->model;
@@ -96,7 +132,17 @@ readonly class SubmitShotGenerationAction
                 $this->update->run($operation, GenerationOperationStatus::PLANNED, ['started_at' => null, 'error_code' => null]);
                 SubmitShotGenerationJob::dispatch($operation->id)->delay(now()->addMinute())->afterCommit();
             } catch (VideoGenerationUncertainException $exception) {
-                $this->update->run($operation, GenerationOperationStatus::SUBMISSION_UNKNOWN, ['error_code' => $exception::class]);
+                $retry = $attempt > 0 && $attempt < 3;
+                $cause = $exception->getPrevious();
+                $delay = $cause instanceof RequestException ? max(60, (int) $cause->response->header('Retry-After')) : 60;
+                $this->update->run($operation, GenerationOperationStatus::SUBMISSION_UNKNOWN, [
+                    'error_code' => $retry ? 'loopling_replay_pending' : $exception::class,
+                    'next_check_at' => $retry ? now()->addSeconds($delay) : null,
+                ]);
+
+                if ($retry) {
+                    SubmitShotGenerationJob::dispatch($operation->id)->delay(now()->addSeconds($delay))->afterCommit();
+                }
             } catch (Throwable $exception) {
                 if ($submittedId !== null) {
                     $this->update->run($operation, GenerationOperationStatus::SUBMITTED, [
@@ -105,6 +151,20 @@ readonly class SubmitShotGenerationAction
                         'model' => $submittedModel,
                         'error_code' => 'post_submission_delivery_interrupted',
                     ]);
+
+                    return;
+                }
+
+                if ($attempt > 0 && $attempt < 3 && $exception instanceof RequestException && $exception->response->status() === 429) {
+                    $nextCheck = now()->addSeconds(max(15, (int) $exception->response->header('Retry-After')));
+                    $this->update->run($operation, GenerationOperationStatus::SUBMISSION_UNKNOWN, ['error_code' => 'loopling_replay_pending', 'next_check_at' => $nextCheck]);
+                    SubmitShotGenerationJob::dispatch($operation->id)->delay($nextCheck)->afterCommit();
+
+                    return;
+                }
+
+                if ($isReplay && $operation->stage === GenerationOperationStage::VIDEO) {
+                    $this->update->run($operation, GenerationOperationStatus::SUBMISSION_UNKNOWN, ['error_code' => 'loopling_replay_unresolved']);
 
                     return;
                 }
@@ -118,7 +178,9 @@ readonly class SubmitShotGenerationAction
                     : $exception::class;
 
                 if ($operation->stage === GenerationOperationStage::VIDEO && $exception instanceof RequestException) {
-                    $summary = InputRejection::providerError($exception->response);
+                    $summary = isset($provider) && $provider === VideoProvider::LOOPLING
+                        ? (is_string($code = $exception->response->json('error.code')) ? $code : 'loopling_request_failed')
+                        : InputRejection::providerError($exception->response);
                     $code = rtrim('HTTP ' . $exception->response->status() . ' ' . $summary);
 
                     if (isset($provider) && $provider === VideoProvider::SEEDANCE && $request instanceof VideoGenerationRequestData

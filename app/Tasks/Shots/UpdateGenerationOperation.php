@@ -51,20 +51,20 @@ class UpdateGenerationOperation
                 return null;
             }
 
-            $completed = in_array($status, [GenerationOperationStatus::SUCCEEDED, GenerationOperationStatus::FAILED], true);
+            $completed = in_array($status, [GenerationOperationStatus::SUCCEEDED, GenerationOperationStatus::FAILED, GenerationOperationStatus::CANCELLED], true);
             $cancelled = $completed && $operation->cancel_requested_at !== null;
             $this->operations->update($operation, [
                 ...$attributes,
                 'status' => $cancelled ? GenerationOperationStatus::CANCELLED : $status,
                 'completed_at' => $completed ? now() : null,
-                'next_check_at' => in_array($status, [
+                'next_check_at' => $attributes['next_check_at'] ?? (in_array($status, [
                     GenerationOperationStatus::PLANNED,
                     GenerationOperationStatus::SUBMITTED,
                     GenerationOperationStatus::RUNNING,
-                ], true) ? now()->addMinute() : null,
+                ], true) ? now()->addMinute() : null),
             ]);
 
-            if ($status === GenerationOperationStatus::FAILED && $operation->stage !== GenerationOperationStage::DOWNLOAD) {
+            if (in_array($status, [GenerationOperationStatus::FAILED, GenerationOperationStatus::CANCELLED], true) && $operation->stage !== GenerationOperationStage::DOWNLOAD) {
                 $this->usage->transitionTakeReservations([$prompt->id], ReservationStatus::RELEASED);
             }
 

@@ -25,6 +25,7 @@ class SeriesResource extends JsonResource
             'assets' => $this->whenLoaded('media', fn(): array => $this->getMedia(Series::ASSETS)->map(fn(Media $asset): array => [
                 'id' => $asset->id, 'label' => $asset->name, 'kind' => $asset->getCustomProperty('kind'),
                 'format' => SeriesAssetFormat::of($asset)?->value,
+                'duration_ms' => $asset->getCustomProperty('duration_ms'),
                 'extension' => pathinfo($asset->file_name, PATHINFO_EXTENSION),
                 'size' => $asset->size,
                 'url' => route('episodes.media.preview', $asset->id),

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Tasks\Shots;
 
 use App\Classes\Billing\MeteredVideo;
+use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
+use App\Enums\VideoProvider;
 use App\Models\GenerationOperation;
 use App\Models\Prompt;
 use App\Repositories\GenerationReservationRepository;
@@ -21,7 +23,7 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 class DownloadShotVideo
 {
-    public function __construct(private readonly PromptRepository $prompts, private readonly GenerationReservationRepository $usage) {}
+    public function __construct(private readonly PromptRepository $prompts, private readonly GenerationReservationRepository $usage, private readonly VideoGeneratorFactory $generators) {}
 
     public function run(GenerationOperation $operation): Media
     {
@@ -29,12 +31,17 @@ class DownloadShotVideo
         $existing = $prompt->getFirstMedia(Prompt::SHOT_VIDEO);
 
         if ($existing instanceof Media) {
-            MeteredVideo::assertMatchesQuote($existing->getPath(), $this->usage->quotedSeconds($prompt->id), data_get($prompt->input_snapshot, 'video.resolution') === '480p');
+            MeteredVideo::assertMatchesQuote($existing->getPath(), $this->usage->quotedSeconds($prompt->id), Payload::string(data_get($prompt->input_snapshot, 'video.resolution') ?? '720p', 'resolution'));
 
             return $existing;
         }
 
         $url = Payload::string($operation->result_snapshot['video_url'] ?? null, 'video_url');
+
+        if ($operation->provider === VideoProvider::LOOPLING && is_string($id = $operation->result_snapshot['loopling_id'] ?? null)) {
+            $url = $this->generators->make(VideoProvider::LOOPLING)->check($id)->videoUrl ?? throw new RuntimeException('Результат Loopling пока недоступен.');
+        }
+
         $host = parse_url($url, PHP_URL_HOST);
 
         if (parse_url($url, PHP_URL_SCHEME) !== 'https' || ! is_string($host) || parse_url($url, PHP_URL_USER) !== null
@@ -82,7 +89,7 @@ class DownloadShotVideo
                 throw new RuntimeException('The generated file has no readable video stream.');
             }
 
-            MeteredVideo::assertMatchesQuote($path, $this->usage->quotedSeconds($prompt->id), data_get($prompt->input_snapshot, 'video.resolution') === '480p');
+            MeteredVideo::assertMatchesQuote($path, $this->usage->quotedSeconds($prompt->id), Payload::string(data_get($prompt->input_snapshot, 'video.resolution') ?? '720p', 'resolution'));
 
             $this->saveLastFrame($prompt, $operation->result_snapshot['last_frame_url'] ?? null, $host);
 

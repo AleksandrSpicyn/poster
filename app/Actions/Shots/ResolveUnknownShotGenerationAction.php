@@ -8,6 +8,7 @@ use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\Shots\ResolveShotGenerationData;
 use App\Data\VideoResultData;
 use App\Enums\GenerationOperationStatus;
+use App\Enums\VideoProvider;
 use App\Exceptions\VideoGeneratingException;
 use App\Jobs\CheckShotGenerationJob;
 use App\Jobs\SubmitShotGenerationJob;
@@ -93,6 +94,7 @@ readonly class ResolveUnknownShotGenerationAction
 
             $metadata = [
                 ...$metadata,
+                ...($provider === VideoProvider::LOOPLING ? ['loopling_id' => $data->external_id, 'reserved_cents' => $result->usage?->reservedCents, 'charged_cents' => $result->usage?->chargedCents, 'delivered_ms' => $result->usage?->deliveredMs] : []),
                 'video_url' => $result->videoUrl,
                 'audio_url' => $result->audioUrl,
                 'last_frame_url' => $result->lastFrameUrl,

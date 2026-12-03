@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Classes\Generators\VideoGenerator\Hailuo\Hailuo;
+use App\Classes\Generators\VideoGenerator\Loopling\Loopling;
 use App\Classes\Generators\VideoGenerator\Runway\Runway;
 use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Classes\Generators\VideoGenerator\Seedance\Enums\Resolution;
@@ -65,6 +66,7 @@ return [
         'provider' => env('VIDEO_GENERATOR', VideoProvider::HAILUO->value),
         'fallback_provider' => env('VIDEO_FALLBACK_GENERATOR', VideoProvider::RUNWAY->value),
         'drivers' => [
+            VideoProvider::LOOPLING->value => Loopling::class,
             VideoProvider::HAILUO->value => Hailuo::class,
             VideoProvider::RUNWAY->value => Runway::class,
             VideoProvider::SEEDANCE->value => Seedance::class,
@@ -80,6 +82,8 @@ return [
             'multi_female_tuanzi_v3_uranus_bigtts' => 'Туаньцзы · спокойный женский',
         ],
     ],
+
+    'loopling' => ['api_key' => env('LOOPING_API_KEY', '')],
 
     'seedance' => [
         'api_key' => env('SEEDANCE_API_KEY', ''),

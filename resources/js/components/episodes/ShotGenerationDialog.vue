@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useForm } from '@inertiajs/vue3';
+import { useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
@@ -7,6 +7,7 @@ import { Dialog, DialogClose, DialogContent, DialogTitle, DialogDescription, Dia
 import { useFormApi } from '@/lib/api/useFormApi';
 import { activeTake, keepShotLocation } from '@/lib/shotTakes';
 import type { ShotSummary, EpisodeRouteParams, ContinuationSource } from '@/types/episodes';
+import type { SeriesSummary } from '@/types/series';
 const props = defineProps<{
     shot: ShotSummary;
     heading: string;
@@ -18,9 +19,31 @@ const props = defineProps<{
     projectEnabled: boolean;
     secondary: boolean;
 }>();
+const page = usePage<{ series: SeriesSummary; defaultLooplingModel?: string | null; looplingRates: Record<string, Record<string, number[]>> }>();
+const model = computed(() => page.props.series.specification.video_model ?? page.props.defaultLooplingModel ?? '');
+const animatics = computed(() => (page.props.series.assets ?? []).filter((asset) => asset.kind === 'insert' && asset.extension === 'mp4'));
 const submit = useFormApi();
 const open = ref(false);
-const form = useForm({ source_prompt_id: null as number | null, new_take: false, request_key: props.requestKey + '-' + props.shot.id });
+const form = useForm({
+    animatic_id: null as number | null,
+    source_prompt_id: null as number | null,
+    new_take: false,
+    request_key: props.requestKey + '-' + props.shot.id,
+});
+const selectedAnimatic = computed(() => animatics.value.find((asset) => asset.id === form.animatic_id));
+const resolution = computed(() => page.props.series.specification.video_resolution ?? (model.value === 'magi-2' ? '1080p' : '480p'));
+const estimate = computed(() => {
+    const rates = page.props.looplingRates?.[model.value]?.[resolution.value];
+    if (!rates) return '';
+    const seconds = props.shot.duration_ms / 1000;
+    const price = (billable: number, rate: number) =>
+        (Math.ceil((billable * rate) / 100) / 100).toLocaleString('ru-RU', { style: 'currency', currency: 'USD' });
+    if (!form.animatic_id) return price(seconds, rates[0]);
+    const duration = selectedAnimatic.value?.duration_ms;
+    const floor = Math.ceil((seconds * 2) / 3);
+    if (!duration) return price(seconds + floor, rates[1]) + ' – ' + price(seconds + 30, rates[1]);
+    return price(seconds + Math.max(floor, Math.ceil(duration / 1000)), rates[1]);
+});
 const reason = computed(() => {
     if (props.archived) return 'Сериал в архиве.';
     if (!props.projectEnabled) return 'Проект выключен.';
@@ -34,6 +57,7 @@ const label = computed(() => (props.shot.takes.length ? 'Создать новы
 function toggle(value: boolean) {
     if (form.processing) return;
     if (value) {
+        form.animatic_id = null;
         form.source_prompt_id = props.shot.transition_mode === 'new_scene' ? null : props.shot.source_prompt_id;
         form.clearErrors();
     }
@@ -82,7 +106,25 @@ function generate() {
                             <option v-for="source in sourceOptions" :key="source.id" :value="source.id">{{ source.label }}</option>
                         </select>
                     </label>
-                    <p class="text-muted-foreground text-sm">Провайдер может списать средства за генерацию.</p>
+                    <label v-if="model === 'seedance-2.5-flash'" class="grid gap-2 text-sm">
+                        Аниматик Blender
+                        <select v-model="form.animatic_id" class="list-select" :disabled="form.processing">
+                            <option :value="null">Без аниматика</option>
+                            <option v-for="asset in animatics" :key="asset.id" :value="asset.id">{{ asset.label }}</option>
+                        </select>
+                        <span v-if="!animatics.length" class="text-muted-foreground text-xs"
+                            >Для подсказки движения загрузите MP4 как готовую вставку в материалы сериала.</span
+                        >
+                    </label>
+                    <p v-if="model === 'magi-2'" class="text-muted-foreground text-sm">
+                        MAGI-2 использует кадр как визуальный ориентир. Начало ролика может отличаться. Для аниматика выберите Seedance 2.5 Flash.
+                    </p>
+                    <p v-if="estimate" class="text-muted-foreground text-sm">
+                        {{ shot.duration_ms / 1000 }} с · {{ resolution
+                        }}<template v-if="selectedAnimatic?.duration_ms"> · Аниматик {{ selectedAnimatic.duration_ms / 1000 }} с</template
+                        ><br />Оценка стоимости дубля — {{ estimate }}
+                    </p>
+                    <p v-else class="text-muted-foreground text-sm">Провайдер может списать средства за генерацию.</p>
                     <InputError :message="Object.values(form.errors).join(' ') || reason" />
                     <DialogFooter class="sm:grid sm:grid-cols-2">
                         <DialogClose as-child>

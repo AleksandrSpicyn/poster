@@ -7,6 +7,8 @@ namespace App\Actions\Shots;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\VideoResultData;
 use App\Enums\GenerationOperationStatus;
+use App\Enums\VideoProvider;
+use App\Enums\VideoReceiptStatus;
 use App\Exceptions\VideoGeneratingException;
 use App\Exceptions\VideoGenerationPendingException;
 use App\Jobs\CheckShotGenerationJob;
@@ -55,6 +57,12 @@ readonly class CheckShotGenerationAction
 
                 $receipt = [
                     ...($operation->result_snapshot ?? []),
+                    ...($provider === VideoProvider::LOOPLING ? [
+                        'loopling_id' => $operation->external_id,
+                        'reserved_cents' => $result->usage?->reservedCents,
+                        'charged_cents' => $result->usage?->chargedCents,
+                        'delivered_ms' => $result->usage?->deliveredMs,
+                    ] : []),
                     'video_url' => $result->videoUrl,
                     'audio_url' => $result->audioUrl,
                     'last_frame_url' => $result->lastFrameUrl,
@@ -79,7 +87,9 @@ readonly class CheckShotGenerationAction
             } catch (VideoGenerationPendingException) {
                 CheckShotGenerationJob::dispatch($operation->id)->delay(now()->addMinute())->afterCommit();
             } catch (VideoGeneratingException $exception) {
-                $this->update->run($operation, GenerationOperationStatus::FAILED, ['error_code' => $exception->providerError ?? $exception::class]);
+                $status = $operation->provider === VideoProvider::LOOPLING && $exception->usage?->status === VideoReceiptStatus::CANCELLED
+                    ? GenerationOperationStatus::CANCELLED : GenerationOperationStatus::FAILED;
+                $this->update->run($operation, $status, ['error_code' => $exception->providerError ?? $exception::class]);
             } catch (Throwable $exception) {
                 $this->update->run($operation, GenerationOperationStatus::SUBMISSION_UNKNOWN, ['error_code' => $exception::class]);
             }

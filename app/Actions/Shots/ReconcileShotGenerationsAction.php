@@ -44,9 +44,12 @@ readonly class ReconcileShotGenerationsAction
                     $operation,
                     $operation->stage === GenerationOperationStage::DOWNLOAD
                     ? GenerationOperationStatus::PLANNED : GenerationOperationStatus::SUBMISSION_UNKNOWN,
-                    ['error_code' => 'worker_interrupted_after_claim'],
+                    ['error_code' => $operation->stage === GenerationOperationStage::VIDEO
+                        && isset($operation->result_snapshot['loopling_binding']) && ($operation->result_snapshot['loopling_attempt'] ?? 3) < 3
+                        ? 'loopling_replay_pending' : 'worker_interrupted_after_claim'],
+                    GenerationOperationStatus::SUBMITTING,
                 );
-            } elseif ($operation->status === GenerationOperationStatus::PLANNED) {
+            } elseif ($operation->status === GenerationOperationStatus::PLANNED || $operation->status === GenerationOperationStatus::SUBMISSION_UNKNOWN) {
                 SubmitShotGenerationJob::dispatch($operation->id)->afterCommit();
             } else {
                 CheckShotGenerationJob::dispatch($operation->id)->afterCommit();

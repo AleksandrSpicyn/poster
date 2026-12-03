@@ -40,6 +40,14 @@ return [
             'report' => false,
         ],
 
+        'loopling-inputs' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private'),
+            'url' => '/generation-inputs',
+            'serve' => true,
+            'throw' => true,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

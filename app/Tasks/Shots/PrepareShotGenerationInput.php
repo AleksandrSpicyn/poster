@@ -17,6 +17,7 @@ use App\Data\Shots\ShotVideoSettingsData;
 use App\Enums\SeriesAudioMode;
 use App\Enums\ShotCueKind;
 use App\Enums\TransitionMode;
+use App\Enums\VideoModel;
 use App\Models\Series;
 use App\Models\Shot;
 use App\Models\User;
@@ -203,7 +204,7 @@ readonly class PrepareShotGenerationInput
             : 'This is an intermediate shot. Perform only its scripted action; do not skip forward to the scene resolution.';
         $language = data_get($revision->context_snapshot, 'specification.language') ?? $series->specification['language'] ?? 'en';
         $spokenLanguage = is_string($language) && trim($language) !== '' ? $language : 'en';
-        $seedance25 = in_array($settings->capabilities->model, [Model::V2_5->value, Model::V2_5_FLASH->value], true);
+        $seedance25 = in_array($settings->capabilities->model, [Model::V2_5->value, Model::V2_5_FLASH->value, VideoModel::LOOPLING_FLASH->value, VideoModel::LOOPLING_MAGI->value], true);
 
         if ($seedance25 && $hasDialogue) {
             $cast = collect($characters)->keyBy('character_id');
@@ -373,7 +374,11 @@ TEXT;
         }
 
         if ($videoReferences !== []) {
-            $videoPrompt .= $seedance25 ? "\nUse @Image 1 as the first frame." : "\nImage 1 sets the opening composition.";
+            $videoPrompt .= match (true) {
+                $settings->capabilities->model === VideoModel::LOOPLING_MAGI->value => "\nUse @Image 1 as the visual reference for the opening composition.",
+                $seedance25 => "\nUse @Image 1 as the first frame.",
+                default => "\nImage 1 sets the opening composition.",
+            };
 
             foreach ($videoReferences as $index => $reference) {
                 $videoPrompt .= ($seedance25 ? ' @Image ' : ' Image ') . ($index + 2) . ' is the visual reference for ' . $reference['label'] . '.';

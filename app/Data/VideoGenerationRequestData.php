@@ -13,6 +13,7 @@ class VideoGenerationRequestData extends Data
 {
     /**
      * @param list<string> $referenceImageUrls
+     * @param list<string> $referenceVideoUrls
      * @param list<AudioReferenceData> $audioReferences
      */
     public function __construct(
@@ -29,6 +30,8 @@ class VideoGenerationRequestData extends Data
         public bool $returnLastFrame = true,
         public bool $generateAudio = true,
         public array $audioReferences = [],
+        public array $referenceVideoUrls = [],
+        public ?string $submissionKey = null,
     ) {}
 
     public function assertValid(): void
@@ -43,11 +46,11 @@ class VideoGenerationRequestData extends Data
         $valid = match ($this->mode) {
             VideoInputMode::FIRST_FRAME => $hasFirstFrame && $this->referenceImageUrls === [] && $this->sourceVideoUrl === null,
             VideoInputMode::REFERENCES => $this->firstFrameUrl === null && $this->lastFrameUrl === null
-                && $this->referenceImageUrls !== [] && $this->sourceVideoUrl === null,
+                && ($this->referenceImageUrls !== [] || $this->referenceVideoUrls !== []) && $this->sourceVideoUrl === null,
             VideoInputMode::EXTEND => $hasSourceVideo && $this->firstFrameUrl === null && $this->lastFrameUrl === null,
         };
 
-        if (($this->audioReferences !== [] && ($this->mode !== VideoInputMode::REFERENCES || ! $this->generateAudio)) || ! $valid || ($this->lastFrameUrl !== null && trim($this->lastFrameUrl) === '')
+        if (($this->referenceVideoUrls !== [] && $this->mode !== VideoInputMode::REFERENCES) || ($this->audioReferences !== [] && ($this->mode !== VideoInputMode::REFERENCES || ! $this->generateAudio)) || ! $valid || ($this->lastFrameUrl !== null && trim($this->lastFrameUrl) === '')
             || collect($this->audioReferences)->contains(static fn(AudioReferenceData $audio): bool => trim($audio->url) === '')
             || collect($this->referenceImageUrls)->contains(fn(string $url): bool => trim($url) === '')) {
             throw new InvalidArgumentException('Video inputs do not match the selected generation mode.');
