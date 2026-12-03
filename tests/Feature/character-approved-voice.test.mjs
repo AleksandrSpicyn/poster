@@ -7,7 +7,7 @@ import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { ZiggyVue } from 'ziggy-js';
 
-test('замена голоса доступна в карточке текущей утверждённой версии', async () => {
+test('голос можно прослушать в утверждённой версии и создать пробу в последнем черновике', async () => {
     const server = await createServer({
         configFile: false,
         plugins: [vue()],
@@ -20,31 +20,33 @@ test('замена голоса доступна в карточке текущ�
         const revision = {
             id: 2,
             number: 2,
-            status: 'approved',
             appearance: {},
             voice: {},
             lock_version: 3,
             voice_sample: { id: 7, url: '/voice.wav' },
         };
-        for (const [approvedId, archived, editable] of [
-            [2, false, true],
-            [1, false, false],
-            [2, true, false],
+        for (const [status, latestRevision, archived, canPreview] of [
+            ['approved', true, false, false],
+            ['approved', false, false, false],
+            ['draft', true, false, true],
+            ['draft', false, false, false],
+            ['draft', true, true, false],
         ]) {
             const app = createSSRApp(Card, {
-                revision,
-                approvedRevision: { ...revision, id: approvedId },
+                revision: { ...revision, status },
+                approvedRevision: { ...revision, id: status === 'approved' ? revision.id : 1, status: 'approved' },
                 params: { project: 1, series: 1, character: 1 },
                 archived,
-                latestRevision: false,
+                latestRevision,
                 speechVoices: {},
                 referenceViews: {},
             }).use(ZiggyVue, { url: 'http://localhost', routes: {}, defaults: {} });
             const html = await renderToString(app);
             assert.match(html, /<audio[^>]+src="\/voice.wav"/);
-            assert.equal(html.includes('type="file"'), editable);
-            assert.equal(html.includes('Заменить образец голоса'), editable);
-            assert.doesNotMatch(html, /Тип референса|Сохранить версию/);
+            assert.equal(html.includes('Голосовая проба'), canPreview);
+            if (status === 'approved' || archived) {
+                assert.doesNotMatch(html, /type="file"|Заменить образец голоса|Тип референса|Сохранить версию/);
+            }
         }
     } finally {
         await server.close();
