@@ -23,7 +23,7 @@
         "laravel/tinker": "^3.1",
         "opcodesio/log-viewer": "^3.17",
         "openai-php/laravel": "^0.22",
-        "pbmedia/laravel-ffmpeg": "^8.7",
+        "pbmedia/laravel-ffmpeg": "^9.0.7",
         "spatie/laravel-data": "^4.15",
         "spatie/laravel-medialibrary": "^11.12",
         "spatie/laravel-settings": "^3.4",
@@ -90,13 +90,7 @@
     },
     "extra": {
         "laravel": {
-            "dont-discover": [],
-            "providers": [
-                "ProtoneMedia\\LaravelFFMpeg\\Support\\ServiceProvider"
-            ],
-            "aliases": {
-                "FFMpeg": "ProtoneMedia\\LaravelFFMpeg\\Support\\ServiceProvider"
-            }
+            "dont-discover": []
         },
         "google/apiclient-services": [
             "YouTube"

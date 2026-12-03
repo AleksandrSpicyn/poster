@@ -1,7 +1,10 @@
+FROM mwader/static-ffmpeg:9.1@sha256:dd09509d8c2152bfa601c8c20e3dd166bde906d37951b9f7e8bbd922267f5ac9 AS media-tools
 FROM php:8.4-fpm-bookworm
 
+COPY --from=media-tools /ffmpeg /ffprobe /usr/local/bin/
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg git unzip libzip-dev libicu-dev libonig-dev libsqlite3-dev curl \
+    fonts-dejavu-core git unzip libzip-dev libicu-dev libonig-dev libsqlite3-dev curl \
     && docker-php-ext-install pdo_mysql pdo_sqlite bcmath intl zip pcntl exif \
     && pecl install redis && docker-php-ext-enable redis \
     && rm -rf /var/lib/apt/lists/*

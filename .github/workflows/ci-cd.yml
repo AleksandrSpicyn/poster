@@ -58,7 +58,13 @@ jobs:
       - name: Prepare environment and FFmpeg
         run: |
           cp .env.example .env
-          command -v ffmpeg || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg; }
+          media_tools=$(docker create mwader/static-ffmpeg:9.1@sha256:dd09509d8c2152bfa601c8c20e3dd166bde906d37951b9f7e8bbd922267f5ac9 /ffmpeg -version)
+          trap 'docker rm "$media_tools" >/dev/null' EXIT
+          for tool in ffmpeg ffprobe; do
+            docker cp "$media_tools:/$tool" "$RUNNER_TEMP/$tool"
+            sudo install -m 0755 "$RUNNER_TEMP/$tool" "/usr/local/bin/$tool"
+          done
+          echo /usr/local/bin >> "$GITHUB_PATH"
       - name: Install dependencies
         run: |
           composer install --prefer-dist --no-interaction --no-progress
@@ -67,6 +73,7 @@ jobs:
           php artisan vendor:publish --tag=laravel-assets --force
       - name: Verify PHP with SQLite
         run: |
+          php artisan ffmpeg:doctor --encoder=libx264 --encoder=aac --muxer=mp4 --protocol=https
           composer validate --strict
           composer audit --locked --no-interaction
           php vendor/bin/pint --test

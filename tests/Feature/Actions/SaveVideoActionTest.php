@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
-use ProtoneMedia\LaravelFFMpeg\Exporters\EncodingException;
+use ProtoneMedia\LaravelFFMpeg\Exceptions\MediaException;
 
 use function Pest\Laravel\assertDatabaseCount;
 
@@ -171,7 +171,7 @@ test('файл без реальной аудиодорожки не стано�
         'audio_url' => $disk->path('silent.mp4'),
     ]);
 
-    expect(fn() => app(SaveVideoAction::class)->run($prompt))->toThrow(EncodingException::class);
+    expect(fn() => app(SaveVideoAction::class)->run($prompt))->toThrow(MediaException::class);
 
     expect(Storage::disk('local')->allFiles('final'))->toBe([]);
 

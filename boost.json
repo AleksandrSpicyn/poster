@@ -7,6 +7,7 @@
     "mcp": true,
     "nightwatch": false,
     "packages": [
+        "pbmedia/laravel-ffmpeg",
         "spatie/laravel-medialibrary"
     ],
     "sail": false,
@@ -19,6 +20,7 @@
         "inertia-vue-development",
         "echo-development",
         "tailwindcss-development",
+        "developing-laravel-ffmpeg",
         "medialibrary-development"
     ]
 }
