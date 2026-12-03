@@ -207,7 +207,7 @@ test('запись голоса требует версии даже у ново
     expect($context['revision']->media()->exists())->toBeFalse();
 });
 
-test('после утверждения доступны только голос и только у текущей версии', function (): void {
+test('утверждение закрывает изменение референсов и голоса', function (): void {
     Storage::fake('local');
     $context = serialCharacterContext();
     $revision = $context['revision'];

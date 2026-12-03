@@ -986,21 +986,21 @@ test('два голоса остаются за своими репликами 
     $new = $character->revisions()->latest('number')->firstOrFail();
     $oldSample = $draft->getFirstMedia(CharacterRevision::VOICE_SAMPLE);
     actingAs($actor)
-        ->post(route('characters.references.store', $revisionParams), [
+        ->postJson(route('characters.references.store', $revisionParams), [
             'view' => 'voice',
             'file' => $upload(3),
             'replace_voice_id' => $oldSample?->id,
             'lock_version' => $draft->lock_version,
         ])
-        ->assertSessionHasNoErrors();
+        ->assertUnprocessable()->assertJsonValidationErrors('revision');
 
-    $replacement = $draft->refresh()->getMedia(CharacterRevision::VOICE_SAMPLE)->sole();
+    $retained = $draft->refresh()->getMedia(CharacterRevision::VOICE_SAMPLE)->sole();
     expect($draft->status)->toBe(RevisionStatus::APPROVED)
         ->and($character->refresh()->current_revision_id)->toBe($draft->id)
-        ->and($replacement->id)->not->toBe($oldSample?->id);
+        ->and($retained->id)->toBe($oldSample?->id);
     $nextShot = Shot::factory()->create(['scene_id' => $shot->scene_id, 'position' => 2, 'dialogue' => $shot->dialogue]);
     $nextTake = app(RequestShotGenerationAction::class)->run($nextShot, $actor, requestKey: 'changed-voice');
-    expect(data_get($nextTake->input_snapshot, 'characters.1.voice_sample.media_id'))->toBe($replacement->id);
+    expect(data_get($nextTake->input_snapshot, 'characters.1.voice_sample.media_id'))->toBe($retained->id);
 
     $newParams = [...$params, 'revision' => $new];
     actingAs($actor)->post(route('characters.references.store', $newParams), [

@@ -19,8 +19,8 @@ readonly class GenerateVoicePreviewAction
 
     public function run(Series $series, Character $character, CharacterRevision $revision, VoicePreviewData $data): VoiceSample
     {
-        if ($series->archived_at !== null || $character->archived_at !== null || $revision->lock_version !== $data->lock_version || ! $this->revisions->acceptsVoiceSample($revision, $character)) {
-            throw ValidationException::withMessages(['revision' => 'Обновите текущую утверждённую версию или последний черновик персонажа для создания пробы.']);
+        if ($series->archived_at !== null || $character->archived_at !== null || $revision->lock_version !== $data->lock_version || ! $this->revisions->acceptsVoiceSample($revision)) {
+            throw ValidationException::withMessages(['revision' => 'Откройте актуальный черновик персонажа для создания пробы.']);
         }
 
         return $this->speech->generate($data);

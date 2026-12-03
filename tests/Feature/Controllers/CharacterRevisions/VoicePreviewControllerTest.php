@@ -46,6 +46,13 @@ test('пробу можно прослушать до сохранения и з
     $response = actingAs(serialOperator())
         ->postJson(route('characters.revisions.voice_preview', $params), ['voice_id' => $voice, 'text' => 'Я тебя слышу.', 'lock_version' => $version]);
 
+    if ($approved) {
+        $response->assertUnprocessable()->assertJsonValidationErrors('revision');
+        Http::assertNothingSent();
+
+        return;
+    }
+
     $response->assertOk()->assertHeader('Content-Type', 'audio/wav');
     $wav = $response->getContent();
     expect($wav)->toBeString()->toStartWith('RIFF');

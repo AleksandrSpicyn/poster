@@ -65,23 +65,12 @@ readonly class CharacterRevisionRepository extends EloquentRepository
                 ->whereColumn('characters.current_revision_id', 'character_revisions.id'))->get();
     }
 
-    public function hasNewerRevision(CharacterRevision $revision): bool
+    public function acceptsVoiceSample(CharacterRevision $revision): bool
     {
-        return CharacterRevision::query()->where('character_id', $revision->character_id)->where('number', '>', $revision->number)->exists();
-    }
-
-    public function acceptsVoiceSample(CharacterRevision $revision, Character $character): bool
-    {
-        return match ($revision->status) {
-            RevisionStatus::APPROVED => $character->current_revision_id === $revision->id,
-            RevisionStatus::DRAFT => ! $this->hasNewerRevision($revision),
-            default => false,
-        };
-    }
-
-    public function incrementReferenceVersion(CharacterRevision $revision): void
-    {
-        CharacterRevision::query()->whereKey($revision->id)->increment('lock_version');
+        return $revision->status === RevisionStatus::DRAFT && ! CharacterRevision::query()
+            ->where('character_id', $revision->character_id)
+            ->where('number', '>', $revision->number)
+            ->exists();
     }
 
     public function lockedForReferences(int $id): CharacterRevision

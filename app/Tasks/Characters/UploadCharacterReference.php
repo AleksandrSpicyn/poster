@@ -8,7 +8,6 @@ use App\Classes\Generators\VoiceSample;
 use App\Data\Characters\CharacterReferenceData;
 use App\Enums\ReferenceView;
 use App\Enums\RevisionStatus;
-use App\Models\Character;
 use App\Models\CharacterRevision;
 use App\Repositories\CharacterRepository;
 use App\Repositories\CharacterRevisionRepository;
@@ -35,7 +34,9 @@ class UploadCharacterReference
 
         $voice = $data->view === ReferenceView::VOICE;
 
-        $character = $voice ? $this->characters->lockedWithSeries($revision->character_id) : null;
+        if ($voice) {
+            $this->characters->lockedWithSeries($revision->character_id);
+        }
 
         $revision = $this->characterRevisions->lockedForReferences($revision->id);
 
@@ -53,8 +54,8 @@ class UploadCharacterReference
             throw ValidationException::withMessages(['character' => 'An archived character or series cannot receive references.']);
         }
 
-        if ($character instanceof Character && ! $this->characterRevisions->acceptsVoiceSample($revision, $character)) {
-            throw ValidationException::withMessages(['revision' => 'Откройте текущую утверждённую версию или последний черновик персонажа.']);
+        if ($voice && ! $this->characterRevisions->acceptsVoiceSample($revision)) {
+            throw ValidationException::withMessages(['revision' => 'Откройте актуальный черновик персонажа.']);
         }
 
         $collection = $voice ? CharacterRevision::VOICE_SAMPLE : CharacterRevision::REFERENCES;
@@ -101,15 +102,14 @@ class UploadCharacterReference
                     ...$properties,
                 ])
                 ->toMediaCollection($collection);
-            $this->characterRevisions->incrementReferenceVersion($revision);
+            $revision->lock_version++;
+            $this->characterRevisions->save($revision);
 
             if ($voice) {
                 DB::afterRollBack(fn() => $this->discardFiles($media));
             }
 
-            if ($previous instanceof Media && $revision->status === RevisionStatus::APPROVED) {
-                $this->mediaRepository->retainPreviousVoiceSample($previous);
-            } elseif ($previous instanceof Media) {
+            if ($previous instanceof Media) {
                 $previous->deleteQuietly();
                 DB::afterCommit(fn() => rescue(fn() => $this->discardFiles($previous)));
             }
