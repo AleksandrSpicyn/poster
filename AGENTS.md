@@ -105,6 +105,25 @@ Poster — Laravel + Vue/Inertia: публичный профиль, кабин�
   когда проверяете полный сценарий. Проверяйте payload, persistence и эффекты.
 - PHP: native types, точные generics/array shapes, early return, collection-first
   для преобразований, без ведущего `_` у callback parameters. Сохраняйте контракты.
+- HTTP-сценарий: Controller → Action → Task → Repository. Контроллер не вызывает Task напрямую,
+  не валидирует inline и не меняет модели/сессии. Laravel Data DTO валидирует ввод
+  и передаётся в Action; Action координирует сценарий, Task выполняет атомарную операцию.
+  Запросы, блокировки, загрузка связей и запись моделей находятся в конкретных
+  `app/Repositories`; файловые операции и Media Library lifecycle остаются в Tasks.
+  Репозитории возвращают модели, коллекции или DTO, без Builder наружу.
+  Составные сценарии делятся на локальные SubActions; Tasks не вызывают друг друга.
+- Стабильные внутренние результаты передавайте DTO. Массивы сохраняются на границах
+  Eloquent, HTTP/SDK и исторических JSON snapshots; их формат не меняйте при рефакторинге.
+- Повторяющиеся наборы значений оформляйте enum; все PHP enum обязаны использовать
+  `App\Traits\EnumTrait`. В DTO используйте enum-типы, на границах — backed values.
+- Валидация DTO преимущественно в атрибутах Laravel Data; `rules()` — только для
+  ограничений, которые нельзя выразить штатными атрибутами без custom Rule.
+- Контроллеры содержат один `__invoke`; общие URI-сегменты выносите в `Route::prefix()`.
+  Текущий пользователь — `#[CurrentUser]`, выбор guard — `#[Auth]`, конфигурация —
+  `#[Config]`; зависимости передавайте через DI там, где метод вызывает контейнер.
+- Внутри групп `use` нет пустых строк; между imports классов и функций — пустая строка. После `declare`,
+  `namespace` и всего блока imports оставляйте пустую строку.
+- Имена классов импортируйте через `use`, включая PHPDoc; не пишите полные namespace в коде.
 - Не подавляйте PHPStan blanket ignores/baseline для достижения максимального уровня.
 - В тестах запрещены реальные платные API, публикация и уведомления. Не используйте
   рабочую БД; тестовая конфигурация из `phpunit.xml` изолирована.
@@ -126,7 +145,7 @@ Before relying on a package's API, confirm its installed version:
 
 ## Skills Activation
 
-This project has domain-specific skills available in `**/skills/**`. You MUST activate the relevant skill whenever you work in that domain—don't wait until you're stuck.
+This project has domain-specific skills available in `**/skills/**`. You MUST activate the relevant skill whenever you work in that domain — don't wait until you're stuck.
 
 ## Conventions
 
@@ -297,5 +316,12 @@ This project has domain-specific skills available in `**/skills/**`. You MUST ac
 
 Vue components must have a single root element.
 - IMPORTANT: Activate `inertia-vue-development` when working with Inertia Vue client-side patterns.
+
+=== spatie/laravel-medialibrary/core rules ===
+
+## Media Library
+
+- `spatie/laravel-medialibrary` associates files with Eloquent models, with support for collections, conversions, and responsive images.
+- Always activate the `medialibrary-development` skill when working with media uploads, conversions, collections, responsive images, or any code that uses the `HasMedia` interface or `InteractsWithMedia` trait.
 
 </laravel-boost-guidelines>
