@@ -76,6 +76,7 @@ readonly class ChannelOAuth
             ]),
             ChannelType::TIKTOK => config()->string('services.tiktok.authorize_url') . '?' . http_build_query([
                 ...$params, 'scope' => implode(',', $this->scopes($channel)),
+                ...($channel->isTiktokSandbox() ? ['disable_auto_auth' => 1] : []),
             ]),
             ChannelType::INSTAGRAM => config()->string('services.instagram.authorize_url') . '?' . http_build_query([
                 ...$params,

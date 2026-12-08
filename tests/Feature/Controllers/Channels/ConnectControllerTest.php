@@ -28,6 +28,7 @@ test('OAuth запрашивает нужные права без передач
         expect($params['scope'])->toBe('user.info.basic,video.list,video.upload');
         expect($params['client_key'] ?? null)->toBe($channel->oauthClientId());
         expect($params)->not->toHaveKey('client_id');
+        expect($params)->not->toHaveKey('disable_auto_auth');
     }
 
     expect($params['state'])->toHaveLength(64);
@@ -98,4 +99,28 @@ test('включение Direct Post добавляет разрешение к 
 
     expect(explode(',', is_string($parameters['scope']) ? $parameters['scope'] : ''))->toContain('video.publish', 'video.upload', 'video.list')
         ->and($parameters['redirect_uri'])->toBe(route('channels.tiktok-redirect'));
+});
+
+test('только TikTok Sandbox принудительно показывает экран авторизации', function (): void {
+    config([
+        'services.tiktok.client_id' => 'production-client',
+        'services.tiktok.sandbox_client_id' => 'sandbox-client',
+        'services.tiktok.sandbox_client_secret' => 'sandbox-secret',
+    ]);
+    $owner = workspaceOwner();
+    $channel = Channel::factory()->recycle($owner)->create([
+        'type' => ChannelType::TIKTOK,
+        'client_id' => 'sandbox-client',
+        'client_secret' => null,
+    ]);
+    actingAs($owner);
+
+    $response = post(route('channels.connect', $channel))->assertRedirect();
+
+    $url = (string) $response->headers->get('Location');
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $parameters);
+    expect($parameters['disable_auto_auth'])->toBe('1')
+        ->and($parameters['client_key'])->toBe('sandbox-client')
+        ->and($url)->not->toContain('sandbox-secret');
+    Http::assertNothingSent();
 });
