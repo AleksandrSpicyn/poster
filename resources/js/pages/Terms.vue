@@ -4,11 +4,11 @@ import LegalLayout from '@/layouts/LegalLayout.vue';
 
 <template>
     <LegalLayout
-        title="Terms of Service"
+        title="Poster Terms of Service"
         related-page="policy"
         related-title="Privacy Policy"
-        updated="2026-11-22"
-        updated-label="Updated November 22, 2026"
+        updated="2026-12-08"
+        updated-label="Updated December 8, 2026"
     >
         <p class="mt-6 leading-relaxed">
             These terms apply when you use Poster to prepare, manage or publish short videos. Poster is operated by Aleksandr Olegovich Spitsyn.
@@ -42,6 +42,10 @@ import LegalLayout from '@/layouts/LegalLayout.vue';
         </section>
         <section class="mt-8">
             <h2 class="text-xl font-semibold">Account access and support</h2>
+            <p class="mt-3 leading-relaxed">
+                TikTok and other platforms control processing, visibility and whether a video remains available. You can disconnect a channel to stop
+                future use of that connection, but disconnecting does not remove a post already delivered. Manage those posts in the platform itself.
+            </p>
             <p class="mt-3 leading-relaxed">
                 Keep your workspace access secure. Use only accounts and projects you are authorized to manage. Stop using a connection when your
                 authorization ends. For questions about these terms or to report unauthorized use, contact the operator below.

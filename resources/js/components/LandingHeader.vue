@@ -11,7 +11,7 @@ const page = usePage<SharedData>();
     <header class="head" :class="{ interior: section }">
         <div class="outer nav">
             <component :is="section ? Link : 'a'" class="logo" :href="section ? route('home') : '#main'" aria-label="Poster, главная"
-                ><i aria-hidden="true"><b></b><b></b><b></b></i>Poster</component
+                ><img src="/favicon.svg" alt="" width="40" height="40" />Poster</component
             >
             <nav aria-label="Навигация">
                 <component :is="section ? Link : 'a'" :href="(section ? route('home') : '') + '#features'">Возможности</component>
@@ -56,16 +56,9 @@ a:focus-visible {
     letter-spacing: -0.072em;
     font-weight: 700;
 }
-.logo i {
-    display: inline-flex;
-    gap: 4px;
-    transform: skew(-24deg) scaleX(1.08);
-    margin-inline: 5px;
-}
-.logo b {
-    height: 0.74em;
-    width: 0.17em;
-    background: currentColor;
+.logo img {
+    width: clamp(24px, 0.9em, 40px);
+    height: auto;
 }
 .nav nav {
     display: flex;

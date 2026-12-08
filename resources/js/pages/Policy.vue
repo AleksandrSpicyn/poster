@@ -4,11 +4,11 @@ import LegalLayout from '@/layouts/LegalLayout.vue';
 
 <template>
     <LegalLayout
-        title="Privacy Policy"
+        title="Poster Privacy Policy"
         related-page="terms"
         related-title="Terms of Service"
-        updated="2026-11-22"
-        updated-label="Updated November 22, 2026"
+        updated="2026-12-08"
+        updated-label="Updated December 8, 2026"
     >
         <p class="mt-6 leading-relaxed">
             This policy explains how Aleksandr Olegovich Spitsyn, the operator of Poster, handles information when you visit the site, work on videos,
@@ -36,6 +36,10 @@ import LegalLayout from '@/layouts/LegalLayout.vue';
         <section class="mt-8">
             <h2 class="text-xl font-semibold">What Poster sends</h2>
             <p class="mt-3 leading-relaxed">
+                For TikTok, Direct Post sends the video to the account and audience you select. If you choose the inbox option, Poster sends the video
+                to your TikTok inbox for you to finish in TikTok. Connecting an account alone does not publish anything.
+            </p>
+            <p class="mt-3 leading-relaxed">
                 When you confirm a publication, Poster sends the selected video, caption, audience, interaction choices and applicable disclosures to
                 the connected platform. Poster uses the identifier it receives to check processing and show the result.
             </p>
@@ -46,6 +50,10 @@ import LegalLayout from '@/layouts/LegalLayout.vue';
         </section>
         <section class="mt-8">
             <h2 class="text-xl font-semibold">Retention and your choices</h2>
+            <p class="mt-3 leading-relaxed">
+                Revoking a connection in TikTok stops future authorized access. It does not remove a video from TikTok or delete material already
+                saved in your Poster workspace. Use the contact below if you also want Poster to delete data it holds about your connection.
+            </p>
             <p class="mt-3 leading-relaxed">
                 Poster stores publication receipts with your project history so you can check the result across sessions. Disconnecting a workspace
                 channel clears its saved credentials.

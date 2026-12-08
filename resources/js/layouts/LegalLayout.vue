@@ -9,7 +9,7 @@ const route = useRoute();
 
 <template>
     <div class="public-frame">
-        <PublicHeader workspace-link />
+        <PublicHeader workspace-link show-site-icon />
         <main class="legal-copy pt-[13px] min-[700px]:pt-[18px]" lang="en">
             <Head :title="title" />
             <h1>{{ title }}</h1>

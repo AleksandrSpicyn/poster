@@ -5,7 +5,7 @@ import { Link, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import { useRoute } from '@/composables/useRoute';
 
-defineProps<{ workspaceLink?: boolean }>();
+defineProps<{ workspaceLink?: boolean; showSiteIcon?: boolean }>();
 const route = useRoute();
 const page = usePage<SharedData>();
 const user = computed(() => page.props.auth.user);
@@ -13,7 +13,8 @@ const user = computed(() => page.props.auth.user);
 <template>
     <header class="access-header">
         <Link :href="route('home')" aria-label="Poster — на главную" class="brand">
-            <AppLogo />
+            <template v-if="showSiteIcon"><img src="/favicon.svg" alt="" width="30" height="30" />Poster</template>
+            <AppLogo v-else />
         </Link>
         <Link v-if="workspaceLink" :href="route(user ? 'dashboard' : 'login')" class="workspace-link">
             {{ user ? 'Моя студия' : 'Войти' }}
