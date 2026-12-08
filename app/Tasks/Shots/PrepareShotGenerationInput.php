@@ -223,7 +223,7 @@ readonly class PrepareShotGenerationInput
         $sound = match (true) {
             $audioMode === SeriesAudioMode::SILENT => 'Completely silent video. No speech, narration, music, singing, sound effects or any other audio.',
             $hasDialogue => "Spoken language: $spokenLanguage. Speak only these exact dialogue lines at their scheduled times, using each character's pinned voice blueprint and delivery: $dialogue. Keep voices distinct and consistent. Do not narrate the production instructions.",
-            default => 'No speech, narration, commentary, singing or intelligible vocals. Natural action sounds and suitable instrumental music only.',
+            default => 'No speech, narration, commentary, singing or intelligible vocals. Use natural ambience and sounds of the actions in this shot. Include music only if explicitly requested for this shot.',
         };
 
         if ($direction instanceof ShotDirectionData) {

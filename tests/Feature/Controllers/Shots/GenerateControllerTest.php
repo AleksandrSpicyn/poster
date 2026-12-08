@@ -154,7 +154,7 @@ test('Flash разделяет первый кадр и последующие �
     expect(data_get($snapshot, 'image_prompt'))->not->toContain('The ferry lands.', 'Turn toward the water.');
     expect(data_get($snapshot, 'reference_media_ids'))->toBe([$portrait->id]);
     expect(data_get($snapshot, 'video_references.*.media_id'))->toBe([$ending->id, $portrait->id]);
-    expect(data_get($snapshot, 'video_prompt'))->toContain('Turn toward the water.', '(on screen, silent)');
+    expect(data_get($snapshot, 'video_prompt'))->toContain('Turn toward the water.', '(on screen, silent)', 'Include music only if explicitly requested for this shot.');
     expect(data_get($snapshot, 'video_prompt'))->not->toContain('The ferry lands.');
     Http::assertNothingSent();
 })->with([false, true]);
