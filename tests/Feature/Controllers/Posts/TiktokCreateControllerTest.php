@@ -127,9 +127,7 @@ test('Sandbox показывает только личную видимость 
             'expires_at' => now()->addHour()->toIso8601String(),
         ],
     ]);
-    $settings = tiktokCreatorResponse();
-    $settings['data']['privacy_level_options'] = ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'];
-    Http::fake(['*/creator_info/query/' => Http::response($settings)]);
+    Http::fake(['*/creator_info/query/' => Http::response(tiktokCreatorResponse())]);
 
     actingAs($owner)->get(route('posts.tiktok.create', $channel))->assertOk()
         ->assertInertia(fn(Assert $page): Assert => $page->where('creator.privacy', ['SELF_ONLY'])->where('inbox', true));
