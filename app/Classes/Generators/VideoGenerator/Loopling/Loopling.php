@@ -14,7 +14,6 @@ use App\Data\VideoUsageData;
 use App\Enums\VideoAudioSource;
 use App\Enums\VideoInputMode;
 use App\Enums\VideoModel;
-use App\Enums\VideoProvider;
 use App\Enums\VideoReceiptStatus;
 use App\Exceptions\MalformedVideoResultException;
 use App\Exceptions\VideoGeneratingException;
@@ -36,7 +35,7 @@ final readonly class Loopling extends AsyncVideoGenerator
     {
         $model = VideoModel::from($model ?? VideoModel::LOOPLING_FLASH->value);
 
-        if ($model->provider() !== VideoProvider::LOOPLING) {
+        if (! isset(LooplingQuote::RATES[$model->value])) {
             throw new InvalidArgumentException('Модель недоступна через Loopling.');
         }
 
