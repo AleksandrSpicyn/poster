@@ -204,9 +204,9 @@ readonly class PrepareShotGenerationInput
             : 'This is an intermediate shot. Perform only its scripted action; do not skip forward to the scene resolution.';
         $language = data_get($revision->context_snapshot, 'specification.language') ?? $series->specification['language'] ?? 'en';
         $spokenLanguage = is_string($language) && trim($language) !== '' ? $language : 'en';
-        $seedance25 = in_array($settings->capabilities->model, [Model::V2_5->value, Model::V2_5_FLASH->value, VideoModel::LOOPLING_FLASH->value, VideoModel::LOOPLING_MAGI->value], true);
+        $compactPrompt = in_array($settings->capabilities->model, [Model::V2_5->value, Model::V2_5_FLASH->value, VideoModel::LOOPLING_SEEDANCE_2->value, VideoModel::LOOPLING_FLASH->value, VideoModel::LOOPLING_MAGI->value], true);
 
-        if ($seedance25 && $hasDialogue) {
+        if ($compactPrompt && $hasDialogue) {
             $cast = collect($characters)->keyBy('character_id');
             $lines = [];
 
@@ -282,7 +282,7 @@ readonly class PrepareShotGenerationInput
         }
 
         $style = is_string($series->specification['visual_style'] ?? null) ? $series->specification['visual_style'] : '';
-        $sceneContext = $seedance25
+        $sceneContext = $compactPrompt
             ? ($shot->position === 1 ? "Scene opening state: $initialState" : 'Use the physical state at the start of this shot.')
             : "Scene objective: {$scene->objective}\nScene opening state: $initialState";
         $imagePrompt = <<<TEXT
@@ -325,7 +325,7 @@ TEXT;
             }
         }
 
-        if ($seedance25) {
+        if ($compactPrompt) {
             if ($authoredOpening !== '' && $videoReferences !== [] && $visible !== null) {
                 $speakers = array_column($shot->dialogue, 'character_id');
                 $characterPrompt = collect($characters)->map(static function (PinnedCharacterData $person) use ($visible, $speakers): string {
@@ -376,12 +376,12 @@ TEXT;
         if ($videoReferences !== []) {
             $videoPrompt .= match (true) {
                 $settings->capabilities->model === VideoModel::LOOPLING_MAGI->value => "\nUse @Image 1 as the visual reference for the opening composition.",
-                $seedance25 => "\nUse @Image 1 as the first frame.",
+                $compactPrompt => "\nUse @Image 1 as the first frame.",
                 default => "\nImage 1 sets the opening composition.",
             };
 
             foreach ($videoReferences as $index => $reference) {
-                $videoPrompt .= ($seedance25 ? ' @Image ' : ' Image ') . ($index + 2) . ' is the visual reference for ' . $reference['label'] . '.';
+                $videoPrompt .= ($compactPrompt ? ' @Image ' : ' Image ') . ($index + 2) . ' is the visual reference for ' . $reference['label'] . '.';
             }
         }
 

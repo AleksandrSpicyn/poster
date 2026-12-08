@@ -11,6 +11,7 @@ final class LooplingQuote
 {
     /** Standard PAYG in ten-thousandths of a US dollar per second. */
     public const array RATES = [
+        VideoModel::LOOPLING_SEEDANCE_2->value => ['480p' => [604, 371], '720p' => [1300, 798], '1080p' => [3218, 1964]],
         VideoModel::LOOPLING_FLASH->value => ['480p' => [578, 355], '720p' => [1300, 798]],
         VideoModel::LOOPLING_MAGI->value => ['1080p' => [688]],
     ];

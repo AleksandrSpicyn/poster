@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Classes\Generators\VideoGenerator\Loopling;
 
+use App\Classes\Billing\LooplingQuote;
 use App\Classes\Generators\VideoGenerator\AsyncVideoGenerator;
 use App\Data\AudioReferenceData;
 use App\Data\VideoCapabilitiesData;
@@ -39,24 +40,29 @@ final readonly class Loopling extends AsyncVideoGenerator
             throw new InvalidArgumentException('Модель недоступна через Loopling.');
         }
 
-        $flash = $model === VideoModel::LOOPLING_FLASH;
+        $seedance = $model !== VideoModel::LOOPLING_MAGI;
+        $standard = $model === VideoModel::LOOPLING_SEEDANCE_2;
 
         return new VideoCapabilitiesData(
             model: $model->value,
-            modes: $flash ? [VideoInputMode::FIRST_FRAME, VideoInputMode::REFERENCES] : [VideoInputMode::REFERENCES],
+            modes: $seedance ? [VideoInputMode::FIRST_FRAME, VideoInputMode::REFERENCES] : [VideoInputMode::REFERENCES],
             minDuration: 4,
-            maxDuration: 30,
-            resolutions: $flash ? ['480p', '720p'] : ['1080p'],
-            defaultResolution: $flash ? '480p' : '1080p',
+            maxDuration: $standard ? 15 : 30,
+            resolutions: array_keys(LooplingQuote::RATES[$model->value]),
+            defaultResolution: $seedance ? '480p' : '1080p',
             defaultAspectRatio: '9:16',
-            aspectRatios: ['9:16','16:9','1:1','4:3','3:4','21:9'],
-            maxReferenceImages: 10,
-            supportsLastFrame: $flash,
+            aspectRatios: $standard ? ['9:16', '16:9', '1:1', '4:3', '3:4', '21:9', 'adaptive'] : ['9:16', '16:9', '1:1', '4:3', '3:4', '21:9'],
+            maxReferenceImages: $standard ? 9 : 10,
+            supportsLastFrame: $seedance,
             supportsAudioGeneration: true,
-            maxAudioReferences: 5,
-            maxReferenceAudioMs: 30000,
-            maxReferenceVideos: $flash ? 5 : 0,
-            requiresAudio: ! $flash,
+            maxAudioReferences: $standard ? 3 : 5,
+            maxReferenceAudioMs: $standard ? 15000 : 30000,
+            maxReferenceVideos: match ($model) {
+                VideoModel::LOOPLING_SEEDANCE_2 => 3,
+                VideoModel::LOOPLING_FLASH => 5,
+                default => 0,
+            },
+            requiresAudio: ! $seedance,
         );
     }
 
@@ -93,6 +99,11 @@ final readonly class Loopling extends AsyncVideoGenerator
 
         if (mb_strlen($request->prompt) > ($magi ? 15000 : 4000)) {
             throw new InvalidArgumentException('Текст кадра превышает лимит модели Loopling.');
+        }
+
+        if ($request->model === VideoModel::LOOPLING_SEEDANCE_2->value
+            && count($request->referenceImageUrls) + count($request->referenceVideoUrls) + count($request->audioReferences) > 12) {
+            throw new InvalidArgumentException('Seedance 2.0 поддерживает суммарно до 12 референсов.');
         }
 
         $payload = [

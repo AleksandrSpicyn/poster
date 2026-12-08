@@ -336,6 +336,20 @@ test('владелец сохраняет расписание проекта о
     expect($project->refresh()->schedule_time)->toBe('08:35');
 });
 
+test('сохраняет Seedance 2 через Loopling для сериала', function (): void {
+    $project = Project::factory()->recycle(workspaceOwner())->create(['content_mode' => ProjectContentMode::SERIES]);
+    $series = Series::factory()->recycle(workspaceOwner())->for($project)->create();
+    $payload = seriesProjectPayload();
+    $payload['automation_enabled'] = false;
+    $payload['series_specification']['video_model'] = 'seedance-2.0';
+    $payload['series_specification']['video_resolution'] = '1080p';
+
+    actingAs(serialOperator())->patch(route('projects.update', $project), [...$payload, 'series_lock_version' => $series->lock_version])
+        ->assertSessionHasNoErrors();
+
+    expect($series->refresh()->specification)->toMatchArray(['video_model' => 'seedance-2.0', 'video_resolution' => '1080p']);
+});
+
 test('сохраняет и сбрасывает модель видео в паспорте', function (): void {
     $actor = serialOperator();
     $project = Project::factory()->recycle(workspaceOwner())->create(['content_mode' => ProjectContentMode::SERIES]);

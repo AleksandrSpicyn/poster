@@ -1263,7 +1263,7 @@ test('Loopling отправляет закреплённый кадр с нео�
     $receipt = ['id' => 'vgen_test', 'model' => $model, 'status' => 'succeeded', 'ink_reserved' => 35, 'ink_charged' => 35, 'video' => ['url' => 'https://media.loopling.ai/test', 'duration_seconds' => 5]];
     Http::fake([
         'loopling.ai/v1/models/*' => Http::response(['available' => true, 'id' => $model, 'availability' => ['resolutions' => ['480p' => true, '1080p' => true]],
-            'pricing' => ['usd_payg_per_second' => ['480p' => 0.0578, '1080p' => 0.0688], 'usd_payg_per_second_with_video' => ['480p' => 0.0355]]]),
+            'pricing' => ['usd_payg_per_second' => ['480p' => $model === 'seedance-2.0' ? 0.0604 : 0.0578, '1080p' => 0.0688], 'usd_payg_per_second_with_video' => ['480p' => 0.0355]]]),
         'loopling.ai/v1/video/generations' => $lostResponse ? Http::sequence()->pushStatus(503)->push(['id' => 'vgen_test'], 202) : Http::response(['id' => 'vgen_test'], 202),
         'loopling.ai/v1/video/generations/vgen_test' => Http::response($receipt),
         'media.loopling.ai/test' => Http::response(File::get(base_path('tests/Fixtures/shot.mp4'))),
@@ -1291,6 +1291,7 @@ test('Loopling отправляет закреплённый кадр с нео�
 
     $submitted = $requests->firstOrFail()[0];
     expect($submitted->hasHeader('Idempotency-Key', $video->idempotency_key))->toBeTrue();
+    expect($submitted['model'])->toBe($model);
     expect(isset($submitted['reference_video_urls']))->toBe($withAnimatic);
 
     $url = Payload::string($submitted['first_frame_url'] ?? data_get($submitted->data(), 'reference_image_urls.0'), 'frame');
@@ -1308,7 +1309,7 @@ test('Loopling отправляет закреплённый кадр с нео�
 
     expect($prompt->refresh()->generated)->toBeTrue();
     assertDatabaseHas('generation_provider_usage', ['provider' => 'loopling', 'external_id' => 'vgen_test', 'charge_e8' => 35000000, 'currency' => 'USD']);
-})->with([['seedance-2.5-flash', false, false], ['seedance-2.5-flash', true, false], ['magi-2', false, false], ['seedance-2.5-flash', false, true]]);
+})->with([['seedance-2.0', false, false], ['seedance-2.5-flash', false, false], ['seedance-2.5-flash', true, false], ['magi-2', false, false], ['seedance-2.5-flash', false, true]]);
 
 test('отклоняет аниматик из другого сериала до создания дубля', function (): void {
     ['shot' => $shot, 'actor' => $actor] = serialShotFixture();

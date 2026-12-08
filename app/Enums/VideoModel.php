@@ -12,6 +12,7 @@ enum VideoModel: string
 {
     use EnumTrait;
 
+    case LOOPLING_SEEDANCE_2 = 'seedance-2.0';
     case LOOPLING_FLASH = 'seedance-2.5-flash';
     case LOOPLING_MAGI = 'magi-2';
     case V2_5_FLASH = SeedanceModel::V2_5_FLASH->value;
@@ -31,7 +32,7 @@ enum VideoModel: string
     public function provider(): VideoProvider
     {
         return match ($this) {
-            self::LOOPLING_FLASH, self::LOOPLING_MAGI => VideoProvider::LOOPLING,
+            self::LOOPLING_SEEDANCE_2, self::LOOPLING_FLASH, self::LOOPLING_MAGI => VideoProvider::LOOPLING,
             default => VideoProvider::SEEDANCE,
         };
     }
@@ -39,6 +40,7 @@ enum VideoModel: string
     public function label(): string
     {
         return match ($this) {
+            self::LOOPLING_SEEDANCE_2 => 'Loopling · Seedance 2.0',
             self::LOOPLING_FLASH => 'Loopling · Seedance 2.5 Flash',
             self::LOOPLING_MAGI => 'Loopling · MAGI-2',
             default => SeedanceModel::from($this->value)->label(),
@@ -48,6 +50,7 @@ enum VideoModel: string
     public function supports(Resolution $resolution): bool
     {
         return match ($this) {
+            self::LOOPLING_SEEDANCE_2 => in_array($resolution, [Resolution::SD, Resolution::HD, Resolution::FULL_HD], true),
             self::LOOPLING_MAGI => $resolution === Resolution::FULL_HD,
             self::LOOPLING_FLASH => in_array($resolution, [Resolution::SD, Resolution::HD], true),
             default => SeedanceModel::from($this->value)->supports($resolution),
