@@ -28,7 +28,7 @@ readonly class ChannelOAuth
                 ? [self::UPLOAD_SCOPE, self::READ_SCOPE]
                 : [self::READ_SCOPE, 'https://www.googleapis.com/auth/yt-analytics.readonly'],
             ChannelType::FACEBOOK => FacebookOAuth::SCOPES,
-            ChannelType::TIKTOK => $this->tiktok->scopes(),
+            ChannelType::TIKTOK => $this->tiktok->scopes($channel),
             ChannelType::INSTAGRAM => ['instagram_business_basic', $channel->external_account === null
                 ? 'instagram_business_content_publish' : 'instagram_business_manage_insights'],
             default => throw new RuntimeException('Unsupported platform.'),
@@ -91,7 +91,7 @@ readonly class ChannelOAuth
     {
         return match ($channel->type) {
             ChannelType::YOUTUBE => $this->youtube->exchange($channel, $code, $redirectUri, $this->scopes($channel)),
-            ChannelType::TIKTOK => $this->tiktok->exchange($channel, $code, $redirectUri),
+            ChannelType::TIKTOK => $this->tiktok->exchange($channel, $code, $redirectUri, $channel->isTiktokSandbox() ? $this->scopes($channel) : null),
             ChannelType::INSTAGRAM => $this->instagram->exchange($channel, $code, $redirectUri, $this->scopes($channel)),
             default => throw new RuntimeException('Unsupported platform.'),
         };

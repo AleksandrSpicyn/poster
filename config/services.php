@@ -160,6 +160,8 @@ return [
         'authorize_url' => 'https://www.tiktok.com/v2/auth/authorize/',
         'direct_post' => env('TIKTOK_DIRECT_POST', false),
         'public_direct_post' => env('TIKTOK_PUBLIC_DIRECT_POST', false),
+        'sandbox_client_id' => env('TIKTOK_DEMO_SANDBOX_KEY'),
+        'sandbox_client_secret' => env('TIKTOK_DEMO_SANDBOX_SECRET'),
         'client_id' => env('TIKTOK_CLIENT_ID'),
         'client_secret' => env('TIKTOK_CLIENT_SECRET'),
     ],

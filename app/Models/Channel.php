@@ -102,14 +102,26 @@ class Channel extends Model
     {
         return $this->is_active && match ($this->type) {
             ChannelType::YOUTUBE, ChannelType::INSTAGRAM => filled($this->credentials['access_token'] ?? null),
-            ChannelType::TIKTOK => $this->canSendTiktokInboxVideo(),
+            ChannelType::TIKTOK => ! $this->isTiktokSandbox() && $this->canSendTiktokInboxVideo(),
             ChannelType::FACEBOOK, ChannelType::VK => false,
         };
     }
 
     public function canDirectPostTiktok(): bool
     {
-        return $this->external_account === null && config()->boolean('services.tiktok.direct_post') && $this->hasTiktokScope('video.publish');
+        return $this->external_account === null && $this->allowsTiktokDirectPost() && $this->hasTiktokScope('video.publish');
+    }
+
+    public function allowsTiktokDirectPost(): bool
+    {
+        return $this->isTiktokSandbox() || config()->boolean('services.tiktok.direct_post');
+    }
+
+    public function isTiktokSandbox(): bool
+    {
+        return $this->type === ChannelType::TIKTOK && filled($this->client_id)
+            && $this->client_id === config('services.tiktok.sandbox_client_id')
+            && $this->client_id !== config('services.tiktok.client_id');
     }
 
     public function canVerifyPublication(): bool
@@ -145,6 +157,12 @@ class Channel extends Model
 
     public function oauthClientSecret(): ?string
     {
+        if ($this->isTiktokSandbox()) {
+            $secret = config('services.tiktok.sandbox_client_secret');
+
+            return is_string($secret) && filled($secret) ? $secret : null;
+        }
+
         return $this->oauthSetting('client_secret', $this->client_secret);
     }
 

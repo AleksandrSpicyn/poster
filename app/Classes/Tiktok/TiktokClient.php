@@ -21,9 +21,9 @@ final readonly class TiktokClient
     public function __construct(private ChannelRepository $channels) {}
 
     /** @return list<string> */
-    public function scopes(): array
+    public function scopes(Channel $channel): array
     {
-        return config('services.tiktok.direct_post') ? [
+        return $channel->allowsTiktokDirectPost() ? [
             'user.info.basic',
             'video.list',
             'video.upload',

@@ -37,7 +37,7 @@ final readonly class CreatorSettings
             throw new RuntimeException('Creator unavailable');
         }
 
-        $allowed = config()->boolean('services.tiktok.public_direct_post')
+        $allowed = ! $channel->isTiktokSandbox() && config()->boolean('services.tiktok.public_direct_post')
             ? [
                 'PUBLIC_TO_EVERYONE',
                 'MUTUAL_FOLLOW_FRIENDS',

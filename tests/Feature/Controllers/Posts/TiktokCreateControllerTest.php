@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Classes\Channels\ChannelOAuth;
 use App\Enums\ChannelType;
 use App\Models\Channel;
 use App\Models\Post;
@@ -105,3 +106,36 @@ test('видео показывает квитанцию выбранного к
     'переподключённый аккаунт' => ['previous', false],
     'без сохранённого аккаунта' => [null, false],
 ]);
+
+test('Sandbox показывает только личную видимость и не попадает в автоматическую публикацию', function (): void {
+    config([
+        'services.tiktok.direct_post' => false,
+        'services.tiktok.public_direct_post' => true,
+        'services.tiktok.client_id' => 'production-app',
+        'services.tiktok.sandbox_client_id' => 'sandbox-app',
+        'services.tiktok.sandbox_client_secret' => 'sandbox-secret',
+    ]);
+    $owner = User::factory()->create();
+    $channel = Channel::factory()->recycle($owner)->create([
+        'type' => ChannelType::TIKTOK,
+        'client_id' => 'sandbox-app',
+        'client_secret' => null,
+        'credentials' => [
+            'channel_id' => 'alpha',
+            'scope' => 'user.info.basic,video.list,video.upload,video.publish',
+            'access_token' => 'fake-access',
+            'expires_at' => now()->addHour()->toIso8601String(),
+        ],
+    ]);
+    $settings = tiktokCreatorResponse();
+    $settings['data']['privacy_level_options'] = ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'];
+    Http::fake(['*/creator_info/query/' => Http::response($settings)]);
+
+    actingAs($owner)->get(route('posts.tiktok.create', $channel))->assertOk()
+        ->assertInertia(fn(Assert $page): Assert => $page->where('creator.privacy', ['SELF_ONLY'])->where('inbox', true));
+
+    expect($channel->canReceiveProduction())->toBeFalse()
+        ->and($channel->oauthClientSecret())->toBe('sandbox-secret')
+        ->and(app(ChannelOAuth::class)->scopes($channel))->toContain('video.publish')
+        ->and(app(ChannelOAuth::class)->scopes($channel->replicate()->fill(['client_id' => 'production-app'])))->not->toContain('video.publish');
+});
