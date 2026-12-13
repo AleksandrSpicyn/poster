@@ -17,5 +17,7 @@ class SeriesAssetData extends Data
         #[Min(1), Max(150)] public string $label,
         public SeriesAssetKind $kind,
         #[File, Max(10240)] public UploadedFile $file,
+        public ?AssetMetadataData $metadata = null,
+        #[Min(1)] public ?int $previous_asset_id = null,
     ) {}
 }

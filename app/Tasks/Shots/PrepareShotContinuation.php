@@ -32,6 +32,11 @@ readonly class PrepareShotContinuation
         $lastFrame = null;
         $trimEndMs = null;
         $sourceChecksum = null;
+
+        if ($sourcePromptId !== null && $shot->transition_mode === TransitionMode::NEW_SCENE) {
+            throw ValidationException::withMessages(['source_prompt_id' => 'Для новой сцены источник продолжения не используется.']);
+        }
+
         $sourcePromptId ??= $shot->source_prompt_id;
         $sourceAssemblyId = $shot->source_assembly_id ?? $revision->source_assembly_id;
 
@@ -63,7 +68,8 @@ readonly class PrepareShotContinuation
             $media = null;
 
             if ($sourcePromptId !== null) {
-                $source = $this->prompts->forContinuation($sourcePromptId);
+                $source = $this->prompts->forContinuation($sourcePromptId, $series->project_id, $episode->id)
+                    ?? throw ValidationException::withMessages(['source_prompt_id' => 'Select a ready take from an earlier shot of this episode.']);
                 $sourceShot = $source->shot;
                 $sourceScene = $sourceShot?->scene;
 
@@ -118,7 +124,14 @@ readonly class PrepareShotContinuation
 
             if ($media instanceof Media) {
                 $sourceMediaId = $media->id;
-                $sourceChecksum = hash_file('sha256', $media->getPath());
+                $path = $media->getPath();
+                $sourceChecksum = $media->disk === 'local' && is_file($path) && is_readable($path) ? hash_file('sha256', $path) : false;
+
+                $recorded = $media->getCustomProperty('checksum');
+
+                if ($recorded !== null && $sourceChecksum !== $recorded) {
+                    throw ValidationException::withMessages(['source' => 'Исходный файл продолжения изменился.']);
+                }
 
                 if ($sourceChecksum === false) {
                     throw ValidationException::withMessages(['source' => 'The continuation source file is missing.']);

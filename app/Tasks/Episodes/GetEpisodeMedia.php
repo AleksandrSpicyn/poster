@@ -21,7 +21,7 @@ class GetEpisodeMedia
     public function run(Media $media): string
     {
         $allowed = match ($media->model_type) {
-            new Prompt()->getMorphClass() => in_array($media->collection_name, [Prompt::SHOT_IMAGE, Prompt::SHOT_VIDEO], true)
+            new Prompt()->getMorphClass() => in_array($media->collection_name, [Prompt::SHOT_IMAGE, Prompt::SHOT_VIDEO, Prompt::SHOT_FRAGMENT], true)
                 && $this->prompts->isShotTake($media->model_id),
             new EpisodeAssembly()->getMorphClass() => in_array($media->collection_name, [
                 EpisodeAssembly::VIDEO,

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Data\Characters;
 
+use App\Data\Series\AssetMetadataData;
 use App\Enums\ReferenceView;
 use Illuminate\Http\UploadedFile;
 use Spatie\LaravelData\Attributes\Validation\File;
@@ -29,5 +30,6 @@ class CharacterReferenceData extends Data
         public ?int $lock_version = null,
         #[Min(1)]
         public ?int $replace_voice_id = null,
+        public ?AssetMetadataData $metadata = null,
     ) {}
 }

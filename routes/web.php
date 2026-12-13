@@ -10,6 +10,7 @@ use App\Http\Controllers\PricingController;
 use App\Http\Controllers\Prompts\ListController as PromptsListController;
 use App\Http\Controllers\Prompts\MediaController;
 use App\Http\Controllers\PublicationAnalyticsController;
+use App\Http\Controllers\Series\ShowMcpAssetController;
 use App\Http\Controllers\TermsController;
 use App\Http\Middleware\VerifyExportOwner;
 use App\Http\Middleware\VerifyWorkspaceOwner;
@@ -24,6 +25,10 @@ Route::get('contacts', ContactsController::class)->name('contacts');
 Route::get('policy', PolicyController::class)->name('policy');
 
 Route::get('terms', TermsController::class)->name('terms');
+
+Route::get('mcp/assets/{project}/{series}/{id}/{sha256}', ShowMcpAssetController::class)
+    ->whereNumber(['project', 'series', 'id'])->where('sha256', '[a-f0-9]{64}')
+    ->middleware(['signed', 'throttle:60,1'])->name('mcp.asset');
 
 Route::get('prompt-exports/{prompt}/media/{media}', MediaController::class)
     ->scopeBindings()->middleware(['signed', VerifyExportOwner::class])->name('prompts.export');

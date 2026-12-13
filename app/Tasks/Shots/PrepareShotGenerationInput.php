@@ -6,7 +6,9 @@ namespace App\Tasks\Shots;
 
 use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Classes\Generators\VideoGenerator\Seedance\ReferenceImage;
+use App\Classes\Generators\VoiceSample;
 use App\Data\Episodes\DialogueLineData;
+use App\Data\Episodes\IntermediateFrameData;
 use App\Data\Episodes\ShotCueData;
 use App\Data\Episodes\ShotDirectionData;
 use App\Data\Shots\PinnedCharacterData;
@@ -23,6 +25,7 @@ use App\Models\Shot;
 use App\Models\User;
 use App\Repositories\GenerationOperationRepository;
 use App\Repositories\MediaRepository;
+use Illuminate\Support\Facades\File;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use RuntimeException;
@@ -35,7 +38,7 @@ readonly class PrepareShotGenerationInput
      * @param list<PinnedCharacterData> $characters
      * @return array<string, mixed>
      */
-    public function run(Shot $shot, User $actor, ShotVideoSettingsData $settings, array $characters, ShotContinuationData $continuation): array
+    public function run(Shot $shot, ?User $actor, ShotVideoSettingsData $settings, array $characters, ShotContinuationData $continuation): array
     {
         $scene = $shot->scene ?? throw new RuntimeException('Shot scene is missing.');
         $revision = $scene->episodeRevision ?? throw new RuntimeException('Shot screenplay is missing.');
@@ -51,6 +54,9 @@ readonly class PrepareShotGenerationInput
 
         $direction = $shot->direction();
         $direction?->validateVideoOnlyReferences();
+        $direction?->validateIntermediateFrame($shot->duration_ms);
+        $intermediate = $direction?->intermediate_frame;
+        $useVideoReferences = $intermediate instanceof IntermediateFrameData || ($direction->use_video_references ?? false);
         $visible = $direction?->visible_character_ids;
         $visualCast = $visible === null ? collect($characters) : collect($characters)->whereIn('character_id', $visible);
         $primaryReferences = $visualCast->map(fn(PinnedCharacterData $character): int => $character->references[0]->media_id)->all();
@@ -66,7 +72,7 @@ readonly class PrepareShotGenerationInput
 
         $referenceMediaIds = [...$primaryReferences, ...array_slice($secondaryReferences, 0, $availableReferences - count($primaryReferences))];
         $selected = $direction->reference_ids ?? [];
-        $rejected = $direction?->use_video_references ? $this->operations->rejectedImageHashes($series->id, $settings->capabilities->model) : [];
+        $rejected = $useVideoReferences ? $this->operations->rejectedImageHashes($series->id, $settings->capabilities->model) : [];
 
         if ($direction?->use_video_references && $visible !== null) {
             $successful = $this->operations->successfulReferenceHashes($series->id, $settings->capabilities->model);
@@ -92,13 +98,24 @@ readonly class PrepareShotGenerationInput
             }
         }
 
+        $openingSelection = $selected;
+        $videoIds = $direction?->use_video_references ? $selected : [];
+
+        if ($intermediate instanceof IntermediateFrameData && ! in_array($intermediate->media_id, $videoIds, true)) {
+            $videoIds[] = $intermediate->media_id;
+        }
+
+        if ($intermediate instanceof IntermediateFrameData && ! in_array($intermediate->media_id, $selected, true)) {
+            $selected[] = $intermediate->media_id;
+        }
+
         $videoReferences = [];
 
-        if ($direction?->use_video_references && ($selected === [] || count($selected) + 1 > $settings->capabilities->maxReferenceImages)) {
+        if ($useVideoReferences && ($videoIds === [] || count($videoIds) + 1 > $settings->capabilities->maxReferenceImages)) {
             throw ValidationException::withMessages(['references' => 'Выберите референсы в пределах лимита видеомодели, учитывая стартовый кадр.']);
         }
 
-        $assetIds = [...$selected, ...array_filter(array_map(static fn(ShotCueData $cue): ?int => $cue->asset_id, $direction->cues ?? []))];
+        $assetIds = [...array_filter([$direction?->last_frame_asset_id, $direction?->dialogue_track_asset_id]), ...$selected, ...array_filter(array_map(static fn(ShotCueData $cue): ?int => $cue->asset_id, $direction->cues ?? []))];
         $assets = [];
 
         if ($assetIds !== []) {
@@ -124,13 +141,13 @@ readonly class PrepareShotGenerationInput
         }
 
         if ($selected !== []) {
-            $allowedImages = [...$primaryReferences, ...$secondaryReferences, ...array_keys(array_filter($assets, static fn(array $asset): bool => in_array($asset['kind'], ['location','ensemble','prop','insert'], true)))];
+            $allowedImages = [...$primaryReferences, ...$secondaryReferences, ...array_keys(array_filter($assets, static fn(array $asset): bool => in_array($asset['kind'], ['location','ensemble','prop','wardrobe','insert'], true)))];
 
-            if (array_diff($selected, $allowedImages) !== [] || count($selected) > $availableReferences || ($shot->transition_mode === TransitionMode::CONTINUE_SCENE && ! $direction?->use_video_references)) {
+            if (array_diff($selected, $allowedImages) !== [] || count($openingSelection) > $availableReferences || ($shot->transition_mode === TransitionMode::CONTINUE_SCENE && ! $useVideoReferences)) {
                 throw ValidationException::withMessages(['references' => 'Проверьте выбранные изображения, лимит вложений и режим нового ракурса.']);
             }
 
-            if ($direction?->use_video_references) {
+            if ($useVideoReferences) {
                 $pins = [];
 
                 foreach ($visualCast as $person) {
@@ -139,9 +156,9 @@ readonly class PrepareShotGenerationInput
                     }
                 }
 
-                $records = $this->media->byIds($selected);
+                $records = $this->media->byIds($videoIds);
 
-                foreach ($selected as $id) {
+                foreach ($videoIds as $id) {
                     $record = $records->get($id);
 
                     if ($record === null || $record->disk !== 'local') {
@@ -164,12 +181,24 @@ readonly class PrepareShotGenerationInput
                 }
             }
 
-            $referenceMediaIds = $selected;
-            $sourceReferencePosition = $sourceReferencePosition === null ? null : count($selected);
+            if ($openingSelection !== []) {
+                $referenceMediaIds = $openingSelection;
+                $sourceReferencePosition = $sourceReferencePosition === null ? null : count($openingSelection);
+            }
+
+            if ($intermediate instanceof IntermediateFrameData) {
+                $position = array_search($intermediate->media_id, $referenceMediaIds, true);
+
+                if ($position !== false && $sourceReferencePosition !== null && $position < $sourceReferencePosition) {
+                    $sourceReferencePosition--;
+                }
+                $referenceMediaIds = array_values(array_diff($referenceMediaIds, [$intermediate->media_id]));
+            }
         }
 
-        $specification = json_encode(collect($series->specification)->except(['story_outline', 'video_model', 'video_resolution'])->all(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-        $characterPrompt = json_encode(collect($characters)->map(fn(PinnedCharacterData $character): array => [
+        $brief = $revision->effectiveSpecification($series->specification);
+        $specification = json_encode(collect($brief)->except(['story_outline', 'video_model', 'video_resolution', 'shot_duration_seconds', 'episode_duration_seconds'])->all(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $characterPrompt = json_encode($visualCast->values()->map(fn(PinnedCharacterData $character): array => [
             'id' => $character->id,
             'character_id' => $character->character_id,
             'description' => $character->description,
@@ -202,7 +231,7 @@ readonly class PrepareShotGenerationInput
         $finalState = $shot->position === $scene->shots->max('position')
             ? 'This is the last shot of the scene. Reach this visible state by the end: ' . json_encode($scene->expected_final_state, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)
             : 'This is an intermediate shot. Perform only its scripted action; do not skip forward to the scene resolution.';
-        $language = data_get($revision->context_snapshot, 'specification.language') ?? $series->specification['language'] ?? 'en';
+        $language = $brief['language'] ?? 'en';
         $spokenLanguage = is_string($language) && trim($language) !== '' ? $language : 'en';
         $compactPrompt = in_array($settings->capabilities->model, [Model::V2_5->value, Model::V2_5_FLASH->value, VideoModel::LOOPLING_SEEDANCE_2->value, VideoModel::LOOPLING_FLASH->value, VideoModel::LOOPLING_MAGI->value], true);
 
@@ -220,11 +249,41 @@ readonly class PrepareShotGenerationInput
             $dialogue = implode("\n", $lines);
         }
 
+        $track = null;
+
+        if ($direction?->dialogue_track_asset_id !== null) {
+            $id = $direction->dialogue_track_asset_id;
+            $record = $series->getMedia(Series::ASSETS)->firstWhere('id', $id);
+
+            if (! $hasDialogue || $audioMode === SeriesAudioMode::SILENT || ($assets[$id]['kind'] ?? null) !== 'sound' || $record === null) {
+                throw ValidationException::withMessages(['dialogue_track_asset_id' => 'Выберите запись реплик этого сериала для кадра с диалогом.']);
+            }
+
+            try {
+                $recordedMs = VoiceSample::fromUpload(File::get($record->getPath()), 'audio/wav', 10)->durationMs;
+            } catch (ValidationException $exception) {
+                throw ValidationException::withMessages(['dialogue_track_asset_id' => $exception->validator->errors()->first()]);
+            }
+
+            if ($recordedMs > $shot->duration_ms || $recordedMs < max([0, ...array_column($shot->dialogue, 'end_ms')])) {
+                throw ValidationException::withMessages(['dialogue_track_asset_id' => 'Длительность записи должна покрывать реплики и помещаться в план.']);
+            }
+            $track = ['media_id' => $id, 'sha256' => $assets[$id]['checksum'], 'duration_ms' => $recordedMs];
+        }
+
         $sound = match (true) {
+            $track !== null => "Perform the scheduled dialogue with matching lip movements, timing and pauses: $dialogue. The approved dialogue soundtrack will be applied in the edit.",
             $audioMode === SeriesAudioMode::SILENT => 'Completely silent video. No speech, narration, music, singing, sound effects or any other audio.',
             $hasDialogue => "Spoken language: $spokenLanguage. Speak only these exact dialogue lines at their scheduled times, using each character's pinned voice blueprint and delivery: $dialogue. Keep voices distinct and consistent. Do not narrate the production instructions.",
             default => 'No speech, narration, commentary, singing or intelligible vocals. Use natural ambience and sounds of the actions in this shot. Include music only if explicitly requested for this shot.',
         };
+
+        foreach ($characters as $speaker) {
+            if ($visible !== null && ! in_array($speaker->character_id, $visible, true)) {
+                $voice = json_encode($speaker->voice, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                $sound .= " Off-screen speaker {$speaker->name} (character_id {$speaker->character_id}), voice: $voice. Keep this speaker outside the frame.";
+            }
+        }
 
         if ($direction instanceof ShotDirectionData) {
             foreach ($direction->cues as $cue) {
@@ -281,7 +340,7 @@ readonly class PrepareShotGenerationInput
             $sound .= ' Use Image 1 as the opening composition. Use these samples for speaker timbre only. Do not repeat the sample words or background sounds. ' . implode(' ', $voiceDirections);
         }
 
-        $style = is_string($series->specification['visual_style'] ?? null) ? $series->specification['visual_style'] : '';
+        $style = is_string($brief['visual_style'] ?? null) ? $brief['visual_style'] : '';
         $sceneContext = $compactPrompt
             ? ($shot->position === 1 ? "Scene opening state: $initialState" : 'Use the physical state at the start of this shot.')
             : "Scene objective: {$scene->objective}\nScene opening state: $initialState";
@@ -341,7 +400,7 @@ TEXT;
             }
 
             $videoSetting = $authoredOpening === '' ? $setting : $shotSetting;
-            $rules = is_string($series->specification['narrative_rules'] ?? null) ? $series->specification['narrative_rules'] : '';
+            $rules = is_string($brief['narrative_rules'] ?? null) ? $brief['narrative_rules'] : '';
             $videoPrompt = <<<TEXT
 $duration seconds. $videoAction
 Setting: $videoSetting
@@ -381,13 +440,61 @@ TEXT;
             };
 
             foreach ($videoReferences as $index => $reference) {
-                $videoPrompt .= ($compactPrompt ? ' @Image ' : ' Image ') . ($index + 2) . ' is the visual reference for ' . $reference['label'] . '.';
+                $number = $index + 2;
+                $videoPrompt .= ($compactPrompt ? ' @Image ' : ' Image ') . $number . ' is the visual reference for ' . $reference['label'] . '.';
+
+                if ($intermediate instanceof IntermediateFrameData && $reference['media_id'] === $intermediate->media_id) {
+                    $videoPrompt .= "\nAt {$intermediate->time_ms} ms, match the composition in @Image $number. Allow the action to progress into and out of this moment.";
+                }
             }
         }
 
+        foreach (['Performance purpose' => $direction?->dramatic_purpose, 'Shot constraints' => $direction?->constraints] as $label => $instruction) {
+            if ($instruction !== null && trim($instruction) !== '') {
+                $imagePrompt .= "\n$label (opening instant): " . $this->resolveReferences($instruction, $openingSlots ?? $slots, false);
+                $videoPrompt .= "\n$label: " . $this->resolveReferences($instruction, $slots, true);
+            }
+        }
+
+        $lastFrame = null;
+
+        if ($direction?->last_frame_asset_id !== null) {
+            $id = $direction->last_frame_asset_id;
+            $record = $series->getMedia(Series::ASSETS)->firstWhere('id', $id);
+
+            if (! $settings->capabilities->allowsLastFrame($settings->resolution) || $videoReferences !== [] || $voiceDirections !== []
+                || ! isset($assets[$id]) || $record === null || $record->size >= 5 * 1024 * 1024
+                || ReferenceImage::supportedMime($record->getPath()) === null) {
+                throw ValidationException::withMessages(['last_frame_asset_id' => 'Для конечного кадра выберите изображение этого сериала и совместимый режим первого и последнего кадров.']);
+            }
+            $lastFrame = ['media_id' => $id, 'sha256' => $assets[$id]['checksum']];
+        }
+
+        $consumedIds = array_values(array_unique([...$referenceMediaIds, ...array_column($videoReferences, 'media_id'), ...array_keys($assets),
+            ...array_filter(array_map(static fn(PinnedCharacterData $character): ?int => $character->voice_sample?->media_id, $characters))]));
+        $rights = [];
+
+        foreach ($this->media->byIds($consumedIds) as $material) {
+            $status = $material->getCustomProperty('rights', 'unknown');
+
+            if ($status === 'restricted') {
+                throw ValidationException::withMessages(['rights' => 'Использование материала №' . $material->id . ' ограничено.']);
+            }
+
+            $rights[$material->id] = $status;
+        }
+
+        $castIds = array_column($characters, 'id');
+        $newRevisions = $revision->characterRevisions->whereIn('id', $castIds)->filter(static fn($member): bool => $member->character?->current_revision_id !== null && $member->character->current_revision_id !== $member->id)
+            ->map(static fn($member): array => ['pinned' => $member->id, 'current' => $member->character?->current_revision_id])->values()->all();
+
         return [
             'schema_version' => 1,
-            'actor_id' => $actor->id,
+            ...($newRevisions === [] ? [] : ['newer_character_revisions' => $newRevisions]),
+            ...($track === null ? [] : ['dialogue_track' => $track]),
+            ...($lastFrame === null ? [] : ['last_frame' => $lastFrame]),
+            'asset_rights' => $rights,
+            ...($actor instanceof User ? ['actor_id' => $actor->id] : []),
             'series_id' => $series->id,
             'episode_revision_id' => $revision->id,
             'specification_version' => $series->specification_version,
@@ -398,7 +505,7 @@ TEXT;
             'audio_mode' => $audioMode->value,
             'reference_media_ids' => $referenceMediaIds,
             ...($videoReferences === [] ? [] : ['video_references' => $videoReferences]),
-            ...($direction instanceof ShotDirectionData ? ['direction' => $direction->toArray(), 'series_assets' => $assets] : []),
+            ...($direction instanceof ShotDirectionData ? ['direction' => $direction->snapshot(), 'series_assets' => $assets] : []),
             'source_reference_position' => $sourceReferencePosition,
             'source_media_id' => $sourceMediaId,
             ...($continuation->lastFrame instanceof PinnedReferenceData ? ['source_last_frame' => $continuation->lastFrame->toArray()] : []),

@@ -11,6 +11,7 @@ use App\Actions\Shots\RetryShotDownloadAction;
 use App\Actions\Shots\SubmitShotGenerationAction;
 use App\Classes\Generators\ImageGenerator\ImageGenerator;
 use App\Classes\Generators\VoiceSample;
+use App\Classes\Story\Snapshot;
 use App\Data\Series\SeriesCastData;
 use App\Data\Shots\ResolveShotGenerationData;
 use App\Enums\AssemblyStatus;
@@ -21,6 +22,8 @@ use App\Enums\RevisionStatus;
 use App\Enums\TransitionMode;
 use App\Jobs\CheckShotGenerationJob;
 use App\Jobs\SubmitShotGenerationJob;
+use App\Mcp\Servers\PosterServer;
+use App\Mcp\Tools\GetGeneration;
 use App\Models\Character;
 use App\Models\CharacterRevision;
 use App\Models\Episode;
@@ -34,6 +37,7 @@ use App\Models\Shot;
 use App\Models\User;
 use App\Support\Integrations\Payload;
 use App\Tasks\Episodes\BuildEpisodeContext;
+use App\Tasks\Shots\CompileShotPreview;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Http\Client\Request;
@@ -885,7 +889,26 @@ test('дубль передаёт закреплённую запись толь
     });
 })->with([true, false]);
 
-test('ожидает согласования первого кадра и отправляет видео один раз', function (): void {
+test('останавливает отправку после отзыва прав на закреплённый портрет', function (): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    Bus::fake();
+    fakeSerialOpeningFrame();
+    $take = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'revoked-rights');
+    $submit = app(SubmitShotGenerationAction::class);
+    $submit->run($take->generationOperations()->sole()->id);
+
+    $portrait = $shot->scene()->firstOrFail()->episodeRevision()->firstOrFail()
+        ->characterRevisions()->sole()->getMedia(CharacterRevision::REFERENCES)->sole();
+    $portrait->setCustomProperty('rights', 'restricted')->save();
+    $video = $take->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->sole();
+
+    $submit->run($video->id);
+
+    expect($video->refresh()->status)->toBe(GenerationOperationStatus::FAILED);
+    Http::assertNothingSent();
+});
+
+test('отправляет видео один раз после согласования текущего снимка', function (bool $change): void {
     ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
     $shot->update(['camera' => [...$shot->camera, 'direction' => ['review_frame' => true]]]);
     Bus::fake();
@@ -908,12 +931,25 @@ test('ожидает согласования первого кадра и от�
     actingAs($actor)->post($url)->assertSessionHasNoErrors()->assertRedirect();
     actingAs($actor)->post($url)->assertSessionHasNoErrors()->assertRedirect();
 
+    if ($change) {
+        $snapshot = [...$video->refresh()->request_snapshot, 'video_prompt' => 'Changed direction.'];
+        $video->update(['request_snapshot' => $snapshot]);
+        $take->update(['input_snapshot' => $snapshot, 'input_hash' => Snapshot::hash($snapshot)]);
+
+        $submit->run($video->id);
+
+        expect($video->refresh()->status)->toBe(GenerationOperationStatus::FRAME_REVIEW);
+        expect($video->error_code)->toBe('frame_approval_stale');
+        Http::assertNothingSent();
+        actingAs($actor)->post($url)->assertSessionHasNoErrors()->assertRedirect();
+    }
+
     $submit->run($video->id);
     $submit->run($video->id);
 
     expect($video->refresh()->status)->toBe(GenerationOperationStatus::SUBMITTED);
     Http::assertSentCount(1);
-});
+})->with(['исходные входы' => false, 'после изменения постановки' => true]);
 
 test('отправляет первые 15 секунд длинной пробы говорящего персонажа', function (): void {
     ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
@@ -1014,6 +1050,13 @@ test('два голоса остаются за своими репликами 
     $submit->run($take->generationOperations()->sole()->id);
     $submit->run($take->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->sole()->id);
 
+    $operation = $take->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->sole();
+    config(['production.mcp_read_project_id' => $series->project_id]);
+    PosterServer::tool(GetGeneration::class, ['project_id' => $series->project_id, 'series_id' => $series->id, 'shot_id' => $shot->id, 'operation_id' => $operation->id])
+        ->assertStructuredContentPath('submission_audio_inputs.0.sha256', hash('sha256', $firstWav))
+        ->assertStructuredContentPath('submission_audio_inputs.1.media_id', $retained->id)
+        ->assertStructuredContentPath('submission_audio_inputs.1.sha256', hash('sha256', $expectedWav))
+        ->assertStructuredContentPath('submission_audio_inputs.1.duration_ms', $expectedSeconds * 1000);
     expect(data_get($take->input_snapshot, 'characters.1.voice_sample.duration_ms'))->toBe($seconds * 1000)
         ->and(data_get($take->input_snapshot, 'characters.1.voice_sample.sha256'))->toBe(hash('sha256', $secondWav));
     Http::assertSentCount(1);
@@ -1237,7 +1280,7 @@ test('передаёт модель сериала и реплику в запр
         && is_string($text = data_get($request->data(), 'content.0.text')) && str_contains($text, '{Stay here.}'));
 });
 
-test('Loopling отправляет закреплённый кадр с необязательным аниматиком и скачивает результат', function (string $model, bool $withAnimatic, bool $lostResponse): void {
+test('Loopling отправляет закреплённый кадр с необязательным аниматиком и скачивает результат', function (string $model, bool $withAnimatic, bool $lostResponse, ?string $change = null): void {
     ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
     $series = $shot->scene?->episodeRevision?->episode->series ?? throw new RuntimeException('Missing series');
     $series->update(['specification' => [...$series->specification, 'video_model' => $model]]);
@@ -1263,7 +1306,7 @@ test('Loopling отправляет закреплённый кадр с нео�
     $receipt = ['id' => 'vgen_test', 'model' => $model, 'status' => 'succeeded', 'ink_reserved' => 35, 'ink_charged' => 35, 'video' => ['url' => 'https://media.loopling.ai/test', 'duration_seconds' => 5]];
     Http::fake([
         'loopling.ai/v1/models/*' => Http::response(['available' => true, 'id' => $model, 'availability' => ['resolutions' => ['480p' => true, '1080p' => true]],
-            'pricing' => ['usd_payg_per_second' => ['480p' => $model === 'seedance-2.0' ? 0.0604 : 0.0578, '1080p' => 0.0688], 'usd_payg_per_second_with_video' => ['480p' => 0.0355]]]),
+            'pricing' => ['usd_payg_per_second' => ['480p' => $model === 'seedance-2.0' ? 0.0590 : 0.0564, '1080p' => 0.0672], 'usd_payg_per_second_with_video' => ['480p' => $model === 'seedance-2.0' ? 0.0362 : 0.0347]]]),
         'loopling.ai/v1/video/generations' => $lostResponse ? Http::sequence()->pushStatus(503)->push(['id' => 'vgen_test'], 202) : Http::response(['id' => 'vgen_test'], 202),
         'loopling.ai/v1/video/generations/vgen_test' => Http::response($receipt),
         'media.loopling.ai/test' => Http::response(File::get(base_path('tests/Fixtures/shot.mp4'))),
@@ -1276,8 +1319,23 @@ test('Loopling отправляет закреплённый кадр с нео�
 
     if ($lostResponse) {
         expect($video->refresh()->status)->toBe(GenerationOperationStatus::SUBMISSION_UNKNOWN);
+
+        if ($change === 'frame') {
+            File::append($prompt->getFirstMedia(Prompt::SHOT_IMAGE)?->getPath() ?? throw new RuntimeException(), 'other bytes');
+        } elseif ($change === 'audio') {
+            $video->update(['result_snapshot' => [...($video->result_snapshot ?? []), 'submission_audio_inputs' => [['media_id' => 1, 'sha256' => str_repeat('a', 64), 'duration_ms' => 3000]]]]);
+        } elseif ($change === 'payload') {
+            $video->update(['result_snapshot' => [...($video->result_snapshot ?? []), 'submission_payload' => ['model' => 'prior-adapter']]]);
+        }
         travel(61)->seconds();
         app(SubmitShotGenerationAction::class)->run($video->id);
+    }
+
+    if ($change !== null) {
+        expect($video->refresh()->status)->toBe(GenerationOperationStatus::SUBMISSION_UNKNOWN)
+            ->and(Http::recorded(fn(Request $sent): bool => $sent->method() === 'POST'))->toHaveCount(1);
+
+        return;
     }
 
     expect($video->refresh()->status)->toBe(GenerationOperationStatus::SUBMITTED);
@@ -1290,6 +1348,28 @@ test('Loopling отправляет закреплённый кадр с нео�
     }
 
     $submitted = $requests->firstOrFail()[0];
+    $preview = app(CompileShotPreview::class)->run($video->request_snapshot);
+    $normalized = $submitted->data();
+
+    if (isset($normalized['first_frame_url'])) {
+        $normalized['first_frame_url'] = 'https://media.invalid/opening-frame';
+    } else {
+        assert(is_array($normalized['reference_image_urls']));
+        $normalized['reference_image_urls'][0] = 'https://media.invalid/opening-frame';
+    }
+
+    if ($animatic !== null) {
+        assert(is_array($normalized['reference_video_urls']));
+        $normalized['reference_video_urls'][0] = 'https://media.invalid/video/' . $animatic->id . '/' . Payload::string($animatic->getCustomProperty('checksum'), 'checksum');
+    }
+
+    expect($preview)->toBe($normalized)
+        ->and($video->result_snapshot['submission_payload'] ?? null)->toEqual($normalized);
+    config(['production.mcp_read_project_id' => $series->project_id]);
+    PosterServer::tool(GetGeneration::class, ['project_id' => $series->project_id, 'series_id' => $series->id,
+        'shot_id' => $shot->id, 'operation_id' => $video->id])
+        ->assertStructuredContentPath('submission_payload.model', $model)
+        ->assertStructuredContentPath('opening_frame_sha256', hash('sha256', $frame));
     expect($submitted->hasHeader('Idempotency-Key', $video->idempotency_key))->toBeTrue();
     expect($submitted['model'])->toBe($model);
     expect(isset($submitted['reference_video_urls']))->toBe($withAnimatic);
@@ -1309,7 +1389,8 @@ test('Loopling отправляет закреплённый кадр с нео�
 
     expect($prompt->refresh()->generated)->toBeTrue();
     assertDatabaseHas('generation_provider_usage', ['provider' => 'loopling', 'external_id' => 'vgen_test', 'charge_e8' => 35000000, 'currency' => 'USD']);
-})->with([['seedance-2.0', false, false], ['seedance-2.5-flash', false, false], ['seedance-2.5-flash', true, false], ['magi-2', false, false], ['seedance-2.5-flash', false, true]]);
+})->with([['seedance-2.0', false, false], ['seedance-2.0', true, false], ['seedance-2.5-flash', false, false], ['seedance-2.5-flash', true, false], ['magi-2', false, false], ['seedance-2.5-flash', false, true],
+    ['seedance-2.5-flash', false, true, 'frame'], ['seedance-2.5-flash', false, true, 'payload'], ['seedance-2.5-flash', false, true, 'audio']]);
 
 test('отклоняет аниматик из другого сериала до создания дубля', function (): void {
     ['shot' => $shot, 'actor' => $actor] = serialShotFixture();

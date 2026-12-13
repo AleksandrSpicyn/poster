@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useFormApi } from '@/lib/api/useFormApi';
+import VideoApprovalDialog from './VideoApprovalDialog.vue';
 import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,7 +23,7 @@ const frame = computed(() => props.take.operations.find((op) => op.status === 'f
 const references = computed(() => page.props.series.assets?.filter((asset) => asset.format === 'image' && asset.size < 5 * 1024 * 1024) ?? []);
 const approval = useForm({ asset_id: null as number | null });
 function approveFrame() {
-    if (frame.value)
+    if (frame.value && !frame.value.budget_approval)
         submitForm(approval, ['shots.frame.approve', { ...props.params, prompt: props.take.id, operation: frame.value.id }], {
             preserveScroll: true,
             onBeforeUpdate: keepShotLocation(props.params.shot),
@@ -69,6 +70,7 @@ function abandon() {
 
 <template>
     <div>
+        <p v-if="take.operations.some((op) => op.approval_used)" role="status">Разрешение уже использовано.</p>
         <a v-if="approvedFrame" class="underline" :href="route('episodes.media.preview', [approvedFrame])">Открыть утверждённый первый кадр</a>
         <form v-if="frame" class="grid justify-items-start gap-2" @submit.prevent="approveFrame">
             <details v-if="references.length" class="text-sm">
@@ -89,7 +91,8 @@ function abandon() {
                     class="max-h-48 object-contain"
                 />
             </details>
-            <Button type="submit" class="order-first" :disabled="approval.processing">Утвердить и запустить видео</Button
+            <VideoApprovalDialog :params="{ ...params, prompt: take.id, operation: frame.id }" :asset-id="approval.asset_id" />
+            <Button v-if="!frame.budget_approval" type="submit" variant="outline" :disabled="approval.processing">Утвердить и запустить видео</Button
             ><InputError :message="Object.values(approval.errors).join(' ')" />
         </form>
         <div v-if="unresolved || canRetry || retrying || failedDownload" class="space-y-3">

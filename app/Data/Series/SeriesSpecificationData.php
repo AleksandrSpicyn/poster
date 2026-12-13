@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace App\Data\Series;
 
-use App\Classes\Generators\VideoGenerator\Seedance\Enums\Resolution;
 use App\Enums\ContentAudience;
 use App\Enums\CycleSceneMode;
 use App\Enums\CycleStructure;
 use App\Enums\SeriesAudioMode;
 use App\Enums\VideoModel;
+use App\Enums\VideoResolution;
 use Spatie\LaravelData\Attributes\Validation\Max;
 use Spatie\LaravelData\Attributes\Validation\Min;
 use Spatie\LaravelData\Attributes\Validation\Required;
@@ -37,6 +37,6 @@ class SeriesSpecificationData extends Data
         public CycleSceneMode $scene_mode = CycleSceneMode::SCRIPTED,
         #[Min(4), Max(30)] public int $shot_duration_seconds = 15,
         public VideoModel|Optional|null $video_model = new Optional(),
-        public Resolution|Optional|null $video_resolution = new Optional(),
+        public VideoResolution|Optional|null $video_resolution = new Optional(),
     ) {}
 }

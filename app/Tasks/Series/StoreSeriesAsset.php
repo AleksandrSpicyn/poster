@@ -26,7 +26,18 @@ class StoreSeriesAsset
             throw ValidationException::withMessages(['file' => 'Не удалось прочитать файл материала.']);
         }
 
-        $properties = [];
+        $properties = $data->metadata?->toArray() ?? [];
+
+        if ($data->previous_asset_id !== null) {
+            $previous = $series->getMedia(Series::ASSETS)->firstWhere('id', $data->previous_asset_id);
+
+            if ($previous === null || $previous->getCustomProperty('kind') !== $data->kind->value) {
+                throw ValidationException::withMessages(['previous_asset_id' => 'Выберите предыдущую версию материала этого вида в том же сериале.']);
+            }
+
+            $properties['previous_asset_id'] = $previous->id;
+            $properties['version'] = is_int($version = $previous->getCustomProperty('version')) ? $version + 1 : 2;
+        }
 
         if ($data->kind === SeriesAssetKind::SEASON) {
             $plan = json_decode($bytes, true);
@@ -38,7 +49,9 @@ class StoreSeriesAsset
 
             $extension = 'json';
         } elseif ($data->kind === SeriesAssetKind::SOUND) {
-            $bytes = VoiceSample::fromUpload($bytes, $data->file->getMimeType(), 10)->wav;
+            $audio = VoiceSample::fromUpload($bytes, $data->file->getMimeType(), 10);
+            $properties['duration_ms'] = $audio->durationMs;
+            $bytes = $audio->wav;
             $extension = 'wav';
         } elseif ($data->kind === SeriesAssetKind::INSERT && in_array($mime = $data->file->getMimeType(), ['video/mp4', 'video/webm'], true)) {
             $extension = $mime === 'video/mp4' ? 'mp4' : 'webm';

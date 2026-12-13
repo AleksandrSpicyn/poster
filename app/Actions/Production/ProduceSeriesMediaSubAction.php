@@ -60,7 +60,7 @@ readonly class ProduceSeriesMediaSubAction
             $ready = $clip !== null ? $takes->firstWhere('id', $clip['prompt_id']) : $takes->sortByDesc('take_number')->first();
 
             if ($ready !== null) {
-                $selections[] = new AssemblyShotData($ready->id, $clip['trim_start_ms'] ?? 0, $clip['trim_end_ms'] ?? $shot->duration_ms);
+                $selections[] = new AssemblyShotData($ready->id, $clip['trim_start_ms'] ?? 0, $clip['trim_end_ms'] ?? $shot->duration_ms, $clip['dialogue_offset_ms'] ?? 0);
                 $previousPromptId = $ready->id;
 
                 continue;

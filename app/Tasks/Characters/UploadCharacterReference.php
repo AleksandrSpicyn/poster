@@ -95,6 +95,7 @@ class UploadCharacterReference
                 ->usingName($label !== '' ? $label : $data->view->label())
                 ->usingFileName($fileName)
                 ->withCustomProperties([
+                    ...($data->metadata?->toArray() ?? []),
                     'view' => $data->view->value,
                     'original_name' => $data->file->getClientOriginalName(),
                     'label' => $label,

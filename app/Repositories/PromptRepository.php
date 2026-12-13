@@ -9,6 +9,7 @@ use App\Data\Episodes\AssemblyShotData;
 use App\Data\GetPromptsListData;
 use App\Enums\SortDirection;
 use App\Models\Episode;
+use App\Models\EpisodeRevision;
 use App\Models\GenerationOperation;
 use App\Models\ProductionRun;
 use App\Models\Project;
@@ -27,6 +28,19 @@ readonly class PromptRepository extends EloquentRepository
     protected function model(): string
     {
         return Prompt::class;
+    }
+
+    /**
+     * @param list<int> $ids
+     * @return EloquentCollection<int, Prompt>
+     */
+    public function acceptedSources(EpisodeRevision $revision, int $series, int $project, array $ids): EloquentCollection
+    {
+        return Prompt::query()->whereIntegerInRaw('id', $ids)->where('project_id', $project)
+            ->whereRelation('shot.scene.episodeRevision', 'episode_id', $revision->episode_id)
+            ->whereRelation('shot.scene.episodeRevision', 'number', '<=', $revision->number)
+            ->whereRelation('shot.scene.episodeRevision.episode', 'series_id', $series)
+            ->get(['id', 'shot_id'])->keyBy('id');
     }
 
     /** @return LengthAwarePaginator<int, Prompt> */
@@ -137,6 +151,14 @@ readonly class PromptRepository extends EloquentRepository
         return $prompt->load('generationOperations');
     }
 
+    /** @return EloquentCollection<int, Prompt> */
+    public function takeHistory(Shot $shot, int $projectId, int $after): EloquentCollection
+    {
+        return $shot->prompts()->where('project_id', $projectId)->where('id', '>', $after)
+            ->orderBy('id')->limit(21)->with('generationOperations:id,prompt_id,stage,status', 'latestReview', 'humanReview', 'receipts')
+            ->get(['id', 'take_number', 'generated', 'input_hash', 'input_snapshot']);
+    }
+
     public function latestForShot(Shot $shot): ?Prompt
     {
         return $shot->prompts()->latest('take_number')->first();
@@ -150,9 +172,13 @@ readonly class PromptRepository extends EloquentRepository
             ->orderByDesc('take_number')->limit(2)->get(['id']);
     }
 
-    public function forContinuation(int $sourcePromptId): Prompt
+    public function forContinuation(int $sourcePromptId, int $projectId, int $episodeId): ?Prompt
     {
-        return Prompt::query()->with('shot.scene.episodeRevision', 'media')->findOrFail($sourcePromptId);
+        return Prompt::query()
+            ->where('project_id', $projectId)
+            ->whereRelation('shot.scene.episodeRevision', 'episode_id', $episodeId)
+            ->with('shot.scene.episodeRevision', 'media')
+            ->find($sourcePromptId);
     }
 
     public function isShotTake(int|string $id): bool

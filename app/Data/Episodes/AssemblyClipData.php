@@ -25,6 +25,7 @@ class AssemblyClipData extends Data
         public readonly array $assets = [],
         public readonly ?int $seriesId = null,
         public readonly bool $requiresDialogue = false,
+        public readonly bool $replaceSourceAudio = false,
     ) {}
 
     public static function fromSnapshot(mixed $shot): self
@@ -50,6 +51,7 @@ class AssemblyClipData extends Data
             is_array($shot['assets'] ?? null) ? $shot['assets'] : [],
             is_int($shot['series_id'] ?? null) ? $shot['series_id'] : null,
             ($shot['requires_dialogue'] ?? false) === true,
+            ($shot['replace_source_audio'] ?? false) === true,
         );
     }
 }

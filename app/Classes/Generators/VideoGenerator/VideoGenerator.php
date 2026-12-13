@@ -22,6 +22,9 @@ interface VideoGenerator
     /** @throws VideoGenerationUncertainException Если повторный запуск может создать дубликат. */
     public function generate(VideoGenerationRequestData $request): string;
 
+    /** @return array<string, mixed> */
+    public function payload(VideoGenerationRequestData $request): array;
+
     public function capabilities(?string $model = null): VideoCapabilitiesData;
 
     /**

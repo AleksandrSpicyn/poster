@@ -10,6 +10,7 @@ enum SeriesAssetKind: string
 {
     use EnumTrait;
 
+    case WARDROBE = 'wardrobe';
     case LOCATION = 'location';
     case ENSEMBLE = 'ensemble';
     case PROP = 'prop';

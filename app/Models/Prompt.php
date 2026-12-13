@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\GenerationOperationStage;
 use App\Enums\PromptStage;
 use App\Enums\VideoProvider;
 use Database\Factories\PromptFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 use Spatie\MediaLibrary\HasMedia;
 use Spatie\MediaLibrary\InteractsWithMedia;
@@ -37,6 +40,10 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
  * @property array<string, mixed>|null $input_snapshot
  * @property string|null $input_hash
  * @property-read Shot|null $shot
+ * @property-read TakeReview|null $latestReview
+ * @property-read Collection<int, TakeReview> $humanReviews
+ * @property-read TakeReview|null $humanReview
+ * @property-read Collection<int, GenerationProviderUsage> $receipts
  * @property-read Collection<int, GenerationOperation> $generationOperations
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -95,6 +102,30 @@ class Prompt extends Model implements HasMedia
         return $this->belongsTo(Project::class);
     }
 
+    /** @return HasOne<TakeReview, $this> */
+    public function latestReview(): HasOne
+    {
+        return $this->hasOne(TakeReview::class)->latestOfMany('version');
+    }
+
+    /** @return HasOne<TakeReview, $this> */
+    public function humanReview(): HasOne
+    {
+        return $this->hasOne(TakeReview::class)->ofMany(['version' => 'max'], fn(Builder $query) => $query->whereNotNull('user_id'));
+    }
+
+    /** @return HasMany<TakeReview, $this> */
+    public function humanReviews(): HasMany
+    {
+        return $this->hasMany(TakeReview::class)->whereNotNull('user_id');
+    }
+
+    /** @return HasMany<GenerationProviderUsage, $this> */
+    public function receipts(): HasMany
+    {
+        return $this->hasMany(GenerationProviderUsage::class);
+    }
+
     /** @return HasMany<PublicationRequest, $this> */
     public function publications(): HasMany
     {
@@ -115,6 +146,8 @@ class Prompt extends Model implements HasMedia
 
     public const string SHOT_IMAGE = 'shot-image';
 
+    public const string SHOT_FRAGMENT = 'shot-fragment';
+
     public const string SHOT_VIDEO = 'shot-video';
 
     public const string SHOT_LAST_FRAME = 'shot-last-frame';
@@ -129,8 +162,25 @@ class Prompt extends Model implements HasMedia
     {
         $this->addMediaCollection('default')->useDisk('local');
         $this->addMediaCollection(self::SHOT_IMAGE)->useDisk('local');
+        $this->addMediaCollection(self::SHOT_FRAGMENT)->useDisk('local');
         $this->addMediaCollection(self::SHOT_VIDEO)->useDisk('local');
         $this->addMediaCollection(self::SHOT_LAST_FRAME)->useDisk('local')->singleFile();
+    }
+
+    public function isImportedVideo(): bool
+    {
+        $snapshot = $this->input_snapshot ?? [];
+        $imported = $snapshot['imported_media_id'] ?? $snapshot['imported_from_prompt_id'] ?? null;
+
+        return is_int($imported) && $imported > 0 && $this->receipts->isEmpty()
+            && ! $this->generationOperations->contains('stage', GenerationOperationStage::VIDEO);
+    }
+
+    public function reusedFromId(): ?int
+    {
+        $source = data_get($this->input_snapshot, 'reused_from.prompt_id');
+
+        return is_int($source) && $source > 0 && $source < $this->id ? $source : null;
     }
 
     /** @return HasMany<GenerationOperation, $this> */

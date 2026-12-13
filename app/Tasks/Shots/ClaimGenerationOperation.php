@@ -96,6 +96,30 @@ class ClaimGenerationOperation
 
                     return null;
                 }
+
+                $receipt = $operation->result_snapshot ?? [];
+
+                $grant = $receipt['submit_approval'] ?? null;
+                $approvalExpired = ! $replaying && is_array($grant) && (! isset($grant['consumed_at']) || ($grant['expires_at'] ?? 0) <= now()->timestamp);
+
+                if ($operation->stage === GenerationOperationStage::VIDEO && isset($receipt['frame_approved_at'])
+                    && ($approvalExpired || ($receipt['approved_input_hash'] ?? null) !== $prompt->input_hash)) {
+                    if ($replaying) {
+                        $this->operations->update($operation, ['error_code' => 'loopling_replay_suspended']);
+
+                        return null;
+                    }
+
+                    unset($receipt['submit_approval'], $receipt['frame_approved_at'], $receipt['approved_frame_id'], $receipt['approved_frame_sha256'], $receipt['approved_input_hash']);
+                    $this->operations->update($operation, [
+                        'status' => GenerationOperationStatus::FRAME_REVIEW,
+                        'result_snapshot' => $receipt,
+                        'error_code' => 'frame_approval_stale',
+                        'next_check_at' => null,
+                    ]);
+
+                    return null;
+                }
             }
 
             $this->operations->update($operation, [

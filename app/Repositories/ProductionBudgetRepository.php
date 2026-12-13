@@ -42,13 +42,13 @@ final readonly class ProductionBudgetRepository
         ]);
     }
 
-    /** @return array<int, int> */
-    public function unproducedShotDurations(EpisodeRevision $revision): array
+    /** @return Collection<int, Shot> */
+    public function unproducedShots(EpisodeRevision $revision): Collection
     {
-        /** @var array<int, int> */
-        return Shot::query()->join('scenes', 'scenes.id', '=', 'shots.scene_id')
+        return Shot::query()->select('shots.*')->join('scenes', 'scenes.id', '=', 'shots.scene_id')
+            ->with('scene.episodeRevision.episode.series')
             ->where('scenes.episode_revision_id', $revision->id)->doesntHave('prompts')
-            ->orderBy('scenes.position')->orderBy('shots.position')->pluck('shots.duration_ms', 'shots.id')->all();
+            ->orderBy('scenes.position')->orderBy('shots.position')->get();
     }
 
     public function quoteShot(int $owner, GenerationQuoteData $data): Shot

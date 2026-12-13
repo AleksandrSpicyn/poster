@@ -17,7 +17,7 @@ use function Tests\Support\billingOrder;
 use function Tests\Support\episodeHttpFixture;
 use function Tests\Support\serialReferenceMedia;
 
-test('котировка и групповой резерв учитывают только недостающие кадры версии', function (): void {
+test('котировка и групповой резерв учитывают только недостающие кадры версии', function (bool $override): void {
     Storage::fake('local');
     Bus::fake();
     $fixture = episodeHttpFixture();
@@ -27,6 +27,11 @@ test('котировка и групповой резерв учитывают �
     $project->update(['content_mode' => ProjectContentMode::SERIES]);
 
     $shot = $fixture['shot'];
+
+    if ($override) {
+        $shot->update(['camera' => [...$shot->camera, 'direction' => ['video_model' => 'seedance-2.5-flash', 'video_resolution' => '480p']]]);
+    }
+
     serialReferenceMedia($fixture['revision']->characterRevisions()->firstOrFail());
     $ready = $shot->replicate();
     $ready->position = 2;
@@ -44,12 +49,22 @@ test('котировка и групповой резерв учитывают �
     assertDatabaseCount('generation_reservation_parts', 0);
     actingAs($owner)->post(route('production_runs.store', $project), ['request_key' => 'episode-budget', 'series_id' => $series->id, 'channel_ids' => []])->assertSessionHasNoErrors();
     assertDatabaseHas('generation_grants', ['available_seconds' => 120 - $seconds, 'held_seconds' => $seconds]);
+
+    if ($override) {
+        $pinnedModel = DB::table('generation_reservations')
+            ->where('episode_revision_id', $fixture['revision']->id)
+            ->whereNotNull('quote_snapshot->shot_id')
+            ->value('quote_snapshot->video->model');
+
+        expect($pinnedModel)->toBe('seedance-2.5-flash');
+    }
+
     actingAs($owner)->post(route('shots.generate', $fixture['params']), ['request_key' => 'manual-in-episode'])->assertSessionHasNoErrors();
     $take = $shot->prompts()->sole();
     assertDatabaseHas('generation_reservation_parts', ['prompt_id' => $take->id, 'shot_id' => $shot->id, 'seconds' => $seconds]);
     assertDatabaseHas('generation_grants', ['available_seconds' => 120 - $seconds, 'held_seconds' => $seconds]);
     Http::assertNothingSent();
-});
+})->with([false, true]);
 
 test('чужой проект недоступен для расчёта', function (): void {
     $fixture = episodeHttpFixture();

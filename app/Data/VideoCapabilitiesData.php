@@ -14,6 +14,8 @@ class VideoCapabilitiesData extends Data
      * @param list<VideoInputMode> $modes
      * @param list<string> $resolutions
      * @param list<string> $aspectRatios
+     * @param list<array{resolution:string,maxSeconds:int}> $durationLimits
+     * @param list<string> $lastFrameResolutions
      * @param list<int> $durations
      */
     public function __construct(
@@ -34,22 +36,32 @@ class VideoCapabilitiesData extends Data
         public int $maxReferenceAudioMs = 0,
         public int $maxReferenceVideos = 0,
         public bool $requiresAudio = false,
+        public array $lastFrameResolutions = [],
+        public array $durationLimits = [],
+        public int $maxReferenceVideoSeconds = 0,
     ) {}
+
+    public function allowsLastFrame(string $resolution): bool
+    {
+        return $this->supportsLastFrame && ($this->lastFrameResolutions === [] || in_array($resolution, $this->lastFrameResolutions, true));
+    }
 
     public function assertSupports(VideoGenerationRequestData $request): void
     {
         $request->assertValid();
         $this->assertAudioDurations(array_map(static fn(AudioReferenceData $audio): int => $audio->durationMs, $request->audioReferences));
 
+        $resolutionLimit = array_column($this->durationLimits, 'maxSeconds', 'resolution')[$request->resolution] ?? $this->maxDuration;
+
         if ($request->model !== $this->model || ! in_array($request->mode, $this->modes, true)
-            || $request->duration < $this->minDuration || $request->duration > $this->maxDuration
+            || $request->duration < $this->minDuration || $request->duration > $resolutionLimit
             || ($this->durations !== [] && ! in_array($request->duration, $this->durations, true))
             || ! in_array($request->resolution, $this->resolutions, true)
             || ! in_array($request->aspectRatio, $this->aspectRatios, true)
             || count($request->referenceVideoUrls) > $this->maxReferenceVideos
             || ($this->requiresAudio && ! $request->generateAudio)
             || count($request->referenceImageUrls) > $this->maxReferenceImages
-            || ($request->lastFrameUrl !== null && ! $this->supportsLastFrame)
+            || ($request->lastFrameUrl !== null && ! $this->allowsLastFrame($request->resolution))
             || ($request->returnLastFrame && ! $this->supportsReturnLastFrame)
             || ($request->generateAudio && ! $this->supportsAudioGeneration)) {
             throw new InvalidArgumentException('The video model does not support the requested generation parameters.');

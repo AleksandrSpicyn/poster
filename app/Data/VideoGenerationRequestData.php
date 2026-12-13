@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Data;
 
 use App\Enums\VideoInputMode;
+use App\Enums\VideoModel;
+use App\Support\Integrations\Payload;
 use InvalidArgumentException;
 use Spatie\LaravelData\Data;
 
@@ -33,6 +35,40 @@ class VideoGenerationRequestData extends Data
         public array $referenceVideoUrls = [],
         public ?string $submissionKey = null,
     ) {}
+
+    /**
+     * @param array<string, mixed> $snapshot
+     * @param list<string> $images
+     * @param list<AudioReferenceData> $audio
+     * @param list<string> $videos
+     */
+    public static function forShot(array $snapshot, string $imageUrl, array $images, array $audio, array $videos, ?string $submissionKey = null, ?string $lastFrameUrl = null): self
+    {
+        $configuration = $snapshot['video'] ?? null;
+
+        if (! is_array($configuration) || ! is_int($configuration['duration'] ?? null)) {
+            throw new InvalidArgumentException('The pinned video configuration is invalid.');
+        }
+
+        $hasReferences = $images !== [] || $audio !== [] || $videos !== [] || ($configuration['model'] ?? null) === VideoModel::LOOPLING_MAGI->value;
+
+        return new self(
+            prompt: Payload::string($snapshot['video_prompt'] ?? null, 'video_prompt'),
+            duration: $configuration['duration'],
+            model: Payload::string($configuration['model'] ?? null, 'model'),
+            mode: $hasReferences ? VideoInputMode::REFERENCES : VideoInputMode::FIRST_FRAME,
+            firstFrameUrl: $hasReferences ? null : $imageUrl,
+            lastFrameUrl: $lastFrameUrl,
+            referenceImageUrls: $hasReferences ? [$imageUrl, ...$images] : [],
+            resolution: Payload::string($configuration['resolution'] ?? null, 'resolution'),
+            aspectRatio: Payload::string($configuration['aspect_ratio'] ?? null, 'aspect_ratio'),
+            returnLastFrame: ($configuration['return_last_frame'] ?? null) === true,
+            generateAudio: ($configuration['generate_audio'] ?? null) === true,
+            audioReferences: $audio,
+            referenceVideoUrls: $videos,
+            submissionKey: $submissionKey,
+        );
+    }
 
     public function assertValid(): void
     {

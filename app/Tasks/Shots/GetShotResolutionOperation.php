@@ -47,6 +47,10 @@ class GetShotResolutionOperation
         }
 
         $operation->provider = VideoProvider::from(Payload::string(data_get($operation->request_snapshot, 'video.provider'), 'provider'));
+
+        if ($this->operations->receiptBelongsToAnother($operation->id, $operation->provider, $externalId)) {
+            throw ValidationException::withMessages(['external_id' => 'Квитанция уже закреплена за другой операцией.']);
+        }
         $operation->model = Payload::string(data_get($operation->request_snapshot, 'video.model'), 'model');
 
         return $operation;

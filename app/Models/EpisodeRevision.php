@@ -26,6 +26,7 @@ use Illuminate\Support\Carbon;
  * @property array<string, mixed> $context_snapshot
  * @property string|null $context_hash
  * @property int|null $source_assembly_id
+ * @property array{cohort_hash:string,report_reference:string,lines:list<array{receipt_line:string,currency:string,amount_e8:int}>}|null $preparation_cost_report
  * @property int $base_continuity_version
  * @property int $lock_version
  * @property Carbon|null $approved_at
@@ -61,7 +62,10 @@ class EpisodeRevision extends Model
         'approved_by',
     ];
 
+    protected $hidden = ['preparation_cost_report'];
+
     protected $casts = [
+        'preparation_cost_report' => 'array',
         'number' => 'integer',
         'status' => RevisionStatus::class,
         'schema_version' => 'integer',
@@ -70,6 +74,17 @@ class EpisodeRevision extends Model
         'lock_version' => 'integer',
         'approved_at' => 'datetime',
     ];
+
+    /**
+     * @param array<string, mixed> $seriesSpecification
+     * @return array<string, mixed>
+     */
+    public function effectiveSpecification(array $seriesSpecification): array
+    {
+        $pinned = $this->context_snapshot['specification'] ?? [];
+
+        return array_replace($seriesSpecification, is_array($pinned) ? array_filter($pinned, static fn($value, $key): bool => is_string($key) && $value !== null, ARRAY_FILTER_USE_BOTH) : []);
+    }
 
     /** @return BelongsTo<Episode, $this> */
     public function episode(): BelongsTo

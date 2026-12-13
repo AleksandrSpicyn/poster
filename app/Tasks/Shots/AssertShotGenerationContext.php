@@ -14,7 +14,7 @@ class AssertShotGenerationContext
 {
     public function __construct(private readonly ShotRepository $shots) {}
 
-    public function run(Shot $shot): Shot
+    public function run(Shot $shot, bool $allowDraftPreview = false): Shot
     {
         $shot = $this->shots->forGeneration($shot->id);
         $revision = $shot->scene?->episodeRevision;
@@ -22,7 +22,7 @@ class AssertShotGenerationContext
         $series = $episode?->series;
 
         if ($revision === null || $episode === null || $series === null
-            || $revision->status !== RevisionStatus::APPROVED || $episode->current_revision_id !== $revision->id
+            || ($revision->status !== RevisionStatus::APPROVED && (! $allowDraftPreview || $revision->status !== RevisionStatus::DRAFT)) || $episode->current_revision_id !== $revision->id
             || $episode->validity !== EpisodeValidity::CURRENT || $series->archived_at !== null
             || $series->project?->is_active !== true
             || $revision->base_continuity_version !== $series->continuity_version

@@ -1,0 +1,22 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers\Shots;
+
+use App\Actions\Shots\InspectTakeAction;
+use App\Models\Episode;
+use App\Models\EpisodeRevision;
+use App\Models\Prompt;
+use App\Models\Scene;
+use App\Models\Series;
+use App\Models\Shot;
+use Illuminate\Http\JsonResponse;
+
+final class InspectTakeController
+{
+    public function __invoke(Series $series, Episode $episode, EpisodeRevision $revision, Scene $scene, Shot $shot, Prompt $prompt, InspectTakeAction $action): JsonResponse
+    {
+        return response()->json($action->run($prompt, $series));
+    }
+}

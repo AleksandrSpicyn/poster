@@ -29,7 +29,7 @@ final readonly class QuoteGenerationAction
     ) {}
 
     /**
-     * @return array{seconds: ?int, shots: array<int, int>, video: array<string, mixed>, revision_id: ?int, enforced: bool,
+     * @return array{seconds: ?int, shots: array<int, int>, video: array<string, mixed>, shot_videos?: array<int, array<string, mixed>>, revision_id: ?int, enforced: bool,
      *     required_seconds: ?int, available_seconds: int, can_start: bool, shortfall_seconds: ?int, available_after_seconds: int, catalog_version: string}
      */
     public function run(User $owner, GenerationQuoteData $data): array
@@ -68,7 +68,7 @@ final readonly class QuoteGenerationAction
         ];
     }
 
-    /** @return array{seconds: int, shots: array<int, int>, video: array<string, mixed>, revision_id: ?int} */
+    /** @return array{seconds: int, shots: array<int, int>, video: array<string, mixed>, shot_videos?: array<int, array<string, mixed>>, revision_id: ?int} */
     private function quoteProject(int $owner, GenerationQuoteData $data): array
     {
         $project = $this->budgets->ownedProject($owner, $data->project_id);

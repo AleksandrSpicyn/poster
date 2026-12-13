@@ -28,6 +28,7 @@ class StoreController extends EpisodeController
      * @urlParam revision integer required ID сценария. Example: 1
      * @bodyParam shots object[] required Дубли в порядке планов сценария с prompt_id и trim_start_ms/trim_end_ms.
      * @bodyParam shots[].prompt_id integer required ID готового дубля соответствующего плана. Example: 1
+     * @bodyParam shots[].dialogue_offset_ms integer Сдвиг закреплённой записи относительно начала дубля. Положительное значение задерживает реплику. Example: 120
      * @bodyParam shots[].trim_start_ms integer Начало обрезки от 0 мс. Example: 0
      * @bodyParam shots[].trim_end_ms integer Конец обрезки или null для конца плана. Остаток не менее 1 мс. Example: 5000
      * @response 302

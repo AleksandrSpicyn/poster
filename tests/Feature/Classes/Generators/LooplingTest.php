@@ -16,9 +16,9 @@ test('считает стоимость дубля с необязательны
 
     expect($quote['estimated_cents'])->toBe($cents);
 })->with([
-    [VideoModel::LOOPLING_FLASH, null, 174], [VideoModel::LOOPLING_FLASH, 5000, 178],
-    [VideoModel::LOOPLING_FLASH, 15000, 178], [VideoModel::LOOPLING_FLASH, 30000, 213],
-    [VideoModel::LOOPLING_MAGI, null, 207],
+    [VideoModel::LOOPLING_FLASH, null, 170], [VideoModel::LOOPLING_FLASH, 5000, 174],
+    [VideoModel::LOOPLING_FLASH, 15000, 174], [VideoModel::LOOPLING_FLASH, 30000, 209],
+    [VideoModel::LOOPLING_MAGI, null, 202],
 ]);
 
 test('отклоняет неподдерживаемые входы MAGI до отправки', function (bool $audio, bool $withVideo): void {

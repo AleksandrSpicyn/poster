@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tasks\Shots;
 
 use App\Classes\Billing\PilotShotQuote;
+use App\Classes\Story\Snapshot;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
 use App\Models\GenerationOperation;
@@ -20,7 +21,7 @@ readonly class ApproveOpeningFrame
 {
     public function __construct(private PromptRepository $prompts, private GenerationOperationRepository $operations, private GenerationReservationRepository $usage) {}
 
-    public function run(Series $series, Prompt $take, int $operationId, ?int $assetId): ?GenerationOperation
+    public function run(Series $series, Prompt $take, int $operationId, ?int $assetId, bool $deferSubmit = false): ?GenerationOperation
     {
         $take = $this->prompts->findLockedOrFail($take->id);
         $operation = $this->operations->lockForPromptOperation($take, $operationId);
@@ -41,7 +42,11 @@ readonly class ApproveOpeningFrame
 
         $image = $assetId === null ? $take->getFirstMedia(Prompt::SHOT_IMAGE) : $series->getMedia(Series::ASSETS)->firstWhere('id', $assetId);
 
-        if ($image === null || ! str_starts_with($image->mime_type ?? '', 'image/') || File::size($image->getPath()) >= 5 * 1024 * 1024) {
+        if ($image?->getCustomProperty('rights') === 'restricted') {
+            throw ValidationException::withMessages(['rights' => 'Использование первого кадра ограничено.']);
+        }
+
+        if ($image === null || $image->disk !== 'local' || ! is_file($image->getPath()) || ! str_starts_with($image->mime_type ?? '', 'image/') || File::size($image->getPath()) >= 5 * 1024 * 1024) {
             throw ValidationException::withMessages(['frame' => 'Для первого кадра нужно изображение этого сериала до 5 МБ.']);
         }
 
@@ -51,8 +56,12 @@ readonly class ApproveOpeningFrame
             PilotShotQuote::assertVerticalFrame($bytes);
         }
 
+        if (! $deferSubmit) {
+            unset($result['submit_approval']);
+        }
+
         $this->operations->update($operation, ['status' => GenerationOperationStatus::PLANNED, 'next_check_at' => now(),
-            'result_snapshot' => [...$result, 'approved_frame_id' => $assetId, 'approved_frame_sha256' => hash('sha256', $bytes), 'frame_approved_at' => now()->toISOString()]]);
+            'result_snapshot' => [...$result, 'approved_input_hash' => Snapshot::hash($operation->request_snapshot), 'approved_frame_id' => $assetId, 'approved_frame_sha256' => hash('sha256', $bytes), 'frame_approved_at' => now()->toISOString()]]);
 
         return $operation;
     }

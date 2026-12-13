@@ -122,7 +122,7 @@ readonly class BuildEpisodeAssembly
             throw new RuntimeException('У дубля с запланированной репликой отсутствует звуковая дорожка.');
         }
 
-        $useAudio = $probe->hasAudio && ! $shot->muteAudio;
+        $useAudio = $probe->hasAudio && ! $shot->muteAudio && ! $shot->replaceSourceAudio;
         $audioInput = $useAudio ? [] : [
             '-f',
             'lavfi',

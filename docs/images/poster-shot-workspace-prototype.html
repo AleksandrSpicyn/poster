@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'">
+<title>Рабочее место плана · Poster</title>
+<style>
+:root{color-scheme:dark;--bg:#17191b;--nav:#121415;--surface:#202326;--line:#373c3d;--outline:#7f8981;--text:#f6f4ed;--sub:#b0b5b0;--accent:#d3ee91;--on:#20241c;--error:#ffaca9}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 "DejaVu Sans",system-ui,sans-serif}
+header{background:var(--nav);border-bottom:1px solid var(--line);padding:14px max(5%,calc((100vw - 1040px)/2));display:flex;align-items:center;justify-content:space-between;gap:20px}
+header strong{font-size:22px}main{max-width:1080px;padding:36px 20px;margin:auto}h1{margin:4px 0 24px;font-size:clamp(26px,4vw,38px)}h2{font-size:20px;margin:0 0 14px}p{margin:0 0 14px}small,dt,summary{color:var(--sub)}article,aside,dialog{border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:20px}
+.grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px}.frame{display:block;width:100%;height:340px;object-fit:contain;background:var(--nav);border-radius:10px;margin-bottom:12px}
+dl{margin:0 0 20px}dl div{display:flex;gap:16px;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line)}dd{margin:0;text-align:right}label{display:grid;gap:5px;margin-bottom:12px}
+input,select,button{font:inherit;border:1px solid var(--outline);border-radius:10px;min-height:44px;padding:6px 12px;color:var(--text);background:var(--surface)}input,select{min-height:48px}button,summary{cursor:pointer}button.primary{background:var(--accent);color:var(--on);font-weight:700;border-color:transparent}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+dialog{color:var(--text);max-width:min(460px,92vw)}dialog::backdrop{background:#000a}.buttons{display:flex;gap:10px;flex-wrap:wrap}.controls{margin:24px 0}.controls label{max-width:360px;margin:10px 0}code,pre{overflow-wrap:anywhere;white-space:pre-wrap}#status{min-height:24px}#status.error{color:var(--error)}
+@media(max-width:680px){main{padding:20px 12px}.grid{grid-template-columns:1fr}.frame{height:250px}section,aside{padding:16px}}
+
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 24px}nav button[aria-current=page]{border-color:var(--accent);color:var(--accent)}article{padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--outline);padding:10px;min-height:90px;border-radius:8px;width:100%}a{color:var(--accent)}video{width:100%;max-height:270px}table{border-collapse:collapse;width:100%}td,th{padding:8px;text-align:left;border-bottom:1px solid var(--line)}.scroll{overflow-x:auto}main>p{margin:16px 0}[hidden]{display:none!important}
+:root{--select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2364748b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");}
+select{
+    appearance: none;
+    padding-inline: 12px 40px;
+    background-image: var(--select-arrow);
+    background-position: right 14px center;
+    background-size: 16px;
+    background-repeat: no-repeat;
+
+background-size:1rem 1rem;}
+#labState{margin:16px 0 0}
+.request-json{margin:12px 0 16px;padding:14px 16px;border-radius:8px;background:var(--nav);color:var(--text);font:14px/1.6 ui-monospace,monospace;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}.request-json code{font:inherit}.request-json:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style><header><strong>Poster</strong><small>Интерактивный макет · тестовые данные</small></header>
+<main><small>Сериалы / За рулём / Эпизод 1</small><h1>План 1 · Перед стартом</h1>
+<nav aria-label="Разделы плана"><button data-target="spec">Постановка</button><button data-target="frames">Кадры и материалы</button><button data-target="check">Проверка запроса</button><button data-target="takes">Дубли</button><button data-target="lab">Сравнение моделей</button></nav>
+<section id="spec" class="grid"><article><h2>Постановка</h2><label>Действие<textarea id="action">Героиня тянется за ремнём правой рукой и защёлкивает замок.</textarea></label><label>Камера<input value="Средний план с пассажирского места"></label><button class="primary" id="save">Сохранить черновик</button></article><aside><h2>Непрерывность</h2><dl><div><dt>До плана</dt><dd>Ремень у правого плеча</dd></div><div><dt>После плана</dt><dd>Ремень застёгнут</dd></div><div><dt>Длительность</dt><dd>10 секунд</dd></div><div><dt>Звук</dt><dd>Щелчок замка, без реплики</dd></div></dl><p id="revision">Редакция 2</p></aside></section>
+<section id="frames" class="grid" hidden><article><h2>Стартовый кадр</h2><img class="frame" src="poster-shot-prototype-frame.webp" alt="Кадр постановки в автомобиле"></article><aside><h2>Материал сериала</h2><label>Версия референса<select id="reference"><option>Утверждённая · версия 2</option><option>Черновик · версия 3</option><option>Файл отсутствует</option></select></label><p>Роль — лицо и положение героини. Источник — галерея текущего сериала.</p><p id="frameStatus">Права подтверждены владельцем.</p></aside></section>
+<section id="check" class="grid" hidden><article><h2>Запрос видео</h2><pre class="request-json" tabindex="0" aria-label="JSON запроса видео"><code>{
+  "model": "magi-2",
+  "prompt": "Один непрерывный план. Героиня тянется за ремнём правой рукой и защёлкивает замок. Камера неподвижна на пассажирском месте, средний план. Сохранить лицо героини, одежду и геометрию салона из Image 1. В начале ремень у правого плеча, в конце застёгнут. В момент застёгивания слышен один щелчок замка. Без реплик.",
+  "duration": 10,
+  "aspect_ratio": "9:16",
+  "resolution": "1080p",
+  "reference_image_urls": [
+    "https://media.invalid/opening-frame"
+  ]
+}</code></pre><p>Первое изображение закреплено за стартовым кадром.</p></article><aside><h2>Проверки перед отправкой</h2><p id="preflight"></p><a id="approvalLink" href="poster-shot-approval-prototype.html">Открыть согласование бюджета</a></aside></section>
+<section id="takes" class="grid" hidden><article><h2>Видео дубля</h2><label>Дубль<select id="take"><option>Дубль 1 · на проверке</option><option>Дубль 2 · ожидает видео</option></select></label><video controls preload="metadata" src="../../tests/Fixtures/shot.mp4" aria-label="Тестовый дубль длительностью одна секунда"></video><p id="videoState"></p></article><aside><h2>Оценка дубля</h2><p>0–300 мс · дефект движения руки</p><label>Решение<select id="decision"><option>Частично принять</option><option>Принять полностью</option><option>Отклонить</option></select></label><p id="span"></p><button class="primary" id="accept">Сохранить оценку</button><button id="export" hidden>Сохранить фрагмент</button></aside></section>
+<section id="lab" hidden><article><h2>Сравнение на одной сцене</h2><label>Сцена<select id="scene"><option>Ремень · средний план</option><option>Диалог · профиль</option></select></label><div class="scroll"><table><thead><tr><th>Подготовка</th><th>Повторы</th><th>Пригодно</th><th>Стоимость видео</th></tr></thead><tbody><tr><td>Модель A · первый кадр</td><td>3</td><td>17 с</td><td>2,04 USD</td></tr><tr><td>Модель B · первый кадр</td><td>3</td><td>19 с</td><td>Нет одной квитанции</td></tr></tbody></table></div><p id="labState"></p></article></section>
+<p role="status" aria-live="polite" id="notice"></p></main>
+<script>
+const byId=id=>document.getElementById(id);
+const views=['spec','frames','check','takes','lab'];
+function openView(id){for(const view of views)byId(view).hidden=view!==id;for(const button of document.querySelectorAll('nav button')){if(button.dataset.target===id)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current')}byId('notice').textContent='';}
+for(const button of document.querySelectorAll('nav button'))button.onclick=()=>{history.replaceState(null,'','#'+button.dataset.target);openView(button.dataset.target)};
+let version=2;
+byId('save').onclick=()=>{if(!byId('action').value.trim()){byId('notice').textContent='Укажите действие плана.';return}byId('revision').textContent='Редакция '+(++version);byId('notice').textContent='Черновик сохранён в макете.'};
+function frame(){const index=byId('reference').selectedIndex;document.querySelector('.frame').hidden=index===2;byId('frameStatus').textContent=['Права подтверждены владельцем.','Версия ожидает утверждения.','Загрузите исходный файл.'][index];byId('preflight').textContent=['Материал закреплён. Оценка одной попытки — 0,68 USD.','Утвердите выбранную версию кадра.','Проверка остановлена. Файл недоступен.'][index];byId('approvalLink').hidden=index!==0}
+function take(){const absent=byId('take').selectedIndex===1;document.querySelector('video').hidden=absent;byId('videoState').textContent=absent?'Видео ещё не получено.':'';byId('accept').disabled=byId('decision').disabled=absent;byId('export').hidden=true;byId('span').textContent=byId('decision').selectedIndex===0?'Пригодный интервал 300–1000 мс.':''}
+byId('accept').onclick=()=>{byId('notice').textContent='Решение владельца записано в макете.';byId('export').hidden=byId('decision').selectedIndex!==0};
+byId('export').onclick=()=>{byId('notice').textContent='Сохранён фрагмент 300–1000 мс. Исходник доступен в истории.'};
+byId('scene').onchange=()=>{const empty=byId('scene').selectedIndex===1;document.querySelector('table').hidden=empty;byId('labState').textContent=empty?'Для этой сцены ещё нет повторов.':'Данные примера: два способа подготовки по три повтора.'};
+byId('take').onchange=byId('decision').onchange=take;byId('reference').onchange=frame;
+function openLinkedView(){const id=location.hash.slice(1);openView(views.includes(id)?id:'spec')}
+frame();take();byId('scene').onchange();openLinkedView();window.addEventListener('hashchange',openLinkedView);
+</script></html>

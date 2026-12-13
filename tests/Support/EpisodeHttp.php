@@ -13,11 +13,19 @@ use App\Models\Scene;
 use App\Models\Shot;
 use App\Models\User;
 
-/** @return array{episode: Episode, revision: EpisodeRevision, scene: Scene, shot: Shot, user: User, params: array{series: int, episode: int, revision: int, scene: int, shot: int}} */
-function episodeHttpFixture(bool $approved = true): array
+/**
+ * @param array<string, mixed> $specification
+ * @return array{episode: Episode, revision: EpisodeRevision, scene: Scene, shot: Shot, user: User, params: array{series: int, episode: int, revision: int, scene: int, shot: int}}
+ */
+function episodeHttpFixture(bool $approved = true, array $specification = []): array
 {
     $fixture = storyFixture();
     $episode = $fixture['episode'];
+
+    if ($specification !== []) {
+        $series = $episode->series()->firstOrFail();
+        $series->update(['specification' => array_replace($series->specification, $specification)]);
+    }
     $user = serialOperator();
     $revision = app(SaveEpisodeScriptAction::class)->run($episode, SaveEpisodeScriptData::validateAndCreate([
         'script' => storyScriptPayload($fixture['character']), 'lock_version' => $episode->lock_version,

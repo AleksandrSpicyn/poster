@@ -30,6 +30,8 @@ class GenerationOperationResource extends JsonResource
             'retrying_download' => $this->stage === GenerationOperationStage::DOWNLOAD
                 && in_array($this->status, [GenerationOperationStatus::PLANNED, GenerationOperationStatus::RUNNING], true)
                 && isset($this->result_snapshot['retry_requested_at']),
+            'budget_approval' => $this->stage === GenerationOperationStage::VIDEO && data_get($this->request_snapshot, 'video.provider') === VideoProvider::LOOPLING->value,
+            'approval_used' => data_get($this->result_snapshot, 'submit_approval.consumed_at') !== null,
             'approved_frame_media_id' => isset($this->result_snapshot['frame_approved_at']) ? ($this->result_snapshot['approved_frame_id'] ?? $this->result_snapshot['image_media_id'] ?? null) : null,
             'rejected_inputs' => $this->stage === GenerationOperationStage::VIDEO && $this->error_code !== null
                 && ($this->provider->value ?? data_get($this->request_snapshot, 'video.provider')) === VideoProvider::SEEDANCE->value

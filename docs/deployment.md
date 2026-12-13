@@ -258,3 +258,11 @@ CLI 0.169.0 использует встроенную модель `gpt-image-2`
 Документация OpenAI: [изображения](https://learn.chatgpt.com/docs/image-generation),
 [вход](https://learn.chatgpt.com/docs/auth),
 [сохранение авторизации](https://learn.chatgpt.com/docs/auth/ci-cd-auth).
+
+## Quality First и производственный MCP
+
+Маршрут `POST /mcp/production` принимает запросы по HTTPS. Для просмотра задайте в серверном окружении `POSTER_MCP_READ_PROJECT_ID` и `POSTER_MCP_READ_TOKEN_SHA256`. Второе значение — SHA-256 случайного bearer-токена. Сам токен хранится у клиента. После изменения конфигурации обновите кеш Laravel. При стандартной настройке `tools/list` возвращает 15 инструментов чтения и предварительной проверки.
+
+Для бесплатной проверки одного плана последовательно вызовите `poster_get_shot`, `poster_resolve_references`, `poster_compile_request`, `poster_preflight` и `poster_estimate_cost`. Полный JSON доступен также в кабинете. Сохранённое тело отправленного запроса доступно для операций, обработанных новой версией. Для прежних операций кабинет помечает восстановленный JSON.
+
+Права записи выдаются отдельному токену через `POSTER_MCP_TOKEN_SHA256` и флаги `POSTER_MCP_DRAFT_WRITE`, `POSTER_MCP_REVIEW_WRITE` и `POSTER_MCP_GENERATION_SUBMIT`. Последний разрешает предъявить выданное владельцем согласование на конкретный запрос, сумму и срок. Для архивной проверки достаточно токена чтения. Семантическая проверка включается отдельно через `POSTER_MCP_SEMANTIC_REVIEW`.

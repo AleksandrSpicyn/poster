@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tasks\Production;
 
 use App\Classes\Story\EpisodeOutcomeSchema;
+use App\Classes\Story\InspectionFrames;
 use App\Data\Production\EpisodeOutcomeData;
 use App\Models\EpisodeAssembly;
 use App\Models\Scene;
@@ -12,7 +13,6 @@ use App\Models\Shot;
 use App\Repositories\EpisodeAssemblyRepository;
 use Illuminate\Container\Attributes\Config;
 use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Ai\Files\Image;
@@ -45,44 +45,9 @@ readonly class InspectEpisodeOutcome
         File::makeDirectory($workspace, 0700, true);
 
         try {
-            $count = max(2, min(10, $this->frameCount));
-            $frames = [];
-            $sampleTimes = [];
-
-            for ($index = 0; $index < $count; $index++) {
-                $timeMs = (int) round(max(0, $duration - 100) * $index / ($count - 1));
-                $sampleTimes[] = $timeMs;
-                $time = number_format($timeMs / 1000, 3, '.', '');
-                $path = $workspace . '/frame-' . $index . '.jpg';
-                $result = Process::timeout(30)->run([
-                    'ffmpeg',
-                    '-v',
-                    'error',
-                    '-nostdin',
-                    '-y',
-                    '-protocol_whitelist',
-                    'file,pipe',
-                    '-ss',
-                    $time,
-                    '-i',
-                    $media->getPath(),
-                    '-frames:v',
-                    '1',
-                    '-vf',
-                    'scale=384:-2',
-                    '-threads',
-                    '1',
-                    '-q:v',
-                    '3',
-                    $path,
-                ]);
-
-                if (! $result->successful() || ! File::isFile($path) || @getimagesize($path) === false) {
-                    throw new RuntimeException('A montage frame could not be prepared for story inspection.');
-                }
-
-                $frames[] = Image::fromPath($path)->as('Frame ' . ($index + 1) . ' at ' . $time . ' seconds');
-            }
+            $samples = InspectionFrames::sample($media->getPath(), $duration, $workspace, $this->frameCount);
+            $sampleTimes = array_keys($samples);
+            $frames = array_values($samples);
 
             $this->assemblies->forStoryInspection($assembly);
             $revision = $assembly->episodeRevision;

@@ -63,7 +63,7 @@ final readonly class ProductionBudget
             $child = $this->budgets->createReservation($project, $run, $shotKey, [
                 'seconds' => $duration,
                 'shot_id' => $shot,
-                'video' => [...$quote->video, 'duration' => $duration],
+                'video' => $quote->shotVideos[$shot],
             ], $revision->id);
             $this->credits->assign($owner, $id, $child, $shot, $duration);
         }

@@ -62,6 +62,7 @@ final readonly class Loopling extends AsyncVideoGenerator
                 default => 0,
             },
             requiresAudio: ! $seedance,
+            maxReferenceVideoSeconds: $seedance ? ($standard ? 15 : 30) : 0,
         );
     }
 
@@ -92,6 +93,15 @@ final readonly class Loopling extends AsyncVideoGenerator
     }
 
     public function generate(VideoGenerationRequestData $request): string
+    {
+        $payload = $this->payload($request);
+        $key = $request->submissionKey ?? throw new InvalidArgumentException('Для Loopling требуется ключ попытки генерации.');
+
+        return $this->submit(fn(): Response => $this->client()->withHeaders(['Idempotency-Key' => $key])->post('video/generations', $payload)->throw(), 'id');
+    }
+
+    /** @return array<string, mixed> */
+    public function payload(VideoGenerationRequestData $request): array
     {
         $this->capabilities($request->model)->assertSupports($request);
         $magi = $request->model === VideoModel::LOOPLING_MAGI->value;
@@ -139,9 +149,7 @@ final readonly class Loopling extends AsyncVideoGenerator
             $payload[$field] = $value;
         }
 
-        $key = $request->submissionKey ?? throw new InvalidArgumentException('Для Loopling требуется ключ попытки генерации.');
-
-        return $this->submit(fn(): Response => $this->client()->withHeaders(['Idempotency-Key' => $key])->post('video/generations', $payload)->throw(), 'id');
+        return $payload;
     }
 
     protected function poll(string $id): ?VideoResultData

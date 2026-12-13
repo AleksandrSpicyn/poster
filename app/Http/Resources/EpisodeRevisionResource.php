@@ -25,6 +25,8 @@ class EpisodeRevisionResource extends JsonResource
             'base_continuity_version' => $this->base_continuity_version,
             'context_hash' => $this->context_hash,
             'context' => [
+                'video_model' => data_get($this->context_snapshot, 'specification.video_model'),
+                'video_resolution' => data_get($this->context_snapshot, 'specification.video_resolution'),
                 'specification_version' => $this->context_snapshot['specification_version'] ?? null,
                 'confirmed_events' => data_get($this->context_snapshot, 'continuity.confirmed_events'),
                 'character_state' => data_get($this->context_snapshot, 'continuity.character_state'),

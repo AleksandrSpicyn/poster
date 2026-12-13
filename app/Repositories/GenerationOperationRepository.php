@@ -20,6 +20,14 @@ use Illuminate\Support\Str;
 /** @extends EloquentRepository<GenerationOperation> */
 readonly class GenerationOperationRepository extends EloquentRepository
 {
+    public function videoOperationForPreview(Prompt $take): ?GenerationOperation
+    {
+        return $take->generationOperations()
+            ->where('stage', GenerationOperationStage::VIDEO)
+            ->latest('id')
+            ->first(['request_snapshot', 'result_snapshot']);
+    }
+
     protected function model(): string
     {
         return GenerationOperation::class;
@@ -161,6 +169,17 @@ readonly class GenerationOperationRepository extends EloquentRepository
     public function lockDownloadForPrompt(Prompt $prompt): GenerationOperation
     {
         return $prompt->generationOperations()->where('stage', GenerationOperationStage::DOWNLOAD)->lockForUpdate()->firstOrFail();
+    }
+
+    public function forShotProject(int $id, int $shotId, int $projectId): ?GenerationOperation
+    {
+        return GenerationOperation::query()->whereRelation('prompt', 'shot_id', $shotId)
+            ->whereRelation('prompt', 'project_id', $projectId)->find($id);
+    }
+
+    public function receiptBelongsToAnother(int $operationId, VideoProvider $provider, string $externalId): bool
+    {
+        return GenerationOperation::query()->where('provider', $provider)->where('external_id', $externalId)->whereKeyNot($operationId)->exists();
     }
 
     public function forResolution(int $id): GenerationOperation

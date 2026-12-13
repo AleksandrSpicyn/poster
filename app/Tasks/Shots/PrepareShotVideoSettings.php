@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
-use App\Classes\Generators\VideoGenerator\Seedance\Enums\Resolution;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\Shots\ShotVideoSettingsData;
 use App\Data\VideoGenerationRequestData;
@@ -12,6 +11,7 @@ use App\Enums\SeriesAudioMode;
 use App\Enums\VideoInputMode;
 use App\Enums\VideoModel;
 use App\Enums\VideoProvider;
+use App\Enums\VideoResolution;
 use App\Models\Shot;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -27,7 +27,9 @@ readonly class PrepareShotVideoSettings
         $revision = $scene->episodeRevision ?? throw new RuntimeException('Shot screenplay is missing.');
         $episode = $revision->episode ?? throw new RuntimeException('Shot episode is missing.');
         $series = $episode->series ?? throw new RuntimeException('Shot series is missing.');
-        $model = VideoModel::fromSpecification($series->specification);
+        $specification = $revision->effectiveSpecification($series->specification ?? []);
+        $direction = $shot->direction();
+        $model = $direction->video_model ?? VideoModel::fromSpecification($specification);
         $provider = $this->generators->primary($model);
         $capabilities = $this->generators->seriesCapabilities($model);
         $duration = intdiv($shot->duration_ms, 1000);
@@ -37,7 +39,7 @@ readonly class PrepareShotVideoSettings
         }
 
         $hasDialogue = $shot->dialogue !== [];
-        $audioModeValue = data_get($revision->context_snapshot, 'specification.audio_mode', $series->specification['audio_mode'] ?? SeriesAudioMode::NATIVE->value);
+        $audioModeValue = $specification['audio_mode'] ?? SeriesAudioMode::NATIVE->value;
         $audioMode = is_string($audioModeValue) ? SeriesAudioMode::tryFrom($audioModeValue) : null;
 
         if ($audioMode === null) {
@@ -50,11 +52,11 @@ readonly class PrepareShotVideoSettings
 
         $generateAudio = $audioMode === SeriesAudioMode::NATIVE && $capabilities->supportsAudioGeneration;
 
-        if ($hasDialogue && ! $capabilities->supportsAudioGeneration) {
+        if ($hasDialogue && ! $capabilities->supportsAudioGeneration && $direction?->dialogue_track_asset_id === null) {
             throw ValidationException::withMessages(['dialogue' => 'This video model cannot generate dialogue. Select a model with native audio.']);
         }
 
-        $resolution = Resolution::fromSpecification($series->specification)->value ?? $capabilities->defaultResolution;
+        $resolution = ($direction->video_resolution ?? VideoResolution::fromSpecification($specification))->value ?? $capabilities->defaultResolution;
 
         $usesFirstFrame = in_array(VideoInputMode::FIRST_FRAME, $capabilities->modes, true);
 

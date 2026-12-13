@@ -75,7 +75,7 @@ class EpisodeAssembly extends Model implements HasMedia
         'accepted_at' => 'datetime',
     ];
 
-    /** @return list<array{shot_id: int, prompt_id: int, trim_start_ms: int, trim_end_ms: int}> */
+    /** @return list<array{shot_id: int, prompt_id: int, trim_start_ms: int, trim_end_ms: int, dialogue_offset_ms?: int}> */
     public function selection(): array
     {
         $shots = $this->manifest['shots'] ?? null;
@@ -94,6 +94,7 @@ class EpisodeAssembly extends Model implements HasMedia
                     'prompt_id' => $shot['prompt_id'],
                     'trim_start_ms' => $shot['trim_start_ms'],
                     'trim_end_ms' => $shot['trim_end_ms'],
+                    ...(is_int($shot['dialogue_offset_ms'] ?? null) ? ['dialogue_offset_ms' => $shot['dialogue_offset_ms']] : []),
                 ];
             }
         }

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Http\Resources;
 
-use App\Classes\Generators\VideoGenerator\Seedance\Enums\Resolution;
 use App\Data\ProjectData;
 use App\Data\Projects\ProjectFormData;
 use App\Enums\ContentAudience;
@@ -14,6 +13,7 @@ use App\Enums\ProjectContentMode;
 use App\Enums\SeriesAudioMode;
 use App\Enums\SeriesOutputMode;
 use App\Enums\VideoModel;
+use App\Enums\VideoResolution;
 use App\Models\Project;
 use Inertia\Response;
 
@@ -36,7 +36,7 @@ final class ProjectFormResponse
             'audiences' => ContentAudience::labels(),
             'videoModels' => VideoModel::labels(),
             'videoResolutions' => collect(VideoModel::cases())->mapWithKeys(static fn(VideoModel $model): array => [
-                $model->value => array_column(array_filter(Resolution::cases(), $model->supports(...)), 'value'),
+                $model->value => array_column(array_filter(VideoResolution::cases(), $model->supports(...)), 'value'),
             ])->all(),
             'audioModes' => SeriesAudioMode::labels(),
             'outputModes' => SeriesOutputMode::labels(),

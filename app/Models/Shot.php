@@ -16,6 +16,7 @@ use Illuminate\Support\Carbon;
 
 /**
  * @property int $id
+ * @property int|null $origin_shot_id
  * @property int $scene_id
  * @property int $position
  * @property int $duration_ms
@@ -30,6 +31,7 @@ use Illuminate\Support\Carbon;
  * @property array<string, mixed> $source_anchor
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
+ * @property-read int|null $prompts_count
  * @property-read Scene|null $scene
  * @property-read Collection<int, Prompt> $prompts
  * @property-read Prompt|null $sourcePrompt
@@ -61,6 +63,7 @@ class Shot extends Model
     ];
 
     protected $casts = [
+        'origin_shot_id' => 'integer',
         'position' => 'integer',
         'duration_ms' => 'integer',
         'camera' => 'array',

@@ -10,6 +10,8 @@ interface EpisodeMedia {
 }
 interface GenerationOperation {
     stage_label: string;
+    budget_approval?: boolean;
+    approval_used?: boolean;
     approved_frame_media_id?: number | null;
     can_retry_download: boolean;
     retrying_download: boolean;
@@ -46,7 +48,11 @@ export interface ShotSummary {
     position: number;
     duration_ms: number;
     action: string;
-    camera?: { description?: string };
+    camera?: {
+        description?: string;
+        direction?: { cues?: ShotCue[]; video_model?: string | null; video_resolution?: string | null; last_frame_asset_id?: number | null };
+    };
+    dialogue?: { text: string }[] | null;
     transition_mode: string;
     source_prompt_id: number | null;
     source_assembly_id: number | null;
@@ -69,6 +75,8 @@ export interface EpisodeRevisionSummary {
     source_assembly_id: number | null;
     base_continuity_version: number;
     context: {
+        video_model?: string | null;
+        video_resolution?: string | null;
         specification_version: number | null;
         confirmed_events: string | null;
         character_state: string | null;
@@ -85,7 +93,7 @@ export interface EpisodeAssemblySummary {
     status: string;
     lock_version: number;
     duration_ms: number | null;
-    selection?: { shot_id?: number; prompt_id?: number; trim_start_ms?: number; trim_end_ms?: number }[];
+    selection?: { shot_id?: number; prompt_id?: number; trim_start_ms?: number; trim_end_ms?: number; dialogue_offset_ms?: number }[];
     error_message: string | null;
     continuity_snapshot: { confirmed_events?: string; character_state?: string; open_threads?: string; scene_closed?: boolean };
     media: EpisodeMedia[];
@@ -128,6 +136,9 @@ export interface ShotCue {
     asset_id?: number | null;
 }
 interface ShotDirection {
+    intermediate_frame?: { media_id: number; time_ms: number } | null;
+    dramatic_purpose?: string | null;
+    constraints?: string | null;
     notes?: string | null;
     visible_character_ids: number[] | null;
     reference_ids: number[];
@@ -138,6 +149,7 @@ interface ShotDirection {
     cues: ShotCue[];
 }
 export interface ScreenplayShot {
+    previous_shot_id?: number | null;
     direction?: ShotDirection | null;
     title?: string | null;
     plan_type?: string | null;

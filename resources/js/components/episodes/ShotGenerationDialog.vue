@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogDescription, DialogFooter, DialogTrigger } from '@/components/ui/dialog';
 import { useFormApi } from '@/lib/api/useFormApi';
 import { activeTake, keepShotLocation } from '@/lib/shotTakes';
-import type { ShotSummary, EpisodeRouteParams, ContinuationSource } from '@/types/episodes';
+import type { ShotSummary, EpisodeRouteParams, ContinuationSource, EpisodeWorkspaceProps } from '@/types/episodes';
 import type { SeriesSummary } from '@/types/series';
 const props = defineProps<{
     shot: ShotSummary;
@@ -19,8 +19,24 @@ const props = defineProps<{
     projectEnabled: boolean;
     secondary: boolean;
 }>();
-const page = usePage<{ series: SeriesSummary; defaultLooplingModel?: string | null; looplingRates: Record<string, Record<string, number[]>> }>();
-const model = computed(() => page.props.series.specification.video_model ?? page.props.defaultLooplingModel ?? '');
+const page = usePage<{
+    episode: EpisodeWorkspaceProps['episode'];
+    series: SeriesSummary;
+    looplingLimits: Record<string, { default_resolution: string; max_reference_video_seconds: number }>;
+    defaultLooplingModel?: string | null;
+    looplingRates: Record<string, Record<string, number[]>>;
+}>();
+const pinned = computed(() =>
+    page.props.episode.current_revision?.id === props.params.revision ? page.props.episode.current_revision.context : undefined,
+);
+const model = computed(
+    () =>
+        props.shot.camera?.direction?.video_model ??
+        pinned.value?.video_model ??
+        page.props.series.specification.video_model ??
+        page.props.defaultLooplingModel ??
+        '',
+);
 const animatics = computed(() => (page.props.series.assets ?? []).filter((asset) => asset.kind === 'insert' && asset.extension === 'mp4'));
 const submit = useFormApi();
 const open = ref(false);
@@ -31,7 +47,16 @@ const form = useForm({
     request_key: props.requestKey + '-' + props.shot.id,
 });
 const selectedAnimatic = computed(() => animatics.value.find((asset) => asset.id === form.animatic_id));
-const resolution = computed(() => page.props.series.specification.video_resolution ?? (model.value === 'magi-2' ? '1080p' : '480p'));
+const limits = computed(() => page.props.looplingLimits[model.value]);
+const maxAnimaticSeconds = computed(() => (props.shot.camera?.direction?.last_frame_asset_id ? 0 : (limits.value?.max_reference_video_seconds ?? 0)));
+const resolution = computed(
+    () =>
+        props.shot.camera?.direction?.video_resolution ??
+        pinned.value?.video_resolution ??
+        page.props.series.specification.video_resolution ??
+        limits.value?.default_resolution ??
+        '',
+);
 const estimate = computed(() => {
     const rates = page.props.looplingRates?.[model.value]?.[resolution.value];
     if (!rates) return '';
@@ -41,7 +66,7 @@ const estimate = computed(() => {
     if (!form.animatic_id) return price(seconds, rates[0]);
     const duration = selectedAnimatic.value?.duration_ms;
     const floor = Math.ceil((seconds * 2) / 3);
-    if (!duration) return price(seconds + floor, rates[1]) + ' – ' + price(seconds + 30, rates[1]);
+    if (!duration) return price(seconds + floor, rates[1]) + ' – ' + price(seconds + maxAnimaticSeconds.value, rates[1]);
     return price(seconds + Math.max(floor, Math.ceil(duration / 1000)), rates[1]);
 });
 const reason = computed(() => {
@@ -106,18 +131,27 @@ function generate() {
                             <option v-for="source in sourceOptions" :key="source.id" :value="source.id">{{ source.label }}</option>
                         </select>
                     </label>
-                    <label v-if="model === 'seedance-2.5-flash'" class="grid gap-2 text-sm">
+                    <label v-if="maxAnimaticSeconds > 0" class="grid gap-2 text-sm">
                         Аниматик Blender
                         <select v-model="form.animatic_id" class="list-select" :disabled="form.processing">
                             <option :value="null">Без аниматика</option>
-                            <option v-for="asset in animatics" :key="asset.id" :value="asset.id">{{ asset.label }}</option>
+                            <option
+                                v-for="asset in animatics"
+                                :key="asset.id"
+                                :value="asset.id"
+                                :disabled="asset.duration_ms != null && (asset.duration_ms < 2000 || asset.duration_ms > maxAnimaticSeconds * 1000)"
+                            >
+                                {{ asset.label }}
+                            </option>
                         </select>
+                        <span class="text-muted-foreground text-xs">MP4 от 2 до {{ maxAnimaticSeconds }} с</span>
                         <span v-if="!animatics.length" class="text-muted-foreground text-xs"
                             >Для подсказки движения загрузите MP4 как готовую вставку в материалы сериала.</span
                         >
                     </label>
                     <p v-if="model === 'magi-2'" class="text-muted-foreground text-sm">
-                        MAGI-2 использует кадр как визуальный ориентир. Начало ролика может отличаться. Для аниматика выберите Seedance 2.5 Flash.
+                        MAGI-2 использует кадр как визуальный ориентир. Начало ролика может отличаться. Для аниматика выберите модель с поддержкой
+                        видеореференса.
                     </p>
                     <p v-if="estimate" class="text-muted-foreground text-sm">
                         {{ shot.duration_ms / 1000 }} с · {{ resolution

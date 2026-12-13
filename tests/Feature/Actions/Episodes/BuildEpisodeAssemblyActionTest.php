@@ -200,3 +200,58 @@ test('останавливает монтаж кадра с репликой б�
     expect($assembly->refresh()->status)->toBe(AssemblyStatus::FAILED);
     expect($assembly->getFirstMedia(EpisodeAssembly::VIDEO))->toBeNull();
 })->with([false, true]);
+
+test('закреплённая реплика заменяет исходный звук после обрезки дубля', function (int $offset): void {
+    $disk = Storage::fake('local');
+    Queue::fake([BuildEpisodeAssemblyJob::class]);
+    ['revision' => $revision, 'prompt' => $take, 'media' => $media] = assemblyFixture();
+    $shot = $take->shot()->firstOrFail();
+    $series = $revision->episode()->firstOrFail()->series()->firstOrFail();
+    $input = $disk->path('source-with-tone.mp4');
+    Process::run(['ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', $media->getPath(),
+        '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-map', '0:v:0', '-map', '1:a:0',
+        '-c:v', 'copy', '-c:a', 'aac', $input])->throw();
+    $media->delete();
+    $take->addMedia($input)->toMediaCollection('shot-video', 'local');
+    $recording = $disk->path('approved.wav');
+    Process::run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=1000:duration=0.5',
+        '-f', 'lavfi', '-i', 'sine=frequency=2000:duration=0.5', '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1',
+        '-ar', '8000', $recording])->throw();
+    $voice = File::get($recording);
+    $checksum = hash('sha256', $voice);
+    $track = $series->addMediaFromString($voice)->usingFileName('voice.wav')
+        ->withCustomProperties(['kind' => 'sound', 'checksum' => $checksum])->toMediaCollection(Series::ASSETS);
+    $direction = ['dialogue_track_asset_id' => $track->id];
+    $shot->update(['camera' => $offset < 0 ? [] : [...$shot->camera, 'direction' => $direction]]);
+    $take->update(['input_snapshot' => [...($take->input_snapshot ?? []), 'direction' => $direction,
+        'series_assets' => [$track->id => ['kind' => 'sound', 'checksum' => $checksum]],
+        'dialogue_track' => ['media_id' => $track->id, 'duration_ms' => 1000, 'sha256' => $checksum]]]);
+
+    $assembly = app(RequestEpisodeAssemblyAction::class)->run($revision, new AssemblyManifestData([new AssemblyShotData($take->id, 200, 900, $offset)]));
+    app(BuildEpisodeAssemblyAction::class)->run($assembly);
+
+    $path = $assembly->refresh()->getFirstMedia(EpisodeAssembly::VIDEO)?->getPath();
+    expect($assembly->status)->toBe(AssemblyStatus::READY)
+        ->and(data_get($assembly->manifest, 'shots.0.replace_source_audio'))->toBeTrue();
+    expect(data_get($assembly->selection(), '0.dialogue_offset_ms', 0))->toBe($offset);
+
+    if ($offset > 0) {
+        $leading = Process::run(['ffmpeg', '-v', 'error', '-i', $path, '-t', '0.05', '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', '-'])->throw();
+        expect(trim($leading->output(), "\0"))->toBe('');
+    }
+    $decoded = Process::run(['ffmpeg', '-v', 'error', '-ss', '0.17', '-i', $path,
+        '-t', '0.08', '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', '-'])->throw();
+    /** @var list<int> $samples */
+    $samples = array_values(unpack('v*', $decoded->output()) ?: []);
+    $crossings = 0;
+
+    foreach ($samples as $index => $sample) {
+        if ($index > 0 && $sample >= 32768 && $samples[$index - 1] < 32768) {
+            $crossings++;
+        }
+    }
+
+    // После сдвига −200 мс в этом окне слышна вторая половина записи (2000 Гц).
+    $expected = $offset < 0 ? 160 : 80;
+    expect(abs($crossings - $expected))->toBeLessThan(5);
+})->with([0, 350, -200]);

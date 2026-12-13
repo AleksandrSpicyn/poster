@@ -22,10 +22,12 @@ use App\Support\Integrations\Payload;
 use App\Tasks\Shots\AssertShotGenerationContext;
 use App\Tasks\Shots\BuildShotVideoRequest;
 use App\Tasks\Shots\ClaimGenerationOperation;
+use App\Tasks\Shots\CompileShotPreview;
 use App\Tasks\Shots\DownloadShotVideo;
 use App\Tasks\Shots\RenderShotImage;
 use App\Tasks\Shots\UpdateGenerationOperation;
 use DomainException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use RuntimeException;
@@ -35,6 +37,7 @@ readonly class SubmitShotGenerationAction
 {
     public function __construct(
         private ClaimGenerationOperation $claim,
+        private CompileShotPreview $compiler,
         private AssertShotGenerationContext $context,
         private RenderShotImage $image,
         private BuildShotVideoRequest $request,
@@ -75,8 +78,12 @@ readonly class SubmitShotGenerationAction
                     $generator = $this->generators->make($provider);
                     $model = Payload::string(is_array($configuration) ? ($configuration['model'] ?? null) : null, 'model');
                     $capabilities = $generator->capabilities($model);
-                    $request = $this->request->run($operation, $capabilities);
+                    $prepared = $this->request->run($operation, $capabilities);
+                    $request = $prepared->request;
                     $capabilities->assertSupports($request);
+
+                    $payload = $this->compiler->run($operation->request_snapshot, $request);
+                    $receipt = $operation->result_snapshot ?? [];
 
                     if ($generator instanceof Loopling) {
                         if (! $isReplay) {
@@ -89,7 +96,20 @@ readonly class SubmitShotGenerationAction
                             $generator->verifyRate($request, $rate);
                         }
 
-                        $receipt = $operation->result_snapshot ?? [];
+                        $grant = $receipt['submit_approval'] ?? null;
+
+                        if (is_array($grant) && (($grant['expires_at'] ?? 0) <= now()->timestamp
+                            || ($grant['payload_hash'] ?? null) !== Snapshot::hash($payload))) {
+                            if ($isReplay) {
+                                throw new VideoGenerationUncertainException('Согласование истекло или запрос изменился. Сверьте результат первоначальной отправки.');
+                            }
+
+                            unset($receipt['submit_approval'], $receipt['frame_approved_at']);
+                            $this->update->run($operation, GenerationOperationStatus::FRAME_REVIEW, ['result_snapshot' => $receipt, 'error_code' => 'frame_approval_stale']);
+
+                            return;
+                        }
+
                         $binding = Snapshot::hash([
                             'input' => $prompt->input_hash,
                             'frame' => $receipt['approved_frame_sha256'] ?? $receipt['image_media_id'] ?? null,
@@ -97,18 +117,23 @@ readonly class SubmitShotGenerationAction
                             'request' => $request->toArray(),
                         ]);
 
-                        if ($isReplay && ($receipt['loopling_binding'] ?? null) !== $binding) {
+                        if ($isReplay && (($receipt['loopling_binding'] ?? null) !== $binding
+                            || (isset($receipt['submission_audio_inputs']) && (! is_array($receipt['submission_audio_inputs']) || Snapshot::hash($receipt['submission_audio_inputs']) !== Snapshot::hash($prepared->audioInputs)))
+                            || (isset($receipt['opening_frame_sha256']) && $receipt['opening_frame_sha256'] !== $prepared->openingSha256)
+                            || (isset($receipt['submission_payload']) && (! is_array($receipt['submission_payload']) || Snapshot::hash($receipt['submission_payload']) !== Snapshot::hash($payload))))) {
                             throw new VideoGenerationUncertainException('Изменились данные первоначальной отправки Loopling.');
                         }
 
                         $attempt = is_int($previous = $receipt['loopling_attempt'] ?? null) ? $previous + 1 : 1;
-                        $this->update->run($operation, GenerationOperationStatus::SUBMITTING, [
-                            'provider' => $provider,
-                            'model' => $model,
-                            'result_snapshot' => [...$receipt, 'loopling_binding' => $binding, 'loopling_attempt' => $attempt, 'input_mode' => $request->mode->value],
-                        ]);
+                        $receipt = [...$receipt, 'loopling_binding' => $binding, 'loopling_attempt' => $attempt, 'input_mode' => $request->mode->value];
                     }
 
+                    $receipt['opening_frame_sha256'] = $prepared->openingSha256;
+                    $receipt['submission_payload'] = $payload;
+                    $receipt['submission_audio_inputs'] = $prepared->audioInputs;
+                    $this->update->run($operation, GenerationOperationStatus::SUBMITTING, [
+                        'provider' => $provider, 'model' => $model, 'result_snapshot' => $receipt,
+                    ]);
                     $submittedId = $generator->generate($request);
                     $submittedProvider = $provider;
                     $submittedModel = $request->model;
@@ -144,6 +169,12 @@ readonly class SubmitShotGenerationAction
                     SubmitShotGenerationJob::dispatch($operation->id)->delay(now()->addSeconds($delay))->afterCommit();
                 }
             } catch (Throwable $exception) {
+                if ($submittedId !== null && $exception instanceof UniqueConstraintViolationException) {
+                    $this->update->run($operation, GenerationOperationStatus::SUBMISSION_UNKNOWN, ['error_code' => 'provider_receipt_conflict', 'next_check_at' => null]);
+
+                    return;
+                }
+
                 if ($submittedId !== null) {
                     $this->update->run($operation, GenerationOperationStatus::SUBMITTED, [
                         'external_id' => $submittedId,
@@ -188,7 +219,7 @@ readonly class SubmitShotGenerationAction
                         $rejected = ReferenceImage::rejectedHashes($request, InputRejection::indexes($summary));
 
                         if ($rejected !== []) {
-                            $attributes['result_snapshot'] = [...($operation->result_snapshot ?? []), 'rejected_image_hashes' => $rejected];
+                            $attributes['result_snapshot'] = [...($receipt ?? $operation->result_snapshot ?? []), 'rejected_image_hashes' => $rejected];
                         }
                     }
                 }

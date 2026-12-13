@@ -29,6 +29,34 @@ readonly class MediaRepository extends EloquentRepository
         return Media::class;
     }
 
+    /** @return Collection<int, Media> */
+    public function seriesCatalog(int $project, int $series, int $after = 0, ?int $id = null, ?int $character = null, ?int $revision = null, ?string $kind = null): Collection
+    {
+        $seriesIds = Series::query()->select('id')->whereKey($series)->where('project_id', $project);
+        $revisions = CharacterRevision::query()->select('id')
+            ->whereHas('character', fn(Builder $query) => $query->whereIn('series_id', $seriesIds))
+            ->when($character !== null, fn(Builder $query) => $query->where('character_id', $character))
+            ->when($revision !== null, fn(Builder $query) => $query->whereKey($revision));
+
+        return Media::query()->where('disk', 'local')->where('id', '>', $after)
+            ->when($id !== null, fn(Builder $query) => $query->whereKey($id))
+            ->where(function (Builder $query) use ($revisions, $seriesIds, $character, $revision, $kind): void {
+                $query->where(function (Builder $query) use ($revisions, $kind): void {
+                    $query->where('model_type', new CharacterRevision()->getMorphClass())->whereIn('model_id', $revisions)
+                        ->whereIn('collection_name', [CharacterRevision::REFERENCES, CharacterRevision::VOICE_SAMPLE])
+                        ->when($kind !== null, fn(Builder $query) => $query->where('custom_properties->view', $kind));
+                });
+
+                if ($character === null && $revision === null) {
+                    $query->orWhere(function (Builder $query) use ($seriesIds, $kind): void {
+                        $query->where('model_type', new Series()->getMorphClass())->whereIn('model_id', $seriesIds)
+                            ->where('collection_name', Series::ASSETS)
+                            ->when($kind !== null, fn(Builder $query) => $query->where('custom_properties->kind', $kind));
+                    });
+                }
+            })->with('model')->orderBy('id')->limit(21)->get();
+    }
+
     /** @return LazyCollection<int, Media> */
     public function publicWorkspaceMedia(): LazyCollection
     {
@@ -47,7 +75,7 @@ readonly class MediaRepository extends EloquentRepository
     {
         return Media::query()->where('model_type', new Series()->getMorphClass())->where('model_id', $seriesId)
             ->where('collection_name', Series::ASSETS)->where('disk', 'local')->whereLike('mime_type', 'image/%')
-            ->whereIn('custom_properties->kind', ['location', 'ensemble', 'prop', 'insert'])->orderBy('id')->get();
+            ->whereIn('custom_properties->kind', ['location', 'ensemble', 'prop', 'wardrobe', 'insert'])->orderBy('id')->get();
     }
 
     public function seasonAsset(int $seriesId, int $id): Media

@@ -55,6 +55,25 @@ test('запуск дубля создаёт долговечный intent до 
     Http::assertNothingSent();
 });
 
+test('подмена утверждённого изображения блокирует создание дубля', function (): void {
+    Storage::fake('local');
+    $context = episodeHttpFixture();
+    $reference = serialReferenceMedia($context['revision']->characterRevisions()->firstOrFail());
+    $reference->setCustomProperty('checksum', hash_file('sha256', $reference->getPath()));
+    $reference->save();
+    file_put_contents($reference->getPath(), 'changed bytes');
+    Bus::fake();
+
+    actingAs($context['user'])
+        ->postJson(route('shots.generate', $context['params']), ['request_key' => 'changed-reference', 'new_take' => false])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('references');
+
+    expect($context['shot']->prompts()->exists())->toBeFalse();
+    Bus::assertNothingDispatched();
+    Http::assertNothingSent();
+});
+
 test('неутверждённый сценарий не создаёт платный дубль', function (): void {
     Storage::fake('local');
     $context = episodeHttpFixture(false);
@@ -75,14 +94,14 @@ test('дубль получает локальную цель и финал то
         'services.seedance.resolution' => '720p',
     ]);
     Storage::fake('local');
-    $context = episodeHttpFixture();
-    serialReferenceMedia($context['revision']->characterRevisions()->firstOrFail());
-    $series = $context['episode']->series()->firstOrFail();
-    $series->update(['specification' => [...$series->specification,
+    $context = episodeHttpFixture(specification: [
         'visual_style' => 'Warm clay animation',
+        'shot_duration_seconds' => 15,
+        'episode_duration_seconds' => 30,
         'narrative_rules' => 'No dialogue or narration.',
         'story_outline' => 'Next season the cat chases a brass bell.',
-    ]]);
+    ]);
+    serialReferenceMedia($context['revision']->characterRevisions()->firstOrFail());
     $context['scene']->update([
         'objective' => 'Shelter the paper boat.',
         'initial_state' => ['description' => 'Water flows toward a paper boat.'],
@@ -111,7 +130,9 @@ test('дубль получает локальную цель и финал то
     expect(data_get($take->input_snapshot, 'video_prompt'))
         ->toContain('Shelter the paper boat.', $shot->action, 'No dialogue or narration.');
     expect(data_get($take->input_snapshot, 'video_prompt'))
-        ->not->toContain('Next season the cat chases a brass bell.');
+        ->not->toContain('Next season the cat chases a brass bell.', 'shot_duration_seconds', 'episode_duration_seconds');
+    expect(data_get($take->input_snapshot, 'image_prompt'))
+        ->not->toContain('shot_duration_seconds', 'episode_duration_seconds');
     expect(str_contains($take->prompt, 'The paper boat reaches the tray.'))->toBe($receivesFinalState);
     Bus::assertDispatched(SubmitShotGenerationJob::class);
     Process::assertNothingRan();

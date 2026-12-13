@@ -1,0 +1,61 @@
+import { csrfHeaders } from './csrf';
+import { readJsonObject } from './json';
+
+export async function shotRequest<T>(url: string, body?: object, signal?: AbortSignal): Promise<T> {
+    const response = await fetch(url, {
+        method: body === undefined ? 'GET' : 'POST',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json', ...(body === undefined ? {} : { ...csrfHeaders(), 'Content-Type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+    });
+    const data = await readJsonObject(response);
+    if (!response.ok || !data) {
+        const messages = data?.errors && typeof data.errors === 'object' ? Object.values(data.errors).flat().join(' ') : '';
+        throw new Error(messages || (typeof data?.message === 'string' ? data.message : 'Не удалось загрузить данные плана.'));
+    }
+    return data as T;
+}
+export const usd = (cents: number) => (cents / 100).toLocaleString('ru-RU', { style: 'currency', currency: 'USD' });
+interface Fact {
+    subject: string;
+    value: string;
+    aspect: string;
+}
+export interface TakeAssessment {
+    version: number;
+    human_version: number | null;
+    decision: string | null;
+    observations: {
+        defects: { kind: string; start_ms: number; end_ms: number; evidence: string }[];
+        usable_intervals: { start_ms: number; end_ms: number }[];
+    } | null;
+}
+export interface ShotWorkspace {
+    state: { before: Fact[]; after: Fact[] };
+    payload: Record<string, unknown> | null;
+    reference_ids: number[];
+    unverified_rights_ids: number[];
+    estimate: { estimated_cents: number } | null;
+    errors: Record<string, string[]>;
+    reviews: Record<number, TakeAssessment>;
+    lab: {
+        source_shot_id: number;
+        revision_number: number;
+        observed_ms: number;
+        preparation_hash: string;
+        preparation_known: boolean;
+        opening_sha256: string | null;
+        reference_count: number;
+        animatic: boolean;
+        model: string | null;
+        resolution: string | null;
+        repetitions: number;
+        unconfirmed_attempts: number;
+        reviewed: number;
+        usable_ms: number;
+        charges: { currency: string; amount_e8: number }[];
+        takes_without_receipt: number;
+        receipts_without_amount: number;
+    }[];
+}

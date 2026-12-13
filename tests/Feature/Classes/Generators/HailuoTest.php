@@ -67,3 +67,25 @@ test('Hailuo отклоняет неподдерживаемое продолж�
 
     Http::assertNothingSent();
 });
+
+test('закрепляет последний кадр только для поддерживаемого разрешения Hailuo', function (): void {
+    Http::fake(['*video_generation*' => Http::response(['task_id' => 'both-frames'])]);
+    $request = new VideoGenerationRequestData(
+        prompt: 'Close the door',
+        duration: 10,
+        model: 'MiniMax-Hailuo-02',
+        firstFrameUrl: 'first',
+        lastFrameUrl: 'last',
+        resolution: '512P',
+        returnLastFrame: false,
+        generateAudio: false,
+    );
+    $adapter = app(Hailuo::class);
+
+    expect(fn() => $adapter->generate($request))->toThrow(InvalidArgumentException::class);
+    Http::assertNothingSent();
+    $request->resolution = '768P';
+
+    expect($adapter->generate($request))->toBe('both-frames');
+    Http::assertSent(fn(Request $sent): bool => $sent['first_frame_image'] === 'first' && $sent['last_frame_image'] === 'last' && $sent['duration'] === 10);
+});

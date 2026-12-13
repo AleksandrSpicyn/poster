@@ -41,6 +41,14 @@ readonly class Seedance extends AsyncVideoGenerator
 
     public function generate(VideoGenerationRequestData $request): string
     {
+        $payload = $this->payload($request);
+
+        return $this->submit(fn(): Response => $this->request()->post('contents/generations/tasks', $payload)->throw(), 'id');
+    }
+
+    /** @return array<string, mixed> */
+    public function payload(VideoGenerationRequestData $request): array
+    {
         $this->capabilities($request->model)->assertSupports($request);
 
         if ($request->mode !== VideoInputMode::REFERENCES && $request->aspectRatio !== 'adaptive') {
@@ -102,7 +110,7 @@ readonly class Seedance extends AsyncVideoGenerator
             $payload['omni_reference_task_type'] = $request->mode === VideoInputMode::EXTEND ? 'extend' : 'reference';
         }
 
-        return $this->submit(fn(): Response => $this->request()->post('contents/generations/tasks', $payload)->throw(), 'id');
+        return $payload;
     }
 
     public function capabilities(?string $model = null): VideoCapabilitiesData

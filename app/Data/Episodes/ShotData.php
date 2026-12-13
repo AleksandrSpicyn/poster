@@ -25,5 +25,6 @@ class ShotData extends Data
         #[Max(255)] public ?string $title = null,
         #[Max(255)] public ?string $plan_type = null,
         public ?ShotDirectionData $direction = null,
+        #[Min(1)] public ?int $previous_shot_id = null,
     ) {}
 }

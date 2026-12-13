@@ -50,7 +50,7 @@ export function useEpisodeMontage(props: EpisodeWorkspaceProps) {
                 original = base.value[index];
             if (!server || !original) continue;
             const fields = { trim_end_ms: 'Конец фрагмента, мс', trim_start_ms: 'Начало фрагмента, мс', prompt_id: 'Дубль' };
-            for (const key of Object.keys(fields) as (keyof Fragment)[]) {
+            for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
                 if (local[key] !== server[key] && (local[key] !== original[key] || server[key] !== original[key]))
                     return { label: fields[key], local: local[key], server: server[key], index };
             }
@@ -157,7 +157,14 @@ export function useEpisodeMontage(props: EpisodeWorkspaceProps) {
                 : 'Не удалось сохранить монтаж. Оставьте вкладку открытой и повторите отправку.';
             return false as const;
         };
-        assemblyForm.transform((data) => ({ ...data, base_assembly_id: latestAssemblyId.value }));
+        assemblyForm.transform((data) => ({
+            ...data,
+            shots: data.shots.map((item) => {
+                const saved = savedAssembly.value?.selection?.find((clip) => clip.prompt_id === item.prompt_id);
+                return saved?.dialogue_offset_ms ? { ...item, dialogue_offset_ms: saved.dialogue_offset_ms } : item;
+            }),
+            base_assembly_id: latestAssemblyId.value,
+        }));
         submitForm(assemblyForm, ['episodes.assemblies.store', { ...params, revision: revision.value.id }], {
             preserveScroll: true,
             preserveState: 'errors',

@@ -11,8 +11,8 @@ use Illuminate\Validation\ValidationException;
 
 final class PinShotAnimatic
 {
-    /** @return array{media_id:int,sha256:string,duration_ms:int} */
-    public function run(Series $series, int $mediaId): array
+    /** @return array{media_id:int,sha256:string,duration_ms:int,rights:string} */
+    public function run(Series $series, int $mediaId, int $maxSeconds): array
     {
         $asset = $series->getMedia(Series::ASSETS)->firstWhere('id', $mediaId);
 
@@ -20,7 +20,13 @@ final class PinShotAnimatic
             throw ValidationException::withMessages(['animatic_id' => 'Выберите MP4 из материалов этого сериала.']);
         }
 
-        $checksum = hash_file('sha256', $asset->getPath());
+        $rights = $asset->getCustomProperty('rights', 'unknown');
+
+        if (! is_string($rights) || $rights === 'restricted') {
+            throw ValidationException::withMessages(['rights' => 'Использование аниматика ограничено.']);
+        }
+
+        $checksum = is_file($asset->getPath()) && is_readable($asset->getPath()) ? hash_file('sha256', $asset->getPath()) : false;
 
         if ($checksum === false || $checksum !== $asset->getCustomProperty('checksum')) {
             throw ValidationException::withMessages(['animatic_id' => 'Файл аниматика изменился.']);
@@ -30,10 +36,10 @@ final class PinShotAnimatic
         $info = json_decode($probe->output(), true);
         $seconds = data_get($info, 'format.duration');
 
-        if (! $probe->successful() || data_get($info, 'streams.0.codec_type') !== 'video' || ! is_numeric($seconds) || (float) $seconds < 2 || (float) $seconds > 30) {
-            throw ValidationException::withMessages(['animatic_id' => 'Нужен MP4 с видеодорожкой длительностью от 2 до 30 секунд.']);
+        if (! $probe->successful() || data_get($info, 'streams.0.codec_type') !== 'video' || ! is_numeric($seconds) || (float) $seconds < 2 || (float) $seconds > $maxSeconds) {
+            throw ValidationException::withMessages(['animatic_id' => "Нужен MP4 с видеодорожкой длительностью от 2 до $maxSeconds секунд."]);
         }
 
-        return ['media_id' => $mediaId, 'sha256' => $checksum, 'duration_ms' => (int) ceil((float) $seconds * 1000)];
+        return ['media_id' => $mediaId, 'rights' => $rights, 'sha256' => $checksum, 'duration_ms' => (int) ceil((float) $seconds * 1000)];
     }
 }

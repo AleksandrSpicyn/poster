@@ -27,6 +27,12 @@ readonly class SeriesRepository extends EloquentRepository
         return Series::class;
     }
 
+    /** @return Collection<int, Series> */
+    public function catalogForProject(int $projectId, int $after): Collection
+    {
+        return Series::query()->where('project_id', $projectId)->where('id', '>', $after)->withCount('episodes')->orderBy('id')->limit(21)->get();
+    }
+
     /** @return LengthAwarePaginator<int, Series> */
     public function paginate(User $owner, GetSeriesListData $data): LengthAwarePaginator
     {

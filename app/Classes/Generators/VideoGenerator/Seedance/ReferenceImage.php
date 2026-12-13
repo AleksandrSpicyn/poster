@@ -17,7 +17,7 @@ final class ReferenceImage
      */
     public static function rejectedHashes(VideoGenerationRequestData $request, array $indexes): array
     {
-        $images = $request->firstFrameUrl === null ? $request->referenceImageUrls : [$request->firstFrameUrl];
+        $images = $request->firstFrameUrl === null ? $request->referenceImageUrls : [$request->firstFrameUrl, $request->lastFrameUrl];
         $rejected = [];
 
         foreach ($indexes as $index) {

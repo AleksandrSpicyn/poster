@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Tasks\Series;
 
-use App\Classes\Generators\VideoGenerator\Seedance\Enums\Resolution;
 use App\Classes\Story\Snapshot;
 use App\Data\Series\SeriesCastData;
 use App\Data\Series\SeriesData;
@@ -12,6 +11,7 @@ use App\Enums\ProjectContentMode;
 use App\Enums\SeriesAudioMode;
 use App\Enums\SeriesOutputMode;
 use App\Enums\VideoModel;
+use App\Enums\VideoResolution;
 use App\Models\Project;
 use App\Models\Series;
 use App\Repositories\ProjectRepository;
@@ -76,7 +76,7 @@ class SaveSeries
             unset($specification['video_resolution']);
         }
 
-        $resolution = Resolution::fromSpecification($specification);
+        $resolution = VideoResolution::fromSpecification($specification);
 
         $model = VideoModel::fromSpecification($specification);
 
@@ -84,7 +84,7 @@ class SaveSeries
             throw ValidationException::withMessages(['series_specification.audio_mode' => 'Для MAGI-2 выберите нативный звук.']);
         }
 
-        if ($resolution instanceof Resolution && ! $model?->supports($resolution)) {
+        if ($resolution instanceof VideoResolution && ! $model?->supports($resolution)) {
             throw ValidationException::withMessages(['series_specification.video_resolution' => 'Выберите разрешение, поддерживаемое выбранной видеомоделью.']);
         }
 

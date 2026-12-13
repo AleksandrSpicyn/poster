@@ -1,0 +1,149 @@
+<script setup lang="ts">
+import { ref, computed } from 'vue';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { shotRequest, type TakeAssessment } from '@/lib/api/shotQuality';
+import { useRoute } from '@/composables/useRoute';
+const props = defineProps<{
+    params: { series: number; episode: number; revision: number; scene: number; shot: number; prompt: number };
+    assessment?: TakeAssessment;
+    duration: number;
+}>();
+const emit = defineEmits<{ saved: [] }>();
+const route = useRoute();
+const decision = ref('accepted'),
+    evidence = ref(''),
+    kind = ref('motion'),
+    start = ref(0),
+    end = ref(props.duration),
+    usableStart = ref(0),
+    usableEnd = ref(props.duration),
+    certainty = ref(1);
+const kinds = {
+    identity: 'Внешность',
+    anatomy: 'Анатомия',
+    motion: 'Движение',
+    continuity: 'Непрерывность',
+    articulation: 'Артикуляция',
+    audio: 'Звук',
+    staging: 'Постановка',
+    other: 'Другое',
+};
+const decisions: Record<string, string> = { accepted: 'Принят полностью', rejected: 'Отклонён', partial: 'Принят частично' };
+const busy = ref(false),
+    message = ref(''),
+    fragment = ref(''),
+    localVersion = ref<number>(),
+    requestId = ref(''),
+    lastBody = ref('');
+const findings = ref<{ kind: string; frame_ms: number | null; evidence: string; confidence: number }[]>();
+const version = computed(() => Math.max(localVersion.value ?? 0, props.assessment?.version ?? 0));
+async function save() {
+    if (busy.value) return;
+    const partial = decision.value === 'partial';
+    const body = {
+        expected_version: version.value,
+        decision: decision.value,
+        defects:
+            decision.value === 'accepted'
+                ? []
+                : [{ start_ms: start.value, end_ms: end.value, kind: kind.value, evidence: evidence.value, confidence: certainty.value }],
+        usable_intervals: partial ? [{ start_ms: usableStart.value, end_ms: usableEnd.value }] : [],
+    };
+    if (lastBody.value !== JSON.stringify(body)) {
+        lastBody.value = JSON.stringify(body);
+        requestId.value = crypto.randomUUID();
+    }
+    busy.value = true;
+    message.value = '';
+    fragment.value = '';
+    try {
+        const result = await shotRequest<{ version: number }>(route('shots.reviews.store', props.params), { ...body, request_id: requestId.value });
+        localVersion.value = result.version;
+        message.value = 'Оценка сохранена.';
+        emit('saved');
+    } catch (e) {
+        message.value = (e as Error).message;
+    } finally {
+        busy.value = false;
+    }
+}
+async function exportClip(index: number) {
+    if (!props.assessment?.human_version || busy.value) return;
+    busy.value = true;
+    message.value = '';
+    try {
+        const result = await shotRequest<{ preview: string }>(
+            route('shots.fragments.store', { ...props.params, version: props.assessment.human_version, interval: index }),
+            {},
+        );
+        fragment.value = result.preview;
+    } catch (e) {
+        message.value = (e as Error).message;
+    } finally {
+        busy.value = false;
+    }
+}
+async function inspect() {
+    if (busy.value) return;
+    busy.value = true;
+    message.value = '';
+    try {
+        findings.value = (await shotRequest<{ findings: typeof findings.value }>(route('shots.inspection', props.params), {})).findings;
+    } catch (e) {
+        message.value = (e as Error).message;
+    } finally {
+        busy.value = false;
+    }
+}
+</script>
+<template>
+    <section class="studio-panel min-w-0 space-y-4">
+        <h2>Оценка дубля</h2>
+        <p v-if="assessment?.decision">Решение владельца · {{ decisions[assessment.decision] }}</p>
+        <p v-for="d in assessment?.observations?.defects" :key="d.start_ms + '-' + d.evidence">
+            {{ d.start_ms }}–{{ d.end_ms }} мс · {{ d.evidence }}
+        </p>
+        <form class="grid gap-3" @submit.prevent="save">
+            <label
+                >Решение<select v-model="decision" class="w-full rounded-lg border">
+                    <option value="accepted">Принять полностью</option>
+                    <option value="partial">Частично принять</option>
+                    <option value="rejected">Отклонить</option>
+                </select></label
+            >
+            <template v-if="decision !== 'accepted'"
+                ><label
+                    >Дефект<select v-model="kind" class="w-full rounded-lg border">
+                        <option v-for="(label, key) in kinds" :key="key" :value="key">{{ label }}</option>
+                    </select></label
+                ><label>Что видно или слышно<Input v-model="evidence" required maxlength="1000" /></label>
+                <div class="grid grid-cols-2 gap-2">
+                    <label>Начало дефекта, мс<Input v-model.number="start" type="number" min="0" required /></label
+                    ><label>Конец дефекта, мс<Input v-model.number="end" type="number" :min="start + 1" required /></label>
+                </div>
+                <label>Уверенность<Input v-model.number="certainty" type="number" min="0" max="1" step="0.01" required /></label
+            ></template>
+            <div v-if="decision === 'partial'" class="grid grid-cols-2 gap-2">
+                <label>Годен с, мс<Input v-model.number="usableStart" type="number" min="0" required /></label
+                ><label>Годен до, мс<Input v-model.number="usableEnd" type="number" :min="usableStart + 1" required /></label>
+            </div>
+            <Button type="submit" :disabled="busy || !assessment">Сохранить оценку</Button>
+        </form>
+        <Button
+            v-for="(span, index) in assessment?.observations?.usable_intervals"
+            :key="index"
+            variant="outline"
+            :disabled="busy"
+            @click="exportClip(index)"
+            >Сохранить фрагмент {{ span.start_ms }}–{{ span.end_ms }} мс</Button
+        >
+        <a v-if="fragment" class="block underline" :href="fragment">Открыть сохранённый фрагмент</a>
+        <Button variant="outline" :disabled="busy" @click="inspect">Проверить кадры инспектором</Button>
+        <p v-if="findings?.length === 0">Инспектор не отметил дефектов на выбранных кадрах.</p>
+        <ul v-if="findings?.length">
+            <li v-for="f in findings" :key="f.evidence">{{ f.frame_ms === null ? '' : f.frame_ms + ' мс · ' }}{{ f.evidence }}</li>
+        </ul>
+        <p role="status" aria-live="polite">{{ message }}</p>
+    </section>
+</template>

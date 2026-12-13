@@ -80,14 +80,32 @@ class SaveEpisodeAssembly
                 throw ValidationException::withMessages(['shots.' . $position => 'A selected take is unavailable.']);
             }
 
-            $direction = $shot->direction();
+            $pinnedDirection = $prompt->input_snapshot['direction'] ?? null;
+            $direction = is_array($pinnedDirection) ? $pinnedDirection : $shot->direction()?->snapshot();
+            $cues = data_get($prompt->input_snapshot, 'direction.cues', []);
+            $directionCues = $direction['cues'] ?? [];
             $characters = $prompt->input_snapshot['characters'] ?? [];
             $hasVoiceSample = collect(is_array($characters) ? $characters : [])->contains(fn(mixed $character): bool => data_get($character, 'voice_sample.media_id') !== null);
             $hasTimedDialogue = collect($shot->dialogue)->contains(fn(array $line): bool => isset($line['start_ms']));
-            $requiresAudioReview = $requiresAudioReview || $hasVoiceSample || $hasTimedDialogue || ($direction !== null && ($shot->dialogue !== [] || collect($direction->cues)->contains('kind', ShotCueKind::SOUND)));
+            $requiresAudioReview = $requiresAudioReview || $hasVoiceSample || $hasTimedDialogue || ($direction !== null && ($shot->dialogue !== [] || collect(is_array($directionCues) ? $directionCues : [])->contains('kind', ShotCueKind::SOUND->value)));
 
             $requiresDialogue = collect($shot->dialogue)->contains(fn(array $line): bool => ($line['start_ms'] ?? 0) >= $selection->trim_start_ms
                 && ($line['end_ms'] ?? $shot->duration_ms) <= $end);
+            $track = $prompt->input_snapshot['dialogue_track'] ?? null;
+
+            $offset = $selection->dialogue_offset_ms;
+            $hasTrack = is_array($track) && is_int($track['media_id'] ?? null) && is_int($track['duration_ms'] ?? null);
+
+            if ($offset !== 0 && (! $hasTrack || $offset >= $end || $offset + $track['duration_ms'] <= $selection->trim_start_ms)) {
+                throw ValidationException::withMessages(['shots.' . $position . '.dialogue_offset_ms' => 'Укажите сдвиг, при котором закреплённая реплика попадает в выбранный интервал.']);
+            }
+
+            if ($hasTrack) {
+                $cues = [...(is_array($cues) ? $cues : []), ['kind' => ShotCueKind::SOUND->value, 'start_ms' => $offset, 'end_ms' => $offset + $track['duration_ms'],
+                    'asset_id' => $track['media_id'], 'text' => 'Approved dialogue track']];
+                $requiresDialogue = false;
+                $requiresAudioReview = true;
+            }
             $selectedMedia[] = $media->id;
             $manifestShots[] = [
                 'shot_id' => $shot->id,
@@ -95,10 +113,12 @@ class SaveEpisodeAssembly
                 'media_id' => $media->id,
                 'checksum' => $checksum,
                 'trim_start_ms' => $selection->trim_start_ms,
+                ...($offset === 0 ? [] : ['dialogue_offset_ms' => $offset]),
                 'trim_end_ms' => $end,
                 'duration_ms' => $end - $selection->trim_start_ms,
-                ...($shot->direction() === null ? [] : [
-                    'cues' => data_get($prompt->input_snapshot, 'direction.cues', []),
+                ...($direction === null && ! $hasTrack ? [] : [
+                    'cues' => $cues,
+                    ...($hasTrack ? ['replace_source_audio' => true] : []),
                     'assets' => $prompt->input_snapshot['series_assets'] ?? [],
                     'series_id' => $series->id,
                 ]),

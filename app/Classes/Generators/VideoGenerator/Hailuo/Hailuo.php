@@ -35,19 +35,24 @@ readonly class Hailuo extends AsyncVideoGenerator
 
     public function generate(VideoGenerationRequestData $request): string
     {
+        $payload = $this->payload($request);
+
+        return $this->submit(fn(): Response => $this->client()->post('video_generation', $payload), 'task_id');
+    }
+
+    /** @return array<string, mixed> */
+    public function payload(VideoGenerationRequestData $request): array
+    {
         $this->capabilities($request->model)->assertSupports($request);
 
-        if ($request->resolution === '1080P' && $request->duration !== 6) {
-            throw new InvalidArgumentException('Hailuo 1080P only supports six-second videos.');
-        }
-
-        return $this->submit(fn(): Response => $this->client()->post('video_generation', [
+        return [
             'model' => $request->model,
             'first_frame_image' => $request->firstFrameUrl,
+            ...($request->lastFrameUrl === null ? [] : ['last_frame_image' => $request->lastFrameUrl]),
             'prompt' => $request->prompt,
             'duration' => $request->duration,
             'resolution' => $request->resolution,
-        ]), 'task_id');
+        ];
     }
 
     public function capabilities(?string $model = null): VideoCapabilitiesData
@@ -67,7 +72,10 @@ readonly class Hailuo extends AsyncVideoGenerator
                 '1080P',
             ],
             defaultResolution: '512P',
+            supportsLastFrame: true,
             durations: [6, 10],
+            lastFrameResolutions: ['768P', '1080P'],
+            durationLimits: [['resolution' => '1080P', 'maxSeconds' => 6]],
         );
     }
 

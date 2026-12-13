@@ -171,6 +171,13 @@ readonly class EpisodeRepository extends EloquentRepository
         return $revision->episode()->firstOrFail();
     }
 
+    public function screenplayForProject(int $projectId, int $seriesId, ?int $id, ?int $number): ?Episode
+    {
+        return Episode::query()->where('series_id', $seriesId)->whereRelation('series', 'project_id', $projectId)
+            ->where($id === null ? 'number' : 'id', $id ?? $number)
+            ->with('currentRevision.scenes.shots')->first();
+    }
+
     public function forSeries(int $seriesId, int $id): Episode
     {
         return Episode::query()->where('series_id', $seriesId)->findOrFail($id);

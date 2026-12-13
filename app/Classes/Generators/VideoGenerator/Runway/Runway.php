@@ -37,15 +37,23 @@ readonly class Runway extends AsyncVideoGenerator
 
     public function generate(VideoGenerationRequestData $request): string
     {
+        $payload = $this->payload($request);
+
+        return $this->submit(fn(): Response => $this->request('image_to_video', parameters: $payload), 'id');
+    }
+
+    /** @return array<string, mixed> */
+    public function payload(VideoGenerationRequestData $request): array
+    {
         $this->capabilities($request->model)->assertSupports($request);
 
-        return $this->submit(fn(): Response => $this->request('image_to_video', parameters: [
+        return [
             'model' => $request->model,
             'promptImage' => $request->firstFrameUrl,
             'promptText' => $request->prompt,
             'ratio' => $request->aspectRatio === '16:9' ? '1280:720' : '720:1280',
             'duration' => $request->duration,
-        ]), 'id');
+        ];
     }
 
     public function capabilities(?string $model = null): VideoCapabilitiesData
@@ -57,13 +65,12 @@ readonly class Runway extends AsyncVideoGenerator
         return new VideoCapabilitiesData(
             model: 'gen4_turbo',
             modes: [VideoInputMode::FIRST_FRAME],
-            minDuration: 5,
+            minDuration: 2,
             maxDuration: 10,
             resolutions: ['720p'],
             defaultResolution: '720p',
             defaultAspectRatio: '9:16',
             aspectRatios: ['9:16', '16:9'],
-            durations: [5, 10],
         );
     }
 

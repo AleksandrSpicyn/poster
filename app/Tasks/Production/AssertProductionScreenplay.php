@@ -24,7 +24,9 @@ readonly class AssertProductionScreenplay
         $shots = $revision->scenes->flatMap(fn(Scene $scene) => $scene->shots);
         $individual = $revision->context_snapshot['target_duration_seconds'] ?? null;
         $duration = $individual ?? data_get($revision->context_snapshot, 'specification.episode_duration_seconds');
-        $capabilities = $this->generators->seriesCapabilities(VideoModel::fromSpecification($revision->loadMissing('episode.series')->episode?->series?->specification));
+        $specification = $revision->effectiveSpecification($revision->loadMissing('episode.series')->episode?->series->specification ?? []);
+        $model = VideoModel::fromSpecification($specification);
+        $capabilities = $this->generators->seriesCapabilities($model);
 
         if (! is_int($duration) || $shots->isEmpty() || $shots->sum('duration_ms') !== $duration * 1000) {
             throw ValidationException::withMessages(['screenplay' => 'The automatic screenplay must match the configured episode duration exactly. Review the draft.']);
@@ -39,11 +41,13 @@ readonly class AssertProductionScreenplay
         }
 
         foreach ($shots as $shot) {
+            $direction = $shot->direction();
+            $capabilities = $this->generators->seriesCapabilities($direction->video_model ?? $model);
             $seconds = intdiv($shot->duration_ms, 1000);
 
             if ($shot->duration_ms % 1000 !== 0 || $seconds < $capabilities->minDuration || $seconds > $capabilities->maxDuration
                 || ($capabilities->durations !== [] && ! in_array($seconds, $capabilities->durations, true))
-                || ($shot->dialogue !== [] && ! $capabilities->supportsAudioGeneration)) {
+                || ($shot->dialogue !== [] && ! $capabilities->supportsAudioGeneration && $direction?->dialogue_track_asset_id === null)) {
                 throw ValidationException::withMessages(['screenplay' => 'A screenplay shot is incompatible with the video model. Review the draft before generating media.']);
             }
         }
