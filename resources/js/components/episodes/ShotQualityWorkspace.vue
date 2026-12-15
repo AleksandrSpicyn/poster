@@ -249,6 +249,7 @@ async function save() {
                                     >{{ v.animatic ? 'Аниматик' : v.reference_count ? 'Референсы · ' + v.reference_count : 'Первый кадр' }} · Редакция
                                     {{ v.revision_number }} · {{ v.preparation_hash.slice(0, 8) }}</small
                                 >
+                                <small class="block">{{ v.plan_type || 'Тип плана не указан' }} · Реплик — {{ v.dialogue_lines }}</small>
                             </td>
                             <td>
                                 {{ v.repetitions }}

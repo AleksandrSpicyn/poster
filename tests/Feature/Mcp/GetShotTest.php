@@ -52,6 +52,9 @@ test('связывает историю плана через две правк�
     $episode = $ctx['episode']->refresh();
     $series = $episode->series()->firstOrFail();
     $original = $ctx['shot'];
+    $original->update(['plan_type' => 'Средний план', 'dialogue' => [[
+        'character_id' => $ctx['revision']->characterRevisions()->firstOrFail()->character_id, 'text' => 'Стой.', 'start_ms' => 0, 'end_ms' => 800,
+    ]]]);
     $script = EpisodeScriptData::fromRevision($ctx['revision']);
     $copy = $script->scenes[0]->shots[0]->toArray();
     $script->scenes[0]->shots[] = ShotData::from([...$copy, 'action' => 'Другой план.', 'previous_shot_id' => null]);
@@ -63,7 +66,7 @@ test('связывает историю плана через две правк�
     $args = ['project_id' => $series->project_id, 'series_id' => $series->id];
     config(['production.mcp_read_project_id' => $series->project_id]);
 
-    $next = app(UpdateShotDraftAction::class)->run($moved, $episode->refresh()->lock_version, ['action' => 'Исправленное действие.']);
+    $next = app(UpdateShotDraftAction::class)->run($moved, $episode->refresh()->lock_version, ['action' => 'Исправленное действие.', 'plan_type' => 'Деталь', 'dialogue' => []]);
     $last = $next->scenes()->firstOrFail()->shots()->where('position', 2)->firstOrFail();
 
     PosterServer::tool(GetShot::class, [...$args, 'shot_id' => $last->id])
@@ -86,6 +89,10 @@ test('связывает историю плана через две правк�
         ->assertStructuredContentPath('lineage_metrics.first_pass_yield', 0)
         ->assertStructuredContentPath('model_lab.1.variants.0.take_ids.0', $selected->id)
         ->assertStructuredContentPath('model_lab.1.variants.1.take_ids.0', $oldTake->id)
+        ->assertStructuredContentPath('model_lab.1.variants.0.plan_type', 'Деталь')
+        ->assertStructuredContentPath('model_lab.1.variants.0.dialogue_lines', 0)
+        ->assertStructuredContentPath('model_lab.1.variants.1.plan_type', 'Средний план')
+        ->assertStructuredContentPath('model_lab.1.variants.1.dialogue_lines', 1)
         ->assertStructuredContentPath('model_lab.1.variants.1.revision_id', $ctx['revision']->id)
         ->assertStructuredContentCount(0, 'model_lab.0.variants');
     PosterServer::tool(GetMetrics::class, [...$args, 'revision_id' => $ctx['revision']->id])

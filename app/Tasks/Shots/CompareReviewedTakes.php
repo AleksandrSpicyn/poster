@@ -73,6 +73,7 @@ final class CompareReviewedTakes
 
             return [
                 'source_shot_id' => $shot->id, 'revision_id' => $shot->scene?->episode_revision_id, 'revision_number' => $shot->scene?->episodeRevision?->number,
+                'plan_type' => $shot->plan_type, 'dialogue_lines' => count(is_array($input['dialogue'] ?? null) ? $input['dialogue'] : ($shot->dialogue ?? [])),
                 'preparation_hash' => $hash, 'preparation_known' => $this->hasPreparation($input, $frame, $target['model']), 'opening_sha256' => $frame, ...$target,
                 'result_models' => $receipts->pluck('result_model')->filter()->unique()->sort()->values()->all(),
                 'resolution' => data_get($payload, 'resolution') ?? data_get($input, 'video.resolution'), 'duration' => data_get($payload, 'duration') ?? data_get($input, 'video.duration'),

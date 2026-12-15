@@ -59,7 +59,7 @@ test('лаборатория различает первый кадр, копи�
     $cancelled->update(['generated' => false]);
     $cancelled->generationOperations()->create(['stage' => GenerationOperationStage::VIDEO, 'status' => GenerationOperationStatus::CANCELLED,
         'request_key' => 'cancelled', 'idempotency_key' => 'cancelled', 'request_snapshot' => []]);
-    $inputs = ['video_prompt' => 'A child opens the door.', 'video' => ['model' => 'fixed-model', 'duration' => 6]];
+    $inputs = ['dialogue' => [['text' => 'Hello.'], ['text' => 'Come in.']], 'video_prompt' => 'A child opens the door.', 'video' => ['model' => 'fixed-model', 'duration' => 6]];
     $first = null;
 
     foreach ([2 => 'a', 3 => 'a', 4 => 'b'] as $number => $frame) {
@@ -82,6 +82,7 @@ test('лаборатория различает первый кадр, копи�
         ->assertStructuredContentPath('model_lab.0.reused_copies', 1)
         ->assertStructuredContentPath('model_lab.0.variants.0.repetitions', 0)
         ->assertStructuredContentPath('model_lab.0.variants.0.unconfirmed_attempts', 1)
+        ->assertStructuredContentPath('model_lab.0.variants.1.dialogue_lines', 2)
         ->assertStructuredContentPath('model_lab.0.variants.1.repetitions', 2)
         ->assertStructuredContentPath('model_lab.0.variants.1.opening_sha256', str_repeat('a', 64))
         ->assertStructuredContentPath('model_lab.0.variants.2.repetitions', 1)

@@ -59,6 +59,8 @@ export interface ShotWorkspace {
     reviews: Record<number, TakeAssessment>;
     lab: {
         source_shot_id: number;
+        plan_type: string | null;
+        dialogue_lines: number;
         revision_number: number;
         observed_ms: number;
         preparation_hash: string;
