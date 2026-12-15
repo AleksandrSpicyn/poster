@@ -11,6 +11,7 @@ use App\Enums\SeriesOutputMode;
 use App\Enums\TransitionMode;
 use App\Models\EpisodeAssembly;
 use App\Models\Prompt;
+use App\Models\Scene;
 use App\Models\Shot;
 use App\Repositories\EpisodeAssemblyRepository;
 use App\Repositories\PromptRepository;
@@ -32,6 +33,7 @@ readonly class PrepareShotContinuation
         $lastFrame = null;
         $trimEndMs = null;
         $sourceChecksum = null;
+        $locationWarning = null;
 
         if ($sourcePromptId !== null && $shot->transition_mode === TransitionMode::NEW_SCENE) {
             throw ValidationException::withMessages(['source_prompt_id' => 'Для новой сцены источник продолжения не используется.']);
@@ -60,6 +62,10 @@ readonly class PrepareShotContinuation
                     }
 
                     $sourcePromptId = $ready->first()?->id;
+                }
+
+                if ($sourcePromptId !== null && $shot->transition_mode === TransitionMode::NEW_SHOT) {
+                    $locationWarning = $this->locationWarning($scene, $previous, $shot);
                 }
             }
         }
@@ -139,6 +145,18 @@ readonly class PrepareShotContinuation
             }
         }
 
-        return new ShotContinuationData($sourceMediaId, $sourceChecksum, $sourcePromptId, $sourceAssemblyId, $lastFrame, $trimEndMs);
+        return new ShotContinuationData($sourceMediaId, $sourceChecksum, $sourcePromptId, $sourceAssemblyId, $lastFrame, $trimEndMs, $sourceMediaId === null ? null : $locationWarning);
+    }
+
+    private function locationWarning(Scene $scene, Shot $previous, Shot $current): ?string
+    {
+        $from = $scene->settingFor($previous->direction())['location'] ?? null;
+        $to = $scene->settingFor($current->direction())['location'] ?? null;
+
+        if (! is_string($from) || ! is_string($to) || trim($from) === '' || trim($to) === '' || mb_strtolower(trim($from)) === mb_strtolower(trim($to))) {
+            return null;
+        }
+
+        return "К плану в локации «{$to}» автоматически прикреплён кадр из «{$from}». Проверьте, нужен ли он для нового ракурса. Для смены места без кадра продолжения выберите new_scene.";
     }
 }

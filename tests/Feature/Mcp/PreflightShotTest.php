@@ -411,3 +411,36 @@ test('компилирует подачу отдельно от слов и от
     'Loopling Flash' => [VideoModel::LOOPLING_FLASH, 'payload.prompt'],
     'Seedance Mini' => [VideoModel::V2_0_MINI, 'payload.content.0.text'],
 ]);
+
+test('учитывает место при автоматическом выборе предыдущего кадра', function (?string $location, ?string $previousLocation, bool $warn): void {
+    Storage::fake('local');
+    $ctx = episodeHttpFixture();
+    $series = $ctx['episode']->series()->firstOrFail();
+    serialReferenceMedia($ctx['revision']->characterRevisions()->firstOrFail());
+    $ctx['scene']->update(['setting' => ['location' => 'Studio']]);
+    $ctx['shot']->update(['camera' => ['direction' => ['location' => $previousLocation]]]);
+    $take = Prompt::factory()->for($ctx['shot'])->create(['project_id' => $series->project_id, 'generated' => true]);
+    $source = $take->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
+    $shot = Shot::factory()->for($ctx['scene'])->create(['position' => 2, 'transition_mode' => 'new_shot', 'camera' => ['direction' => ['location' => $location]]]);
+    config(['production.mcp_read_project_id' => $series->project_id, 'services.video.provider' => 'seedance']);
+    $args = ['project_id' => $series->project_id, 'series_id' => $series->id, 'shot_id' => $shot->id];
+
+    PosterServer::tool(ResolveReferences::class, $args)
+        ->assertStructuredContentPath('source_media_id', $source->id);
+    $warning = $warn ? static fn(string $message): bool => str_contains($message, 'Studio') && str_contains($message, 'Gallery') && str_contains($message, 'new_scene') : null;
+    PosterServer::tool(PreflightShot::class, $args)
+        ->assertStructuredContentPath('source_location_warning', $warning);
+    PosterServer::tool(PreflightShot::class, [...$args, 'source_prompt_id' => $take->id])
+        ->assertStructuredContentPath('ready', true)
+        ->assertStructuredContentPath('source_location_warning', null)
+        ->assertStructuredContentPath('source_media_id', $source->id);
+    $shot->update(['source_prompt_id' => $take->id]);
+    PosterServer::tool(ResolveReferences::class, $args)
+        ->assertStructuredContentPath('source_media_id', $source->id);
+    Http::assertNothingSent();
+})->with([
+    'переход в новое помещение' => ['Gallery', null, true],
+    'возврат в место сцены' => [null, 'Gallery', true],
+    'тот же интерьер' => ['studio', null, false],
+    'сценарий без указаний плана' => [null, null, false],
+]);

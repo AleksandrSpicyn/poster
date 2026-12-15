@@ -193,6 +193,7 @@ async function save() {
                 <p v-if="data?.payload">
                     {{ data.estimate ? 'Оценка одной попытки · ' + usd(data.estimate.estimated_cents) : 'Стоимость попытки неизвестна.' }}
                 </p>
+                <p v-if="data?.source_location_warning" class="wrap-anywhere">{{ data.source_location_warning }}</p>
                 <p v-if="data?.unverified_rights_ids.length">Уточните права на материалы №{{ data.unverified_rights_ids.join(', ') }}.</p>
                 <p v-if="data?.missing_dialogue_delivery_lines?.length">
                     Добавьте подачу для реплик №{{ data.missing_dialogue_delivery_lines.join(', ') }}.

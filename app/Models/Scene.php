@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Data\Episodes\ShotDirectionData;
 use Database\Factories\SceneFactory;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -50,6 +51,20 @@ class Scene extends Model
         'expected_final_state' => 'array',
         'is_closed' => 'boolean',
     ];
+
+    /** @return array<string, mixed> */
+    public function settingFor(?ShotDirectionData $direction): array
+    {
+        $setting = $this->setting;
+
+        foreach (['location' => $direction?->location, 'time' => $direction?->time] as $key => $value) {
+            if ($value !== null && trim($value) !== '') {
+                $setting[$key] = trim($value);
+            }
+        }
+
+        return $setting;
+    }
 
     /** @return BelongsTo<EpisodeRevision, $this> */
     public function episodeRevision(): BelongsTo

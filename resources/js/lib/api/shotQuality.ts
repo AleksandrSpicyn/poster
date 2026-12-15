@@ -36,6 +36,7 @@ export interface ShotWorkspace {
     payload: Record<string, unknown> | null;
     reference_ids: number[];
     unverified_rights_ids: number[];
+    source_location_warning?: string | null;
     missing_dialogue_delivery_lines?: number[];
     estimate: { estimated_cents: number } | null;
     errors: Record<string, string[]>;

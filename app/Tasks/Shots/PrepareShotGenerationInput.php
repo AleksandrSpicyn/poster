@@ -212,7 +212,7 @@ readonly class PrepareShotGenerationInput
             'appearance' => array_filter($character->appearance, static fn(mixed $value): bool => $value !== null && $value !== ''),
             'voice' => array_filter($character->voice, static fn(mixed $value): bool => $value !== null && $value !== ''),
         ])->all(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-        $setting = json_encode($scene->setting, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $setting = json_encode($scene->settingFor($direction), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         $cameraSettings = $shot->camera;
         unset($cameraSettings['direction']);
 
@@ -547,6 +547,7 @@ TEXT;
             ...($videoReferences === [] ? [] : ['video_references' => $videoReferences]),
             ...($direction instanceof ShotDirectionData ? ['direction' => $direction->snapshot(), 'series_assets' => $assets] : []),
             'source_reference_position' => $sourceReferencePosition,
+            ...($continuation->sourceLocationWarning === null ? [] : ['source_location_warning' => $continuation->sourceLocationWarning]),
             'source_media_id' => $sourceMediaId,
             ...($continuation->lastFrame instanceof PinnedReferenceData ? ['source_last_frame' => $continuation->lastFrame->toArray()] : []),
             'source_sha256' => $sourceChecksum,

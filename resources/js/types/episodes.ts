@@ -136,6 +136,8 @@ export interface ShotCue {
     asset_id?: number | null;
 }
 interface ShotDirection {
+    location?: string | null;
+    time?: string | null;
     intermediate_frame?: { media_id: number; time_ms: number } | null;
     dramatic_purpose?: string | null;
     constraints?: string | null;

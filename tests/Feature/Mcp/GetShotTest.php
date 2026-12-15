@@ -154,3 +154,32 @@ test('закрепляет драматургическую цель и огра
     expect($ctx['shot']->refresh()->direction()?->dramatic_purpose)->toBeNull();
     Http::assertNothingSent();
 });
+
+test('наследует место и время сцены с учётом постановки плана', function (array $direction, string $location, string $time, string $stale): void {
+    Storage::fake('local');
+    $context = episodeHttpFixture(specification: ['video_model' => 'seedance-2.5-flash', 'video_resolution' => '480p']);
+    $episode = $context['episode']->refresh();
+    $series = $episode->series()->firstOrFail();
+    serialReferenceMedia($context['revision']->characterRevisions()->firstOrFail());
+    $context['scene']->update(['setting' => ['location' => 'Old platform', 'time' => 'Before sunrise']]);
+    config(['production.mcp_read_project_id' => $series->project_id, 'production.mcp_draft_enabled' => true]);
+    $scope = ['project_id' => $series->project_id, 'series_id' => $series->id];
+
+    PosterServer::tool(UpdateShotDraft::class, [...$scope, 'shot_id' => $context['shot']->id, 'expected_version' => $episode->lock_version, 'patch' => ['direction' => $direction]])
+        ->assertOk();
+    $revision = $episode->refresh()->currentRevision()->firstOrFail();
+    app(ApproveEpisodeScriptAction::class)->run($revision, $context['user']);
+    $args = [...$scope, 'shot_id' => $revision->scenes()->sole()->shots()->sole()->id];
+    $correct = static fn(string $prompt): bool => str_contains($prompt, $location) && str_contains($prompt, $time) && ! str_contains($prompt, $stale);
+
+    PosterServer::tool(CompileRequest::class, $args)
+        ->assertStructuredContentPath('payload.prompt', $correct);
+    PosterServer::tool(PreflightShot::class, $args)
+        ->assertStructuredContentPath('image_prompt', $correct);
+    expect($context['scene']->refresh()->setting)->toBe(['location' => 'Old platform', 'time' => 'Before sunrise']);
+    expect($context['shot']->refresh()->direction()?->location)->toBeNull();
+    Http::assertNothingSent();
+})->with([
+    'после переезда' => [['location' => 'Inside the carriage', 'opening_frame' => 'A passenger adjusts her collar.'], 'Inside the carriage', 'Before sunrise', 'Old platform'],
+    'спустя сутки' => [['time' => 'Following evening'], 'Old platform', 'Following evening', 'Before sunrise'],
+]);

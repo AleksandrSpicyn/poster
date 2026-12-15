@@ -15,5 +15,6 @@ class ShotContinuationData extends Data
         public readonly ?int $sourceAssemblyId,
         public readonly ?PinnedReferenceData $lastFrame = null,
         public readonly ?int $trimEndMs = null,
+        public readonly ?string $sourceLocationWarning = null,
     ) {}
 }
