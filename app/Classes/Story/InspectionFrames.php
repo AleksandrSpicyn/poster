@@ -12,7 +12,7 @@ use RuntimeException;
 final class InspectionFrames
 {
     /** @return array<int, Image> Images indexed by source time in milliseconds. */
-    public static function sample(string $source, int $duration, string $workspace, int $count, ?int $plannedTime = null, int $referenceCount = 0): array
+    public static function sample(string $source, int $duration, string $workspace, int $count, ?int $plannedTime = null, int $referenceCount = 0, bool $exactTimes = false): array
     {
         $limit = 10 - max(0, min(2, $referenceCount));
         $count = max(2, min($limit, $count));
@@ -22,28 +22,23 @@ final class InspectionFrames
             $times[] = (int) round(max(0, $duration - 100) * $index / ($count - 1));
         }
 
-        $plannedFrame = null;
-
-        if ($plannedTime !== null && $plannedTime > 0 && $plannedTime < $duration) {
-            $plannedFrame = self::frameAt($source, $plannedTime);
-
-            if (! in_array($plannedTime, $times, true)) {
-                if (count($times) === $limit) {
-                    $interior = array_slice($times, 1, -1, true);
-                    $distances = array_map(static fn(int $time): int => abs($time - $plannedTime), $interior);
-                    asort($distances);
-                    unset($times[array_key_first($distances)]);
-                }
-
-                $times[] = $plannedTime;
-                sort($times);
+        if ($plannedTime !== null && $plannedTime > 0 && $plannedTime < $duration && ! in_array($plannedTime, $times, true)) {
+            if (count($times) === $limit) {
+                $interior = array_slice($times, 1, -1, true);
+                $distances = array_map(static fn(int $time): int => abs($time - $plannedTime), $interior);
+                asort($distances);
+                unset($times[array_key_first($distances)]);
             }
+
+            $times[] = $plannedTime;
+            sort($times);
         }
 
+        $frameIndices = $exactTimes || $plannedTime !== null ? self::framesAt($source, $times) : [];
         $frames = [];
 
         foreach ($times as $index => $timeMs) {
-            $usePlannedFrame = $plannedFrame !== null && $timeMs === $plannedTime;
+            $frameIndex = $frameIndices[$timeMs] ?? null;
 
             $time = number_format($timeMs / 1000, 3, '.', '');
             $path = $workspace . '/frame-' . $index . '.jpg';
@@ -55,7 +50,7 @@ final class InspectionFrames
                 '-y',
                 '-protocol_whitelist',
                 'file,pipe',
-                ...($usePlannedFrame ? [] : ['-ss', $time]),
+                ...($frameIndex !== null ? [] : ['-ss', $time]),
                 '-i',
                 $source,
                 '-map',
@@ -63,7 +58,7 @@ final class InspectionFrames
                 '-frames:v',
                 '1',
                 '-vf',
-                $usePlannedFrame ? "select=eq(n\\,$plannedFrame),scale=384:-2" : 'scale=384:-2',
+                $frameIndex !== null ? "select=eq(n\\,$frameIndex),scale=384:-2" : 'scale=384:-2',
                 '-threads',
                 '1',
                 '-q:v',
@@ -81,7 +76,11 @@ final class InspectionFrames
         return $frames;
     }
 
-    private static function frameAt(string $source, int $timeMs): int
+    /**
+     * @param array<int, int> $times Sorted playback positions in milliseconds
+     * @return array<int, int> Decoded frame index at each playback position
+     */
+    private static function framesAt(string $source, array $times): array
     {
         $probe = Process::timeout(30)->run([
             'ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-select_streams', 'v:0',
@@ -94,8 +93,10 @@ final class InspectionFrames
             throw new RuntimeException('Could not read presentation timestamps for shot inspection.');
         }
 
-        $target = (int) round((float) $start * 1000000) + $timeMs * 1000;
-        $selected = 0;
+        $origin = (int) round((float) $start * 1000000);
+        $positions = array_values($times);
+        $cursor = 0;
+        $indices = [];
 
         foreach ($frames as $index => $frame) {
             $timestamp = data_get($frame, 'best_effort_timestamp_time');
@@ -104,13 +105,18 @@ final class InspectionFrames
                 throw new RuntimeException('Missing frame timestamp in shot inspection.');
             }
 
-            if ((int) round((float) $timestamp * 1000000) > $target) {
-                break;
-            }
+            $elapsed = (int) round((float) $timestamp * 1000000) - $origin;
 
-            $selected = $index;
+            while (isset($positions[$cursor]) && $positions[$cursor] * 1000 < $elapsed) {
+                $indices[$positions[$cursor]] = max(0, $index - 1);
+                $cursor++;
+            }
         }
 
-        return $selected;
+        foreach (array_slice($positions, $cursor) as $position) {
+            $indices[$position] = count($frames) - 1;
+        }
+
+        return $indices;
     }
 }

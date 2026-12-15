@@ -38,7 +38,7 @@ final readonly class InspectTakeAction
             $receipt = $this->operations->videoOperationForPreview($take)->result_snapshot ?? [];
             $mode = CompileShotPreview::openingMode($receipt['submission_payload'] ?? null);
             $opening = $mode !== null ? $this->reference->opening($take, $series, $receipt, $path) : null;
-            $frames = InspectionFrames::sample($source->getPath(), $evidence['duration_ms'], $path, $this->frameCount, $plannedTime, (int) ($reference instanceof Image) + (int) ($opening instanceof Image));
+            $frames = InspectionFrames::sample($source->getPath(), $evidence['duration_ms'], $path, $this->frameCount, $plannedTime, (int) ($reference instanceof Image) + (int) ($opening instanceof Image), exactTimes: true);
             $intent = ['video_prompt' => $take->input_snapshot['video_prompt'] ?? null, 'planned_state' => $take->input_snapshot['planned_state'] ?? null];
 
             $intent['opening_direction'] = data_get($take->input_snapshot, 'direction.opening_frame');
