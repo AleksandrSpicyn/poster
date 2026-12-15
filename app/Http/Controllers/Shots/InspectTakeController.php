@@ -28,8 +28,10 @@ final class InspectTakeController
      * @bodyParam inspection_window object Интервал для более частой выборки кадров. Без него кадры распределяются по ролику.
      * @bodyParam inspection_window.start_ms integer Начало интервала от начала видео в миллисекундах. Example: 500
      * @bodyParam inspection_window.end_ms integer Конец интервала в пределах видео, строго позже начала. Example: 1500
+     * @bodyParam inspect_transitions boolean Проверить весь ролик на резкие смены изображения. Для непрерывного плана эта проверка выполняется автоматически. Example: false
      * @bodyParam transcript object Распознанные слова из полной звуковой дорожки этого видео. Время относительно начала видеодорожки.
      * @bodyParam transcript.media_sha256 string SHA-256 видео, из которого получена расшифровка.
+     * @bodyParam transcript.gaps_rechecked boolean Экспортёр проверил отдельные участки речи в пробелах основной расшифровки.
      * @bodyParam transcript.words object[] Слова в порядке произнесения.
      * @bodyParam transcript.words[].text string Распознанное слово.
      * @bodyParam transcript.words[].start_ms integer Начало слова в миллисекундах.
@@ -46,6 +48,14 @@ final class InspectTakeController
      * @responseField findings[].frame_ms integer Момент проверенного кадра.
      * @responseField findings[].evidence string Видимые признаки дефекта.
      * @responseField findings[].confidence number Уверенность модели от 0 до 1.
+     * @responseField shot_transitions object Резкие изменения соседних кадров по всей видеодорожке.
+     * @responseField shot_transitions.continuous_take boolean true — требуется непрерывный план, false — разрешён монтаж, null — требование не задано.
+     * @responseField shot_transitions.checked boolean Выполнен анализ или использовано измерение с тем же хешем этого дубля.
+     * @responseField shot_transitions.candidates object[] Кандидаты на склейку. Пустой список означает отсутствие обнаруженных скачков; null — измерения нет.
+     * @responseField shot_transitions.candidates[].previous_frame_ms integer Время предыдущего кадра.
+     * @responseField shot_transitions.candidates[].frame_ms integer Время изменившегося кадра.
+     * @responseField shot_transitions.candidates[].score number Оценка изменения пикселей по шкале scdet от 0 до 100.
+     * @responseField shot_transitions.candidates[].possible_flash boolean Наблюдение совместимо с краткой вспышкой.
      * @responseField opening_framing object Сравнение изображений на 0 мс при доступном исходнике и близких пропорциях. RGB сравнивается без кропа на общей сетке 192×192.
      * @responseField opening_framing.near_match boolean Общая и локальная разницы ниже порогов проверки кадрирования.
      * @responseField opening_framing.mean_rgb_difference number Среднее абсолютное отклонение каналов RGB (0–255).
@@ -69,6 +79,13 @@ final class InspectTakeController
      * @responseField action_order.observations[].prerequisite string Состояние первого действия (pending, established, unclear).
      * @responseField action_order.observations[].response string Состояние ответного действия в том же кадре.
      * @responseField action_order.observations[].evidence string Видимые признаки обоих состояний.
+     * @responseField speech_evidence object Наличие расшифровки и повторного анализа пробелов (transcript_available, gaps_rechecked); null, если нет реплик с генерируемым звуком.
+     * @responseField dialogue_repetitions object[] Последнее слово сопоставленной фразы сразу повторяется в расшифровке и выходит за её текст. Детектор ищет повторы с паузой до двух секунд и вероятностью обоих слов от 0,8. При неясной принадлежности другой реплике замечание пропускается.
+     * @responseField dialogue_repetitions[].after_line integer Номер предшествующей реплики, начиная с единицы.
+     * @responseField dialogue_repetitions[].word string Распознанное повторное слово.
+     * @responseField dialogue_repetitions[].start_ms integer Начало повторного слова по расшифровке.
+     * @responseField dialogue_repetitions[].end_ms integer Конец повторного слова по расшифровке.
+     * @responseField dialogue_repetitions[].probability number Вероятность повторного слова по оценке распознавателя, от 0 до 1.
      * @responseField dialogue_timing object[] Сопоставление окон реплик с предоставленной расшифровкой по однозначным последовательностям слов.
      * @responseField dialogue_timing[].line integer Порядковый номер реплики, начиная с единицы.
      * @responseField dialogue_timing[].status string transcript_unavailable, inconclusive, outside_window или within_tolerance. Допуск по каждой границе 250 мс.
@@ -91,6 +108,6 @@ final class InspectTakeController
     {
         $dialogue = ($prompt->input_snapshot['episode_revision_id'] ?? null) === $revision->id && $prompt->shot_id === $shot->id ? $shot->dialogue : [];
 
-        return response()->json($action->run($prompt, $series, $data->inspection_window, $dialogue, $data->transcript));
+        return response()->json($action->run($prompt, $series, $data->inspection_window, $dialogue, $data->transcript, $data->inspect_transitions));
     }
 }

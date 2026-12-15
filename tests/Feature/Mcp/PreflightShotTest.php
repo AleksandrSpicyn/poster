@@ -408,6 +408,18 @@ test('компилирует подачу отдельно от слов и от
             && substr_count($prompt, 'Stay here.') === 1
             && substr_count($prompt, 'Please.') === 1
             && strpos($prompt, 'Please.') < strpos($prompt, $ctx['shot']->action));
+    $ctx['shot']->update(['camera' => ['description' => 'One uninterrupted locked take.', 'direction' => ['continuous_take' => true, 'notes' => 'On line 1, she closes the latch.']], 'dialogue' => [[
+        'character_id' => $character->character_id, 'text' => "Don't blink, captain!", 'start_ms' => 100, 'end_ms' => 1200,
+        'delivery' => 'Clip “don’t blink”; soften «captain». Remember the sign “Exit”.',
+    ]]]);
+    PosterServer::tool(CompileRequest::class, $args)
+        ->assertStructuredContentPath($promptPath, static fn(string $prompt): bool => substr_count($prompt, "Don't blink, captain!") === 1
+            && str_contains($prompt, 'Clip words 1–2; soften word 3. Remember the sign “Exit”.')
+            && str_contains($prompt, 'Say each line once, in order, at its cue')
+            && str_contains($prompt, 'One uninterrupted locked take.')
+            && str_contains($prompt, 'One continuous take from the opening frame to the end.')
+            && str_contains($prompt, 'On line 1, she closes the latch.'));
+
     $ctx['shot']->update(['camera' => [], 'dialogue' => [
         ['character_id' => $character->character_id, 'text' => 'Stay here.', 'start_ms' => 100, 'end_ms' => 1200],
         ['character_id' => $character->character_id, 'text' => 'Please.'],
@@ -417,6 +429,7 @@ test('компилирует подачу отдельно от слов и от
         ->assertStructuredContentPath($promptPath, static fn(string $prompt): bool => str_starts_with($prompt, 'Dialogue clock')
             && ! str_contains($prompt, 'Outside the dialogue windows')
             && ! str_contains($prompt, 'Speech ends by')
+            && ! str_contains($prompt, 'One continuous take')
             && str_contains($prompt, 'End each episode at the observatory.')
             && ! str_contains($prompt, 'Direction: End each episode'));
     Http::assertNothingSent();

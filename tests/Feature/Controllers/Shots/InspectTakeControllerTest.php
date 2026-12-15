@@ -337,7 +337,7 @@ test('привязывает распознанное время к видео �
     config(['services.codex.home' => $home->path('')]);
     $ctx = episodeHttpFixture();
     $project = $ctx['episode']->series()->firstOrFail()->project()->firstOrFail();
-    $snapshot = ['audio_mode' => 'native', 'dialogue' => [['start_ms' => 100, 'end_ms' => 450, 'text' => 'Stop.']]];
+    $snapshot = ['audio_mode' => 'native', 'dialogue' => [['start_ms' => 100, 'end_ms' => 450, 'text' => 'Please stop.']]];
     $path = $disk->path('take.mp4');
     Process::run(['ffmpeg', '-v', 'error', '-i', base_path('tests/Fixtures/shot.mp4'), '-f', 'lavfi', '-i', 'sine=frequency=250:duration=1', '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', $path])->throw();
     $take = Prompt::factory()->for($ctx['shot'])->for($project)->create(['input_snapshot' => $snapshot]);
@@ -351,6 +351,11 @@ test('привязывает распознанное время к видео �
         return Process::result();
     }]);
     $word = ['text' => 'stop!', 'start_ms' => 650, 'end_ms' => 900, 'probability' => 0.99];
+    $words = [
+        ['text' => 'Please', 'start_ms' => 600, 'end_ms' => 650, 'probability' => 0.95],
+        $word,
+        ['text' => 'Stop.', 'start_ms' => 920, 'end_ms' => 980, 'probability' => 0.98],
+    ];
     $checksum = hash_file('sha256', $path);
 
     actingAs($ctx['user'])->postJson($route, ['transcript' => ['media_sha256' => str_repeat('b', 64), 'words' => [$word]]])
@@ -361,17 +366,69 @@ test('привязывает распознанное время к видео �
         ->assertUnprocessable()
         ->assertJsonValidationErrors('transcript.words.1');
 
-    actingAs($ctx['user'])->postJson($route, ['transcript' => ['media_sha256' => $checksum, 'words' => [$word]]])
+    actingAs($ctx['user'])->postJson($route, ['transcript' => ['media_sha256' => $checksum, 'words' => $words, 'gaps_rechecked' => true]])
         ->assertOk()
         ->assertJsonPath('dialogue_timing.0.status', 'outside_window')
-        ->assertJsonPath('dialogue_timing.0.start_delta_ms', 550)
+        ->assertJsonPath('dialogue_repetitions.0', ['after_line' => 1, 'word' => 'Stop', 'start_ms' => 920, 'end_ms' => 980, 'probability' => 0.98])
+        ->assertJsonPath('dialogue_timing.0.start_delta_ms', 500)
         ->assertJsonPath('dialogue_timing.0.end_delta_ms', 450);
 
     actingAs($ctx['user'])->postJson($route)
         ->assertOk()
-        ->assertJsonPath('dialogue_timing.0.observed_start_ms', 650);
+        ->assertJsonPath('speech_evidence.gaps_rechecked', true)
+        ->assertJsonPath('dialogue_repetitions.0.start_ms', 920)
+        ->assertJsonPath('dialogue_timing.0.observed_start_ms', 600);
 
     actingAs($ctx['user'])->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $otherTake]))
         ->assertOk()
+        ->assertJsonCount(0, 'dialogue_repetitions')
+        ->assertJsonPath('speech_evidence.transcript_available', false)
         ->assertJsonPath('dialogue_timing.0.status', 'transcript_unavailable');
 });
+
+test('проверяет монтаж по указанию автора или отдельному запросу', function (?bool $continuous, string $camera, bool $manual, bool $checked, ?bool $expected): void {
+    $disk = Storage::fake('local');
+    $home = Storage::fake('codex');
+    $home->put('auth.json', '{}');
+    config(['services.codex.home' => $home->path('')]);
+    $ctx = episodeHttpFixture(specification: ['visual_style' => 'Cyanotype photograms']);
+    $project = $ctx['episode']->series()->firstOrFail()->project()->firstOrFail();
+    $snapshot = ['video_prompt' => 'Camera: ' . json_encode(['description' => $camera], JSON_THROW_ON_ERROR)];
+
+    if ($continuous !== null) {
+        $snapshot['direction'] = ['continuous_take' => $continuous];
+    }
+    $take = Prompt::factory()->for($ctx['shot'])->for($project)->create(['input_snapshot' => $snapshot]);
+    $path = $disk->path('switch.mp4');
+    Process::run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=black:size=64x64:rate=10:duration=1',
+        '-vf', "drawbox=color=white:x=0:y=0:w=iw:h=ih:t=fill:enable='gte(t,0.5)'", '-threads', '1', $path])->throw();
+    $take->addMedia($path)->toMediaCollection(Prompt::SHOT_VIDEO);
+    Process::fake(['*codex*' => function (PendingProcess $process) {
+        File::put($process->path . '/result.json', '{"findings":[],"action_order":null}');
+
+        return Process::result();
+    }]);
+    $route = route('shots.inspection', [...$ctx['params'], 'prompt' => $take]);
+
+    $response = actingAs($ctx['user'])->postJson($route, ['inspect_transitions' => $manual])
+        ->assertOk()
+        ->assertJsonPath('shot_transitions.continuous_take', $expected)
+        ->assertJsonPath('shot_transitions.checked', $checked);
+
+    if ($checked) {
+        $response->assertJsonPath('shot_transitions.candidates.0.frame_ms', 500);
+        actingAs($ctx['user'])->postJson($route)
+            ->assertOk()
+            ->assertJsonPath('shot_transitions.checked', true)
+            ->assertJsonPath('shot_transitions.candidates.0.frame_ms', 500);
+    } else {
+        $response->assertJsonPath('shot_transitions.candidates', null);
+    }
+    expect($take->refresh()->input_snapshot)->toBe($snapshot);
+})->with([
+    'непрерывный план' => [true, 'Follow her around the turn.', false, true, true],
+    'монтаж разрешён' => [false, 'One continuous take.', false, false, false],
+    'крупность без запрета монтажа' => [null, 'Hold a close two-shot.', false, false, null],
+    'наблюдение по отдельному запросу' => [null, 'Hold a close two-shot.', true, true, null],
+    'однозначное авторское указание в старом плане' => [null, 'No cuts.', false, true, true],
+]);

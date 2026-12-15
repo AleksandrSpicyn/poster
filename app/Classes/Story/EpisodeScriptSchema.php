@@ -33,6 +33,7 @@ class EpisodeScriptSchema
                 'reference_ids' => $schema->array()->items($schema->integer()->min(1))->max(10)->required(),
                 'notes' => $schema->string()->max(3000)->required(),
                 'reflection' => $schema->string()->min(1)->max(1500)->nullable()->required(),
+                'continuous_take' => $schema->boolean()->nullable()->required(),
                 'location' => $schema->string()->min(1)->max(1000)->nullable()->required(),
                 'time' => $schema->string()->min(1)->max(255)->nullable()->required(),
             ])->required(),

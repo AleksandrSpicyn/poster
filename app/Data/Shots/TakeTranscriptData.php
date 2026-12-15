@@ -18,6 +18,7 @@ final class TakeTranscriptData extends Data
     public function __construct(
         #[Regex('/\A[a-f0-9]{64}\z/')] public string $media_sha256,
         #[Present, ListType, Max(2048), DataCollectionOf(RecognizedWordData::class)] public array $words,
+        public bool $gaps_rechecked = false,
     ) {}
 
     public function assertMatches(string $mediaSha256, int $durationMs): void

@@ -31,6 +31,13 @@ export interface TakeInspection {
         status: 'observed_in_order' | 'response_before_prerequisite' | 'insufficient_evidence';
         observations: { frame_ms: number; evidence: string }[];
     } | null;
+    speech_evidence?: { transcript_available: boolean; gaps_rechecked: boolean } | null;
+    shot_transitions?: {
+        continuous_take: boolean | null;
+        checked: boolean;
+        candidates: { previous_frame_ms: number; frame_ms: number; score: number; possible_flash: boolean }[] | null;
+    };
+    dialogue_repetitions?: { after_line: number; word: string; start_ms: number; end_ms: number; probability: number }[];
     dialogue_timing?: {
         line: number;
         planned_start_ms: number;

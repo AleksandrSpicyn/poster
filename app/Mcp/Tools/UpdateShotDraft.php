@@ -62,6 +62,7 @@ final class UpdateShotDraft extends ScopedShotTool
             'source_prompt_id' => $schema->integer()->nullable(), 'source_assembly_id' => $schema->integer()->nullable(), 'source_time_ms' => $schema->integer()->min(0),
             'direction' => $schema->object(['location' => $schema->string()->min(1)->max(1000)->nullable(), 'time' => $schema->string()->min(1)->max(255)->nullable(),
                 'reflection' => $schema->string()->max(1500)->nullable(),
+                'continuous_take' => $schema->boolean()->nullable(),
                 'intermediate_frame' => $schema->object(['media_id' => $schema->integer()->min(1)->required(), 'time_ms' => $schema->integer()->min(1)->required()])->nullable(), 'dramatic_purpose' => $schema->string()->max(1500)->nullable(), 'constraints' => $schema->string()->max(3000)->nullable()]), 'dialogue' => $this->dialogueSchema($schema)])->withoutAdditionalProperties()->required()];
     }
 

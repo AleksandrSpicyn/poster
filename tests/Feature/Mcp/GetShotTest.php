@@ -222,3 +222,35 @@ test('наследует место и время сцены с учётом п�
     'после переезда' => [['location' => 'Inside the carriage', 'opening_frame' => 'A passenger adjusts her collar.'], 'Inside the carriage', 'Before sunrise', 'Old platform'],
     'спустя сутки' => [['time' => 'Following evening'], 'Old platform', 'Following evening', 'Before sunrise'],
 ]);
+
+test('сохраняет режим монтажа только в выбранном сериале', function (): void {
+    Storage::fake('local');
+    $contexts = [];
+
+    foreach (['Woodcut documentary', 'Clay animation', 'Paper-cut science demonstration'] as $style) {
+        $contexts[] = $ctx = episodeHttpFixture(specification: ['visual_style' => $style]);
+        serialReferenceMedia($ctx['revision']->characterRevisions()->firstOrFail());
+    }
+
+    foreach ([true, false, null] as $required) {
+        $episode = $contexts[2]['episode']->refresh();
+        $series = $episode->series()->firstOrFail();
+        $scope = ['project_id' => $series->project_id, 'series_id' => $series->id];
+        config(['production.mcp_read_project_id' => $series->project_id, 'production.mcp_draft_enabled' => true, 'services.video.provider' => 'seedance']);
+        $shot = $episode->currentRevision()->sole()->scenes()->sole()->shots()->sole();
+
+        PosterServer::tool(UpdateShotDraft::class, [...$scope, 'shot_id' => $shot->id, 'expected_version' => $episode->lock_version,
+            'patch' => ['action' => 'A paper seed unfolds into a tree.', 'direction' => ['continuous_take' => $required]]])->assertOk();
+        $draft = $episode->refresh()->currentRevision()->sole()->scenes()->sole()->shots()->sole();
+        $args = [...$scope, 'shot_id' => $draft->id];
+        expect($draft->direction()?->continuous_take)->toBe($required);
+        expect(array_key_exists('continuous_take', (array) $draft->camera['direction']))->toBe($required !== null);
+
+        PosterServer::tool(CompileRequest::class, $args)
+            ->assertStructuredContentPath('payload.content.0.text', static fn(string $text): bool => str_contains($text, 'Paper-cut science demonstration')
+                && str_contains($text, 'One continuous take') === ($required === true) && str_contains($text, 'Cuts are allowed') === ($required === false));
+    }
+    expect($contexts[0]['shot']->refresh()->direction()?->continuous_take)->toBeNull()
+        ->and($contexts[1]['shot']->refresh()->direction()?->continuous_take)->toBeNull();
+    Http::assertNothingSent();
+});

@@ -226,6 +226,11 @@ readonly class PrepareShotGenerationInput
         }
 
         $camera = json_encode($cameraSettings, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $videoCamera = $camera . match ($direction?->continuous_take) {
+            true => "\nOne continuous take from the opening frame to the end. Carry the scripted camera and subject motion through every beat without cuts or angle resets.",
+            false => "\nCuts are allowed where the staging calls for them.",
+            null => '',
+        };
         $shotSetting = $setting;
         $sceneNotes = $revision->context_snapshot['scene_notes'] ?? null;
 
@@ -251,6 +256,7 @@ readonly class PrepareShotGenerationInput
         foreach ($shot->dialogue as $index => $entry) {
             $line = DialogueLineData::from($entry);
             $speaker = $cast->get($line->character_id) ?? throw new RuntimeException('Missing dialogue speaker.');
+            $number = $index + 1;
 
             $timed = $line->start_ms !== null && $line->end_ms !== null;
 
@@ -260,7 +266,7 @@ readonly class PrepareShotGenerationInput
 
             if ($compactPrompt) {
                 $timing = $timed ? $line->start_ms . '–' . $line->end_ms . ' ms ' : '';
-                $scheduledLines[] = $timing . $speaker->name . ' (' . $spokenLanguage . '): {' . $line->text . '}';
+                $scheduledLines[] = "Line $number: " . $timing . $speaker->name . ' (' . $spokenLanguage . '): {' . $line->text . '}';
             } else {
                 unset($spokenLines[$index]['delivery']);
             }
@@ -270,12 +276,11 @@ readonly class PrepareShotGenerationInput
             }
 
             $delivery = trim($line->delivery ?? '');
-            $number = $index + 1;
 
             if ($delivery === '') {
                 $missingDeliveryLines[] = $number;
             } else {
-                $deliveryNotes[] = "Line $number ($speaker->name): $delivery";
+                $deliveryNotes[] = "Line $number ($speaker->name): " . $this->deliveryByWordPosition($delivery, $line->text);
             }
         }
 
@@ -316,14 +321,14 @@ readonly class PrepareShotGenerationInput
                 }
             }
 
-            $dialogueClock .= "\nSpoken language: $spokenLanguage. Exact words and speakers in script order:\n$dialogue\n";
+            $dialogueClock .= "\nSpoken language: $spokenLanguage. Say each line once, in order, at its cue:\n$dialogue\n";
         }
 
         $sound = match (true) {
             $track !== null => "Perform the scheduled dialogue with matching lip movements, timing and pauses: $dialogue. The approved dialogue soundtrack will be applied in the edit.",
             $audioMode === SeriesAudioMode::SILENT => 'Completely silent video. No speech, narration, music, singing, sound effects or any other audio.',
             $dialogueClock !== '' => "Use each character's pinned voice blueprint and delivery for the scheduled lines. Keep voices distinct and consistent. Do not narrate the production instructions.",
-            $hasDialogue => "Spoken language: $spokenLanguage. Speak only these exact dialogue lines at their scheduled times, using each character's pinned voice blueprint and delivery: $dialogue. Keep voices distinct and consistent. Do not narrate the production instructions.",
+            $hasDialogue => "Spoken language: $spokenLanguage. Speak each scripted line once at its cue, using each character's pinned voice blueprint and delivery: $dialogue. Keep voices distinct and consistent. Do not narrate the production instructions.",
             default => 'No speech, narration, commentary, singing or intelligible vocals. Use natural ambience and sounds of the actions in this shot. Include music only if explicitly requested for this shot.',
         };
 
@@ -473,7 +478,7 @@ Setting: $videoSetting
 $sceneContext
 $videoOpening
 Style: $style
-Camera: $camera
+Camera: $videoCamera
 {$finalState}{$seriesContext}
 Cast: $characterPrompt
 $sound
@@ -487,7 +492,7 @@ Pinned character versions: $characterPrompt
 Scene: $setting
 Scene objective: {$scene->objective}
 Scene opening state (background context): $initialState
-Camera: $camera
+Camera: $videoCamera
 Action: $videoAction
 Shot endpoint: $finalState
 Transition: {$shot->transition_mode->value}. Begin directly from the supplied first frame; its visible state takes precedence over an earlier scene opening state. Preserve appearance, clothing, object positions and coherent motion except for the changes explicitly scripted. Execute the beats in the intended order so each develops the action, relationship, knowledge or tension required by the scene. Dialogue and stillness can carry the progression; do not replace them with an invented physical gag. Allocate time for the specified result and hold it long enough to read. Do not add an unplanned gesture loop, reset, reversal or mystery, or substitute staring and smiling for required events. Respect a deliberate story loop, ambiguous ending or cliffhanger when explicitly scripted; do not impose a resolution on an unfinished scene.
@@ -604,6 +609,44 @@ TEXT;
             'video_prompt' => $videoPrompt,
             'video' => $voiceDirections === [] && $videoReferences === [] ? $settings->videoSnapshot() : [...$settings->videoSnapshot(), 'aspect_ratio' => '9:16'],
         ];
+    }
+
+    /** Keep quoted words in an acting note from doubling as additional dialogue in the model prompt. */
+    private function deliveryByWordPosition(string $delivery, string $line): string
+    {
+        $tokens = static function (string $value): array {
+            preg_match_all("/[\p{L}\p{M}\p{N}]+(?:'[\p{L}\p{M}\p{N}]+)*/u", mb_strtolower(str_replace('’', "'", $value)), $matches);
+
+            return $matches[0];
+        };
+        $words = $tokens($line);
+
+        return preg_replace_callback('/(?|"([^"\n]+)"|“([^”\n]+)”|«([^»\n]+)»|‘([^\n]+?)’(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])\'([^\n]+?)\'(?![\p{L}\p{N}]))/u', static function (array $match) use ($words, $tokens): string {
+            $quoted = $tokens($match[1]);
+
+            if ($quoted === []) {
+                return $match[0];
+            }
+
+            $position = null;
+
+            foreach (array_keys($words, $quoted[0], true) as $offset) {
+                if (array_slice($words, $offset, count($quoted)) !== $quoted) {
+                    continue;
+                }
+
+                if ($position !== null) {
+                    return $match[0];
+                }
+                $position = $offset + 1;
+            }
+
+            if ($position === null) {
+                return $match[0];
+            }
+
+            return count($quoted) === 1 ? "word $position" : 'words ' . $position . '–' . ($position + count($quoted) - 1);
+        }, $delivery) ?? throw new RuntimeException('Could not format dialogue delivery.');
     }
 
     /**

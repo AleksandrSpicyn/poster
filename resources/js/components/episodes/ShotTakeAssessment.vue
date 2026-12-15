@@ -198,6 +198,20 @@ async function inspect() {
                         </li>
                     </ul>
                 </template>
+                <template v-if="inspection.shot_transitions?.checked">
+                    <p v-if="inspection.shot_transitions.candidates === null">Проверка резких переходов недоступна.</p>
+                    <p v-for="cut in inspection.shot_transitions.candidates ?? []" :key="'cut-' + cut.frame_ms">
+                        {{ cut.frame_ms }} мс · Резкое изменение изображения. {{ cut.possible_flash ? 'Возможна вспышка.' : 'Возможна склейка.' }}
+                        <template v-if="inspection.shot_transitions.continuous_take === true">По постановке кадр непрерывный.</template>
+                    </p>
+                </template>
+                <p v-if="inspection.speech_evidence?.transcript_available && !inspection.speech_evidence.gaps_rechecked">
+                    Пробелы в расшифровке отдельно не проверялись. В них может быть пропущена речь.
+                </p>
+                <p v-for="repeat in inspection.dialogue_repetitions" :key="'repeat-' + repeat.after_line + '-' + repeat.start_ms">
+                    После реплики №{{ repeat.after_line }} повторно распознано слово «{{ repeat.word }}» ({{ repeat.start_ms }}–{{ repeat.end_ms }}
+                    мс).
+                </p>
                 <p v-for="line in inspection.dialogue_timing" :key="'timing-' + line.line">
                     Реплика №{{ line.line }} · по плану {{ line.planned_start_ms }}–{{ line.planned_end_ms }} мс.
                     <template v-if="line.observed_start_ms !== null && line.observed_end_ms !== null">

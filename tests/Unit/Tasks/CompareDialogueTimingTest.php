@@ -51,3 +51,39 @@ test('оставляет неопределённую или обрезанну�
     'левый край' => ['Открой дверь', 0, 800, 1.0, false],
     'правый край' => ['Открой дверь', 100, 2000, 1.0, false],
 ]);
+
+test('помечает только уверенный внеплановый повтор в расшифровке', function (array $phrases, array $spoken, int $count): void {
+    $sha = str_repeat('a', 64);
+    $dialogue = [];
+
+    foreach ($phrases as $index => $text) {
+        $dialogue[] = ['text' => $text, 'start_ms' => 1500 * $index, 'end_ms' => 1500 * $index + 1200];
+    }
+    $words = [];
+
+    /** @var list<array{string, float}> $spoken */
+    foreach ($spoken as $i => [$text, $probability]) {
+        $words[] = new RecognizedWordData($text, 100 + 200 * $i, 250 + 200 * $i, $probability);
+    }
+    $transcript = new TakeTranscriptData($sha, $words);
+    $compare = new CompareDialogueTiming();
+    $timing = $compare->run($dialogue, $transcript, 4000, $sha);
+
+    $actual = $compare->trailingRepetitions($dialogue, $transcript, $timing, 4000);
+
+    expect($actual)->toHaveCount($count);
+
+    if ($count > 0) {
+        expect($actual[0])->toBe(['after_line' => 1, 'word' => 'HALT', 'start_ms' => 500, 'end_ms' => 650, 'probability' => 0.88])
+            ->and($timing[0]['observed_end_ms'])->toBe(450);
+    }
+})->with([
+    'лишнее слово' => [['Now halt!'], [['Now', 1], ['halt.', 1], ['HALT!', .88]], 1],
+    'лишнее слово перед следующей репликой' => [['Now halt!', 'Ready?'], [['Now', 1], ['halt.', 1], ['HALT!', .88], ['Ready', 1]], 1],
+    'сам повтор не уверен' => [['Now halt!'], [['Now', 1], ['halt.', 1], ['HALT!', .65]], 0],
+    'предыдущее слово не уверено' => [['Now halt!'], [['Now', 1], ['halt.', .6], ['HALT!', .91]], 0],
+    'повтор предусмотрен фразой' => [['Now halt, halt!'], [['Now', 1], ['halt.', 1], ['HALT!', .88]], 0],
+    'слово открывает соседнюю реплику' => [['Now halt!', 'Halt here.'], [['Now', 1], ['halt.', 1], ['HALT!', .88], ['here', 1]], 0],
+    'соседняя реплика распознана частично' => [['Now halt!', 'Halt here.'], [['Now', 1], ['halt.', 1], ['HALT!', .88]], 0],
+    'через другое слово' => [['Now halt!'], [['Now', 1], ['halt.', 1], ['again', .95], ['HALT!', .88]], 0],
+]);
