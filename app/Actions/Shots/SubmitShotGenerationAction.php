@@ -86,16 +86,6 @@ readonly class SubmitShotGenerationAction
                     $receipt = $operation->result_snapshot ?? [];
 
                     if ($generator instanceof Loopling) {
-                        if (! $isReplay) {
-                            $rate = data_get($operation->request_snapshot, 'loopling_quote.rate_e4');
-
-                            if (! is_int($rate)) {
-                                throw new RuntimeException('Отсутствует сохранённый тариф Loopling.');
-                            }
-
-                            $generator->verifyRate($request, $rate);
-                        }
-
                         $grant = $receipt['submit_approval'] ?? null;
 
                         if (is_array($grant) && (($grant['expires_at'] ?? 0) <= now()->timestamp
@@ -108,6 +98,11 @@ readonly class SubmitShotGenerationAction
                             $this->update->run($operation, GenerationOperationStatus::FRAME_REVIEW, ['result_snapshot' => $receipt, 'error_code' => 'frame_approval_stale']);
 
                             return;
+                        }
+
+                        if (! $isReplay) {
+                            $rateLimit = $this->maximumLooplingRate($operation, is_array($grant) ? $grant : null);
+                            $generator->verifyRate($request, $rateLimit);
                         }
 
                         $binding = Snapshot::hash([
@@ -231,5 +226,31 @@ readonly class SubmitShotGenerationAction
                 }
             }
         });
+    }
+
+    /** @param array<array-key, mixed>|null $grant */
+    private function maximumLooplingRate(GenerationOperation $operation, ?array $grant): int
+    {
+        $rate = data_get($operation->request_snapshot, 'loopling_quote.rate_e4');
+
+        if (! is_int($rate) || $rate < 0) {
+            throw new RuntimeException('Отсутствует сохранённый тариф Loopling.');
+        }
+
+        if ($grant === null) {
+            return $rate;
+        }
+
+        $seconds = data_get($operation->request_snapshot, 'loopling_quote.billable_seconds');
+        $reserved = $grant['reserved_usd_cents'] ?? null;
+        $limit = $grant['max_usd_cents'] ?? null;
+        $reservedRate = $grant['reserved_rate_e4'] ?? $rate;
+
+        if (! is_int($seconds) || $seconds < 1 || ! is_int($reserved) || $reserved < 0
+            || ! is_int($limit) || $limit < 0 || ! is_int($reservedRate) || $reservedRate < 0) {
+            throw new RuntimeException('Отсутствует согласованный бюджет Loopling.');
+        }
+
+        return min($rate, $reservedRate, intdiv(min($reserved, $limit) * 100, $seconds));
     }
 }

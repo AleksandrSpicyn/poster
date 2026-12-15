@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Shots;
 
+use App\Classes\Billing\LooplingQuote;
 use App\Classes\Story\Snapshot;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
@@ -17,7 +18,7 @@ final readonly class PreviewVideoApprovalAction
 {
     public function __construct(private CompileShotPreview $compiler) {}
 
-    /** @return array{input_hash:string,frame_sha256:string,payload_hash:string,payload:array<string,mixed>,frame_media_id:int,estimate:mixed,warnings:array<string,mixed>,warnings_hash:?string,active_approval:?array{id:string,hash:string,expires_at:int,max_usd_cents:int},previous_expired:bool} */
+    /** @return array{input_hash:string,frame_sha256:string,payload_hash:string,payload:array<string,mixed>,frame_media_id:int,estimate:?array{currency:string,rate_e4:int,input_ms:?int,output_seconds:int,billable_seconds:int,estimated_cents:int},warnings:array<string,mixed>,warnings_hash:?string,active_approval:?array{id:string,hash:string,expires_at:int,max_usd_cents:int},previous_expired:bool} */
     public function run(Series $series, Prompt $take, GenerationOperation $operation, ?int $assetId): array
     {
         if ($take->project_id !== $series->project_id || $operation->prompt_id !== $take->id
@@ -59,6 +60,6 @@ final readonly class PreviewVideoApprovalAction
         return ['active_approval' => $active ? ['id' => $grant['id'], 'hash' => $bound, 'expires_at' => $expiresAt, 'max_usd_cents' => $grant['max_usd_cents']] : null,
             'previous_expired' => $matches && ! $active, 'warnings' => $warnings, 'warnings_hash' => $warnings === [] ? null : Snapshot::hash($warnings), 'input_hash' => Snapshot::hash($operation->request_snapshot), 'frame_sha256' => $hash,
             'payload_hash' => Snapshot::hash($payload), 'payload' => $payload, 'frame_media_id' => $frame->id,
-            'estimate' => $operation->request_snapshot['loopling_quote'] ?? null];
+            'estimate' => LooplingQuote::withinSnapshot($operation->request_snapshot)];
     }
 }

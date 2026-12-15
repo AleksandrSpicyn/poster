@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Classes\Billing;
 
+use App\Classes\Story\Snapshot;
 use App\Enums\VideoModel;
+use App\Enums\VideoProvider;
 use InvalidArgumentException;
 
 final class LooplingQuote
@@ -27,5 +29,38 @@ final class LooplingQuote
         }
 
         return ['currency' => 'USD', 'rate_e4' => $rate, 'input_ms' => $inputMs, 'output_seconds' => $seconds, 'billable_seconds' => $billable, 'estimated_cents' => intdiv($billable * $rate + 99, 100)];
+    }
+    /**
+     * @param array<string, mixed> $snapshot
+     * @return array{currency:string,rate_e4:int,input_ms:?int,output_seconds:int,billable_seconds:int,estimated_cents:int}|null
+     */
+    public static function withinSnapshot(array $snapshot): ?array
+    {
+        $video = $snapshot['video'] ?? null;
+        $quote = $snapshot['loopling_quote'] ?? null;
+        $inputMs = data_get($snapshot, 'animatic.duration_ms');
+
+        if (! is_array($video) || ($video['provider'] ?? null) !== VideoProvider::LOOPLING->value
+            || ! is_string($video['model'] ?? null) || ! is_string($video['resolution'] ?? null)
+            || ! is_int($video['duration'] ?? null) || $video['duration'] < 1
+            || ($inputMs !== null && (! is_int($inputMs) || $inputMs < 1)) || ! is_array($quote) || ! is_int($quote['rate_e4'] ?? null)) {
+            return null;
+        }
+
+        try {
+            $current = self::forClip($video['model'], $video['resolution'], $video['duration'], $inputMs);
+        } catch (InvalidArgumentException) {
+            return null;
+        }
+
+        $previousRate = $quote['rate_e4'];
+
+        if ($previousRate < $current['rate_e4'] || $previousRate > intdiv(PHP_INT_MAX - 99, $current['billable_seconds'])) {
+            return null;
+        }
+
+        $previous = [...$current, 'rate_e4' => $previousRate, 'estimated_cents' => intdiv($previousRate * $current['billable_seconds'] + 99, 100)];
+
+        return Snapshot::hash($previous) === Snapshot::hash($quote) ? $current : null;
     }
 }

@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace App\Actions\Shots;
 
-use App\Classes\Billing\LooplingQuote;
 use App\Classes\Story\Snapshot;
 use App\Data\Shots\IssueVideoApprovalData;
 use App\Enums\GenerationOperationStatus;
-use App\Enums\VideoProvider;
 use App\Models\GenerationOperation;
 use App\Models\Prompt;
 use App\Models\Series;
@@ -18,7 +16,6 @@ use App\Tasks\Shots\ApproveOpeningFrame;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use InvalidArgumentException;
 
 final readonly class IssueVideoApprovalAction
 {
@@ -48,23 +45,9 @@ final readonly class IssueVideoApprovalAction
                 throw ValidationException::withMessages(['snapshot' => 'Обновите просмотр изменившегося запроса и кадра.']);
             }
 
-            $video = $snapshot['video'] ?? null;
-            $quote = $snapshot['loopling_quote'] ?? null;
-            $inputMs = data_get($snapshot, 'animatic.duration_ms');
+            $estimate = $preview['estimate'];
 
-            if (! is_array($video) || ($video['provider'] ?? null) !== VideoProvider::LOOPLING->value
-                || ! is_string($video['model'] ?? null) || ! is_string($video['resolution'] ?? null) || ! is_int($video['duration'] ?? null)
-                || ($inputMs !== null && ! is_int($inputMs)) || ! is_array($quote)) {
-                throw ValidationException::withMessages(['budget' => 'Нет подтверждаемой оценки стоимости этой видеогенерации.']);
-            }
-
-            try {
-                $estimate = LooplingQuote::forClip($video['model'], $video['resolution'], $video['duration'], $inputMs);
-            } catch (InvalidArgumentException) {
-                throw ValidationException::withMessages(['budget' => 'Тариф недоступен для сохранённых параметров.']);
-            }
-
-            if (Snapshot::hash($estimate) !== Snapshot::hash($quote) || $estimate['estimated_cents'] > $data->max_usd_cents) {
+            if ($estimate === null || $estimate['estimated_cents'] > $data->max_usd_cents) {
                 throw ValidationException::withMessages(['budget' => 'Тариф изменился или стоимость превышает лимит.']);
             }
 
@@ -72,11 +55,12 @@ final readonly class IssueVideoApprovalAction
             $grant = $receipt['submit_approval'] ?? null;
 
             if (! is_array($grant) || ($grant['hash'] ?? null) !== $hash || ($grant['max_usd_cents'] ?? null) !== $data->max_usd_cents
+                || ($grant['estimated_usd_cents'] ?? null) !== $estimate['estimated_cents']
                 || ($grant['expires_at'] ?? 0) <= now()->timestamp || isset($grant['consumed_at'])) {
                 $grant = [
                     'id' => (string) Str::uuid(), 'hash' => $hash,
                     'warnings_hash' => $preview['warnings_hash'], 'payload_hash' => $payloadHash, 'approved_by' => $owner->id, 'max_usd_cents' => $data->max_usd_cents,
-                    'estimated_usd_cents' => $estimate['estimated_cents'], 'expires_at' => now()->addMinutes(15)->timestamp,
+                    'estimated_usd_cents' => $estimate['estimated_cents'], 'rate_e4' => $estimate['rate_e4'], 'expires_at' => now()->addMinutes(15)->timestamp,
                 ];
             }
 

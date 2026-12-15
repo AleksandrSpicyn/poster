@@ -1409,3 +1409,44 @@ test('отклоняет аниматик из другого сериала д�
     expect($shot->prompts()->exists())->toBeFalse();
     Http::assertNothingSent();
 });
+
+test('проверяет живой тариф Loopling перед отправкой видео', function (float $price, ?array $grant, bool $allowed): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    $series = $shot->scene?->episodeRevision?->episode->series ?? throw new RuntimeException('Missing series');
+    $series->update(['specification' => [...$series->specification, 'video_model' => 'seedance-2.5-flash']]);
+    $shot->update(['duration_ms' => 5000]);
+    config(['services.loopling.api_key' => 'test-loopling', 'filesystems.disks.loopling-inputs.root' => Storage::disk('local')->path('')]);
+    URL::forceScheme('https');
+    Bus::fake();
+    fakeSerialOpeningFrame();
+    Http::fake([
+        'loopling.ai/v1/models/*' => Http::response(['available' => true, 'id' => 'seedance-2.5-flash',
+            'availability' => ['resolutions' => ['480p' => true]], 'pricing' => ['usd_payg_per_second' => ['480p' => $price]]]),
+        'loopling.ai/v1/video/generations' => Http::response(['id' => 'approved-rate'], 202),
+    ]);
+    $take = app(RequestShotGenerationAction::class)->run($shot, $actor);
+    app(SubmitShotGenerationAction::class)->run($take->generationOperations()->sole()->id);
+    $video = $take->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->sole();
+
+    if ($grant !== null) {
+        $grant['expires_at'] = now()->addMinute()->timestamp;
+        $grant['consumed_at'] = now()->timestamp;
+        $grant['payload_hash'] = Snapshot::hash(app(CompileShotPreview::class)->run($video->request_snapshot));
+        $video->update(['result_snapshot' => [...($video->result_snapshot ?? []), 'submit_approval' => $grant]]);
+    }
+
+    app(SubmitShotGenerationAction::class)->run($video->id);
+
+    expect($video->refresh()->status)->toBe($allowed ? GenerationOperationStatus::SUBMITTED : GenerationOperationStatus::FAILED)
+        ->and($video->external_id)->toBe($allowed ? 'approved-rate' : null);
+    expect(Http::recorded(fn(Request $request): bool => $request->method() === 'POST'))->toHaveCount($allowed ? 1 : 0);
+})->with([
+    'снижение без делегирования' => [0.0463, null, true],
+    'рост даже в дробной части тарифа' => [0.056401, null, false],
+    'некорректный отрицательный тариф' => [-0.04, null, false],
+    'старое разрешение без ставки' => [0.0463, ['reserved_usd_cents' => 29, 'max_usd_cents' => 30], true],
+    'снижение после резерва' => [0.0400, ['reserved_rate_e4' => 450, 'reserved_usd_cents' => 23, 'max_usd_cents' => 25], true],
+    'превышена ставка резерва' => [0.0451, ['reserved_rate_e4' => 450, 'reserved_usd_cents' => 23, 'max_usd_cents' => 25], false],
+    'превышен резерв' => [0.0500, ['reserved_usd_cents' => 23, 'max_usd_cents' => 30], false],
+    'превышен лимит' => [0.0500, ['reserved_usd_cents' => 29, 'max_usd_cents' => 24], false],
+]);

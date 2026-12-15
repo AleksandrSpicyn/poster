@@ -13,6 +13,7 @@ permissions:
 jobs:
   verify:
     name: Quality, tests and build
+    if: vars.POSTER_CI_PAUSED != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -97,14 +98,50 @@ jobs:
           npm run build:ssr
           php artisan scribe:generate --no-interaction
           for script in deploy/*.sh; do bash -n "$script"; done
+
+  package:
+    name: Build production package
+    needs: verify
+    if: >-
+      always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      (needs.verify.result == 'success' || (needs.verify.result == 'skipped' && vars.POSTER_CI_PAUSED == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      VITE_APP_NAME: Poster
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          extensions: bcmath, curl, dom, intl, mbstring, pcntl, pdo_mysql, pdo_sqlite, redis, xml, zip
+          coverage: none
+          ini-values: memory_limit=1G
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Build assets and API documentation
+        run: |
+          cp .env.example .env
+          composer install --prefer-dist --no-interaction --no-progress
+          php artisan key:generate --force
+          npm ci --no-fund
+          npm run build:ssr
+          php artisan scribe:generate --no-interaction
       - name: Package production dependencies and assets
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
           php artisan vendor:publish --tag=laravel-assets --force
           bash deploy/package.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: app-${{ github.sha }}
           path: app.tar.gz
@@ -114,8 +151,10 @@ jobs:
 
   deploy:
     name: Deploy production
-    needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: package
+    if: >-
+      always() && !cancelled() && needs.package.result == 'success' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:

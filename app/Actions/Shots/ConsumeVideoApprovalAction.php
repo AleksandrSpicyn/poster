@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Shots;
 
+use App\Classes\Billing\LooplingQuote;
 use App\Classes\Story\Snapshot;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
@@ -51,15 +52,18 @@ final readonly class ConsumeVideoApprovalAction
             $snapshot = $operation->request_snapshot;
             $inputHash = Snapshot::hash($snapshot);
             $bound = Snapshot::hash(['operation' => $operationId, 'input' => $inputHash, 'frame' => $receipt['approved_frame_sha256'] ?? null, 'asset' => $receipt['approved_frame_id'] ?? null, 'payload' => Snapshot::hash($this->compiler->run($snapshot))]);
-            $cost = data_get($snapshot, 'loopling_quote.estimated_cents');
+            $estimate = LooplingQuote::withinSnapshot($snapshot);
+            $approvedRate = $grant['rate_e4'] ?? data_get($snapshot, 'loopling_quote.rate_e4');
 
-            if ($bound !== $hash || $context->prompt->input_hash !== $inputHash || ! is_int($cost)
-                || $cost !== ($grant['estimated_usd_cents'] ?? null) || $cost > ($grant['max_usd_cents'] ?? 0)) {
+            if ($bound !== $hash || $context->prompt->input_hash !== $inputHash || $estimate === null || ! is_int($approvedRate)
+                || $estimate['rate_e4'] > $approvedRate || $estimate['estimated_cents'] > ($grant['estimated_usd_cents'] ?? 0)
+                || $estimate['estimated_cents'] > ($grant['max_usd_cents'] ?? 0)) {
                 throw ValidationException::withMessages(['approval' => 'approval_mismatch']);
             }
 
             $grant['consumed_at'] = now()->timestamp;
-            $grant['reserved_usd_cents'] = $cost;
+            $grant['reserved_usd_cents'] = $estimate['estimated_cents'];
+            $grant['reserved_rate_e4'] = $estimate['rate_e4'];
             $this->operations->update($operation, ['status' => GenerationOperationStatus::PLANNED,
                 'next_check_at' => now(), 'result_snapshot' => [...$receipt, 'submit_approval' => $grant]]);
             SubmitShotGenerationJob::dispatch($operationId)->afterCommit();

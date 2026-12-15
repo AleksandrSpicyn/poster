@@ -21,7 +21,6 @@ use App\Support\Integrations\Payload;
 use Illuminate\Container\Attributes\Config;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
 use RuntimeException;
@@ -66,23 +65,20 @@ final readonly class Loopling extends AsyncVideoGenerator
         );
     }
 
-    public function verifyRate(VideoGenerationRequestData $request, int $quotedRate): void
+    public function verifyRate(VideoGenerationRequestData $request, int $maximumRate): void
     {
-        $rates = Cache::remember('loopling:pricing:' . $request->model, 60, static function () use ($request): array {
-            $catalog = Http::acceptJson()->withoutRedirecting()->connectTimeout(5)->timeout(10)
-                ->get('https://loopling.ai/v1/models/' . rawurlencode($request->model))->throw();
+        $catalog = Http::acceptJson()->withoutRedirecting()->connectTimeout(5)->timeout(10)
+            ->get('https://loopling.ai/v1/models/' . rawurlencode($request->model))->throw();
 
-            if ($catalog->json('available') !== true || $catalog->json('id') !== $request->model) {
-                throw new RuntimeException('Модель Loopling временно недоступна.');
-            }
+        if ($catalog->json('available') !== true || $catalog->json('id') !== $request->model) {
+            throw new RuntimeException('Модель Loopling временно недоступна.');
+        }
 
-            return ['pricing' => $catalog->json('pricing'), 'resolutions' => $catalog->json('availability.resolutions')];
-        });
         $field = $request->referenceVideoUrls === [] ? 'usd_payg_per_second' : 'usd_payg_per_second_with_video';
-        $rate = data_get($rates, 'pricing.' . $field . '.' . $request->resolution);
+        $rate = $catalog->json('pricing.' . $field . '.' . $request->resolution);
 
-        if (data_get($rates, 'resolutions.' . $request->resolution) !== true || ! is_numeric($rate)
-            || (int) round((float) $rate * 10000) !== $quotedRate) {
+        if ($catalog->json('availability.resolutions.' . $request->resolution) !== true || ! is_numeric($rate)
+            || (float) $rate < 0 || (float) $rate > $maximumRate / 10000) {
             throw new RuntimeException('Изменились доступность или тариф Loopling. Пересчитайте стоимость дубля.');
         }
     }
