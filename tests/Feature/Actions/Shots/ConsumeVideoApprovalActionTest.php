@@ -15,6 +15,7 @@ use App\Models\Prompt;
 use App\Models\Shot;
 use App\Support\Integrations\Payload;
 use Illuminate\Concurrency\ProcessDriver;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +30,7 @@ test('два процесса используют одно разрешение
 
     $database = $disk->path('approval.sqlite');
     $previous = DB::getDefaultConnection();
-    $connection = ['driver' => 'sqlite', 'database' => $database, 'foreign_key_constraints' => true, 'busy_timeout' => 5000];
+    $connection = ['driver' => 'sqlite', 'database' => $database, 'foreign_key_constraints' => true, 'busy_timeout' => 5000, 'transaction_mode' => 'IMMEDIATE'];
     config(['database.connections.approval_test' => $connection]);
     DB::setDefaultConnection('approval_test');
 
@@ -75,7 +76,7 @@ test('два процесса используют одно разрешение
     }
 });
 
-/** @param array{driver:string,database:string,foreign_key_constraints:bool,busy_timeout:int} $connection
+/** @param array{driver:string,database:string,foreign_key_constraints:bool,busy_timeout:int,transaction_mode:string} $connection
  * @param array<string, mixed> $grant
  */
 function concurrentApprovalRequest(array $connection, int $projectId, int $seriesId, int $shotId, int $jobId, array $grant): Closure
@@ -97,7 +98,11 @@ function concurrentApprovalRequest(array $connection, int $projectId, int $serie
             usleep(1000);
         }
 
-        $result = app(ConsumeVideoApprovalAction::class)->run($shot, $projectId, $seriesId, $jobId, Payload::string($grant['id'], 'id'), Payload::string($grant['hash'], 'hash'));
+        try {
+            $result = app(ConsumeVideoApprovalAction::class)->run($shot, $projectId, $seriesId, $jobId, Payload::string($grant['id'], 'id'), Payload::string($grant['hash'], 'hash'));
+        } catch (QueryException $exception) {
+            throw new RuntimeException($exception->getMessage(), previous: $exception);
+        }
 
         return ['id' => $result->id, 'dispatched' => $bus->dispatched(SubmitShotGenerationJob::class)->count()];
     };
