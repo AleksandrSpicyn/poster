@@ -6,6 +6,7 @@ namespace App\Tasks\Shots;
 
 use App\Classes\Billing\PilotShotQuote;
 use App\Classes\Story\Snapshot;
+use App\Enums\AssetUsageRights;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
 use App\Models\GenerationOperation;
@@ -42,7 +43,7 @@ readonly class ApproveOpeningFrame
 
         $image = $assetId === null ? $take->getFirstMedia(Prompt::SHOT_IMAGE) : $series->getMedia(Series::ASSETS)->firstWhere('id', $assetId);
 
-        if ($image?->getCustomProperty('rights') === 'restricted') {
+        if (AssetUsageRights::prohibitsUse($image?->getCustomProperty('rights'))) {
             throw ValidationException::withMessages(['rights' => 'Использование первого кадра ограничено.']);
         }
 

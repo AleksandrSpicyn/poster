@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
+use App\Enums\AssetUsageRights;
 use App\Enums\SeriesAssetKind;
 use App\Models\Series;
 use Illuminate\Support\Facades\Process;
@@ -22,7 +23,7 @@ final class PinShotAnimatic
 
         $rights = $asset->getCustomProperty('rights', 'unknown');
 
-        if (! is_string($rights) || $rights === 'restricted') {
+        if (! is_string($rights) || AssetUsageRights::prohibitsUse($rights)) {
             throw ValidationException::withMessages(['rights' => 'Использование аниматика ограничено.']);
         }
 

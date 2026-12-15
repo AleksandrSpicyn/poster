@@ -117,6 +117,10 @@ test('инспектор сверяет начало дубля с фактич�
         ->assertOk()
         ->assertJsonPath('frame_times_ms.0', 0);
 
+    if (! $attached) {
+        $response->assertJsonMissingPath('opening_framing');
+    }
+
     if ($expectedMode === null) {
         $response->assertJsonMissingPath('opening_frame');
     } else {
@@ -252,3 +256,51 @@ test('отклоняет интервал наблюдения за предел
         ->assertUnprocessable()
         ->assertJsonValidationErrors('inspection_window');
 });
+
+test('сопоставляет общее кадрирование с пикселями проверенного исходника', function (bool $localChange): void {
+    $disk = Storage::fake('local');
+    $home = Storage::fake('codex');
+    $home->put('auth.json', '{}');
+    config(['services.codex.home' => $home->path('')]);
+    $ctx = episodeHttpFixture();
+    $series = $ctx['episode']->series()->firstOrFail();
+    $take = Prompt::factory()->for($ctx['shot'])->for($series->project()->firstOrFail())->create(['input_snapshot' => ['series_id' => $series->id]]);
+    $source = base_path('tests/Fixtures/shot.mp4');
+    $take->addMedia($source)->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
+    $path = $disk->path('reference.jpg');
+    $scale = 'scale=384:-2' . ($localChange ? ',drawbox=x=50:y=40:w=14:h=14:color=white:t=fill' : '');
+    Process::run(['ffmpeg', '-v', 'error', '-i', $source, '-map', '0:v:0', '-frames:v', '1', '-vf', $scale, '-threads', '1', '-q:v', '3', $path])->throw();
+    $sha = hash_file('sha256', $path);
+    $take->addMedia($path)->toMediaCollection(Prompt::SHOT_IMAGE);
+    $take->generationOperations()->create(['stage' => 'video', 'status' => 'succeeded', 'request_key' => 'framing', 'idempotency_key' => 'framing',
+        'request_snapshot' => [], 'result_snapshot' => ['submission_payload' => ['first_frame_url' => 'https://media.invalid/opening-frame'], 'opening_frame_sha256' => $sha]]);
+    Process::fake(['*codex*' => function (PendingProcess $process) {
+        $findings = [
+            ['kind' => 'staging', 'evidence' => 'Wider crop than submitted.', 'confidence' => 0.98, 'frame_ms' => 0, 'opening_framing_only' => true],
+            ['kind' => 'staging', 'evidence' => 'A prop differs from the script.', 'confidence' => 0.97, 'frame_ms' => 0, 'opening_framing_only' => false],
+            ['kind' => 'anatomy', 'evidence' => 'Malformed hand.', 'confidence' => 0.96, 'frame_ms' => 0, 'opening_framing_only' => true],
+            ['kind' => 'staging', 'evidence' => 'Unexpected camera move.', 'confidence' => 0.95, 'frame_ms' => 900, 'opening_framing_only' => true],
+        ];
+        File::put($process->path . '/result.json', json_encode(['action_order' => null, 'findings' => $findings], JSON_THROW_ON_ERROR));
+
+        return Process::result();
+    }]);
+
+    $response = actingAs($ctx['user'])
+        ->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $take]), [])
+        ->assertOk()
+        ->assertJsonPath('opening_framing.near_match', ! $localChange);
+
+    $expected = ['A prop differs from the script.', 'Malformed hand.', 'Unexpected camera move.'];
+
+    if ($localChange) {
+        array_unshift($expected, 'Wider crop than submitted.');
+        expect($response->json('opening_framing.mean_rgb_difference'))->toBeLessThan(3);
+    }
+
+    $response->assertJsonCount(count($expected), 'findings');
+
+    foreach ($expected as $index => $evidence) {
+        $response->assertJsonPath("findings.$index.evidence", $evidence);
+    }
+})->with(['тот же кадр' => false, 'локальное изменение при малой средней разнице' => true]);

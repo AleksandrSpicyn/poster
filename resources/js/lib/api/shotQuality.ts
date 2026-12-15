@@ -23,6 +23,7 @@ interface Fact {
     aspect: string;
 }
 export interface TakeInspection {
+    duration_ms: number;
     findings: { kind: string; frame_ms: number | null; evidence: string; confidence: number }[];
     action_order?: {
         prerequisite: string;

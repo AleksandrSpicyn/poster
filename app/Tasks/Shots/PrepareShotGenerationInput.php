@@ -16,6 +16,7 @@ use App\Data\Shots\PinnedReferenceData;
 use App\Data\Shots\PinnedVoiceSampleData;
 use App\Data\Shots\ShotContinuationData;
 use App\Data\Shots\ShotVideoSettingsData;
+use App\Enums\AssetUsageRights;
 use App\Enums\SeriesAudioMode;
 use App\Enums\ShotCueKind;
 use App\Enums\TransitionMode;
@@ -516,7 +517,7 @@ TEXT;
         foreach ($this->media->byIds($consumedIds) as $material) {
             $status = $material->getCustomProperty('rights', 'unknown');
 
-            if ($status === 'restricted') {
+            if (AssetUsageRights::prohibitsUse($status)) {
                 throw ValidationException::withMessages(['rights' => 'Использование материала №' . $material->id . ' ограничено.']);
             }
 

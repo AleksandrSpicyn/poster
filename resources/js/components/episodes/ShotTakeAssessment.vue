@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { shotRequest, type TakeAssessment, type TakeInspection } from '@/lib/api/shotQuality';
@@ -37,6 +37,13 @@ const busy = ref(false),
     requestId = ref(''),
     lastBody = ref('');
 const inspection = ref<TakeInspection>();
+const inspectRange = ref(false);
+const rangeStart = ref(0);
+const rangeEnd = ref(props.duration);
+const videoDuration = ref<number>();
+watch([inspectRange, rangeStart, rangeEnd], () => {
+    inspection.value = undefined;
+});
 const orderLabels = {
     observed_in_order: 'На выбранных кадрах действия видны в заданном порядке.',
     response_before_prerequisite: 'Ответное движение видно раньше первого действия.',
@@ -95,7 +102,9 @@ async function inspect() {
     message.value = '';
     inspection.value = undefined;
     try {
-        inspection.value = await shotRequest<TakeInspection>(route('shots.inspection', props.params), {});
+        const body = inspectRange.value ? { inspection_window: { start_ms: rangeStart.value, end_ms: rangeEnd.value } } : {};
+        inspection.value = await shotRequest<TakeInspection>(route('shots.inspection', props.params), body);
+        videoDuration.value = inspection.value.duration_ms;
     } catch (e) {
         message.value = (e as Error).message;
     } finally {
@@ -145,7 +154,35 @@ async function inspect() {
             >Сохранить фрагмент {{ span.start_ms }}–{{ span.end_ms }} мс</Button
         >
         <a v-if="fragment" class="block underline" :href="fragment">Открыть сохранённый фрагмент</a>
-        <Button variant="outline" :disabled="busy" @click="inspect">Проверить дубль</Button>
+        <form class="grid gap-3" @submit.prevent="inspect">
+            <label class="flex min-h-11 items-center gap-2">
+                <input v-model="inspectRange" type="checkbox" class="m-0 size-4 shrink-0" :disabled="busy" />
+                <span>Проверить интервал</span>
+            </label>
+            <template v-if="inspectRange">
+                <label
+                    >Начало, мс<Input
+                        v-model.number="rangeStart"
+                        type="number"
+                        min="0"
+                        :max="videoDuration === undefined ? undefined : videoDuration - 1"
+                        step="1"
+                        :disabled="busy"
+                        required
+                /></label>
+                <label
+                    >Конец, мс<Input
+                        v-model.number="rangeEnd"
+                        type="number"
+                        :min="Number(rangeStart) + 1"
+                        :max="videoDuration"
+                        step="1"
+                        :disabled="busy"
+                        required
+                /></label>
+            </template>
+            <Button class="justify-self-start" type="submit" variant="outline" :disabled="busy">Проверить дубль</Button>
+        </form>
         <div aria-live="polite" class="space-y-2 wrap-anywhere">
             <template v-if="inspection">
                 <p v-if="!inspection.findings.length && !inspection.action_order">Инспектор не отметил дефектов на выбранных кадрах.</p>

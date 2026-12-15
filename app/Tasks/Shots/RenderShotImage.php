@@ -6,6 +6,7 @@ namespace App\Tasks\Shots;
 
 use App\Classes\Generators\ImageGenerator\ImageGenerator;
 use App\Data\ImageReferenceData;
+use App\Enums\AssetUsageRights;
 use App\Enums\TransitionMode;
 use App\Models\CharacterRevision;
 use App\Models\GenerationOperation;
@@ -45,7 +46,7 @@ readonly class RenderShotImage
 
         try {
             if ($source instanceof Media) {
-                if (hash_file('sha256', $source->getPath()) !== ($snapshot['source_sha256'] ?? null)) {
+                if (AssetUsageRights::prohibitsUse($source->getCustomProperty('rights')) || hash_file('sha256', $source->getPath()) !== ($snapshot['source_sha256'] ?? null)) {
                     throw new RuntimeException('The pinned continuation source changed.');
                 }
 
@@ -55,7 +56,7 @@ readonly class RenderShotImage
                     $frame = $this->media->findOrFail($native['media_id']);
 
                     if ($frame->model_type !== new Prompt()->getMorphClass() || (int) $frame->model_id !== ($snapshot['source_prompt_id'] ?? null)
-                        || $frame->collection_name !== Prompt::SHOT_LAST_FRAME || $frame->disk !== 'local'
+                        || AssetUsageRights::prohibitsUse($frame->getCustomProperty('rights')) || $frame->collection_name !== Prompt::SHOT_LAST_FRAME || $frame->disk !== 'local'
                         || hash_file('sha256', $frame->getPath()) !== ($native['sha256'] ?? null)) {
                         throw new RuntimeException('The pinned native last frame changed.');
                     }
@@ -151,6 +152,12 @@ readonly class RenderShotImage
             foreach ($referenceIds as $referenceId) {
                 if (! is_int($referenceId) || ! isset($preparedReferences[$referenceId])) {
                     throw new RuntimeException('The selected reference is not part of the pinned character versions.');
+                }
+
+                $material = $pinned->get($referenceId) ?? $assetMedia->get($referenceId);
+
+                if (AssetUsageRights::prohibitsUse($material?->getCustomProperty('rights'))) {
+                    throw new RuntimeException('Использование закреплённого референса ограничено.');
                 }
 
                 $references[] = $preparedReferences[$referenceId];

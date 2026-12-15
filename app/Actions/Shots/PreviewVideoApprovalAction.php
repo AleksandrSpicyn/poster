@@ -6,6 +6,7 @@ namespace App\Actions\Shots;
 
 use App\Classes\Billing\LooplingQuote;
 use App\Classes\Story\Snapshot;
+use App\Enums\AssetUsageRights;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
 use App\Models\GenerationOperation;
@@ -29,7 +30,7 @@ final readonly class PreviewVideoApprovalAction
         $frame = $assetId === null ? $take->getFirstMedia(Prompt::SHOT_IMAGE) : $series->getMedia(Series::ASSETS)->firstWhere('id', $assetId);
 
         if ($frame === null || $frame->disk !== 'local' || ! str_starts_with($frame->mime_type ?? '', 'image/')
-            || in_array($frame->getCustomProperty('rights'), ['restricted', 'revoked'], true) || ! is_file($frame->getPath()) || ! is_readable($frame->getPath())) {
+            || AssetUsageRights::prohibitsUse($frame->getCustomProperty('rights')) || ! is_file($frame->getPath()) || ! is_readable($frame->getPath())) {
             throw ValidationException::withMessages(['frame' => 'Выбранный кадр недоступен.']);
         }
 

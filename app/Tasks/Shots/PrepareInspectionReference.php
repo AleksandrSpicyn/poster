@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
+use App\Enums\AssetUsageRights;
 use App\Models\Prompt;
 use App\Models\Series;
 use App\Repositories\MediaRepository;
@@ -35,7 +36,7 @@ final readonly class PrepareInspectionReference
 
         $rights = $media->getCustomProperty('rights', 'unknown');
 
-        if (in_array($rights, ['restricted', 'revoked'], true) || $rights !== data_get($snapshot, 'asset_rights.' . $id)) {
+        if (AssetUsageRights::prohibitsUse($rights) || $rights !== data_get($snapshot, 'asset_rights.' . $id)) {
             return null;
         }
 
@@ -54,7 +55,7 @@ final readonly class PrepareInspectionReference
         $asset = $receipt['approved_frame_id'] ?? null;
         $media = $asset === null ? $take->getFirstMedia(Prompt::SHOT_IMAGE) : $series->getMedia(Series::ASSETS)->firstWhere('id', $asset);
 
-        if ($media === null || $media->disk !== 'local' || in_array($media->getCustomProperty('rights'), ['restricted', 'revoked'], true)) {
+        if ($media === null || $media->disk !== 'local' || AssetUsageRights::prohibitsUse($media->getCustomProperty('rights'))) {
             return null;
         }
 

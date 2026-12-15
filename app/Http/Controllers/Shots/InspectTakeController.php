@@ -28,7 +28,7 @@ final class InspectTakeController
      * @bodyParam inspection_window object Интервал для более частой выборки кадров. Без него кадры распределяются по ролику.
      * @bodyParam inspection_window.start_ms integer Начало интервала от начала видео в миллисекундах. Example: 500
      * @bodyParam inspection_window.end_ms integer Конец интервала в пределах видео, строго позже начала. Example: 1500
-     * @response 200 {"media_id":1,"media_sha256":"a47d209fd89164be9dc48d2721edc8ebdb3ca262018e1f2aa12630de76853637","duration_ms":2000,"frame_times_ms":[0,500,1000,1500,1999],"source":"recommendation","findings":[{"kind":"staging","evidence":"Кисть пересекает край закрытой двери.","confidence":0.8,"frame_ms":500}],"action_order":{"instruction_quote":"Open the door before reaching inside.","prerequisite":"Открыть дверь","response":"Протянуть руку","status":"response_before_prerequisite","observations":[{"frame_ms":500,"prerequisite":"pending","response":"established","evidence":"Дверь закрыта, рука уже тянется внутрь."}]},"dialogue_acoustics":[{"line":1,"planned_end_ms":1200,"candidate_end_ms":1240,"delta_ms":40,"status":"candidate"}],"opening_frame":{"input_mode":"references","time_ms":0,"reference_attached":true},"intermediate_frame":{"time_ms":1000,"sampled":true,"reference_attached":false}}
+     * @response 200 {"media_id":1,"media_sha256":"a47d209fd89164be9dc48d2721edc8ebdb3ca262018e1f2aa12630de76853637","duration_ms":2000,"frame_times_ms":[0,500,1000,1500,1999],"source":"recommendation","findings":[{"kind":"staging","evidence":"Кисть пересекает край закрытой двери.","confidence":0.8,"frame_ms":500}],"action_order":{"instruction_quote":"Open the door before reaching inside.","prerequisite":"Открыть дверь","response":"Протянуть руку","status":"response_before_prerequisite","observations":[{"frame_ms":500,"prerequisite":"pending","response":"established","evidence":"Дверь закрыта, рука уже тянется внутрь."}]},"dialogue_acoustics":[{"line":1,"planned_end_ms":1200,"candidate_end_ms":1240,"delta_ms":40,"status":"candidate"}],"opening_framing":{"near_match":true,"mean_rgb_difference":1.18,"max_tile_rgb_difference":2.31,"peak_rgb_difference":20},"opening_frame":{"input_mode":"references","time_ms":0,"reference_attached":true},"intermediate_frame":{"time_ms":1000,"sampled":true,"reference_attached":false}}
      * @responseField media_id integer Идентификатор видео.
      * @responseField media_sha256 string Контрольная сумма проверенного файла.
      * @responseField duration_ms integer Длительность видеодорожки.
@@ -39,6 +39,11 @@ final class InspectTakeController
      * @responseField findings[].frame_ms integer Момент проверенного кадра.
      * @responseField findings[].evidence string Видимые признаки дефекта.
      * @responseField findings[].confidence number Уверенность модели от 0 до 1.
+     * @responseField opening_framing object Сравнение изображений на 0 мс при доступном исходнике и близких пропорциях. RGB сравнивается без кропа на общей сетке 192×192.
+     * @responseField opening_framing.near_match boolean Общая и локальная разницы ниже порогов проверки кадрирования.
+     * @responseField opening_framing.mean_rgb_difference number Среднее абсолютное отклонение каналов RGB (0–255).
+     * @responseField opening_framing.max_tile_rgb_difference number Наибольшее среднее отклонение каналов в блоке 16×16.
+     * @responseField opening_framing.peak_rgb_difference integer Наибольшее отклонение одного канала.
      * @responseField opening_frame object Проверка отправленного стартового изображения, если установлена его роль.
      * @responseField opening_frame.input_mode string Роль изображения в запросе провайдера.
      * @responseField opening_frame.time_ms integer Момент первого кадра.

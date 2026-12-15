@@ -889,6 +889,23 @@ test('дубль передаёт закреплённую запись толь
     });
 })->with([true, false]);
 
+test('не передаёт отозванный референс генератору стартового кадра', function (string $rights): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    Bus::fake();
+    mock(ImageGenerator::class)->shouldNotReceive('generate');
+    $take = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'revoked-before-image');
+    $operation = $take->generationOperations()->sole();
+    $portrait = $shot->scene()->firstOrFail()->episodeRevision()->firstOrFail()->characterRevisions()->sole()
+        ->getMedia(CharacterRevision::REFERENCES)->sole();
+    $portrait->setCustomProperty('rights', $rights)->save();
+
+    app(SubmitShotGenerationAction::class)->run($operation->id);
+
+    expect($operation->refresh()->status)->toBe(GenerationOperationStatus::FAILED)
+        ->and($take->generationOperations()->count())->toBe(1);
+    Http::assertNothingSent();
+})->with(['restricted', 'revoked']);
+
 test('останавливает отправку после отзыва прав на закреплённый портрет', function (): void {
     ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
     Bus::fake();
@@ -1076,7 +1093,7 @@ test('два голоса остаются за своими репликами 
     'максимум 15 секунд на голос у модели 2.5' => [21, 'dreamina-seedance-2-5-260628', 15],
 ]);
 
-test('передаёт закреплённый портрет в видео и останавливает подмену до отправки', function (bool $changed): void {
+test('передаёт закреплённый портрет в видео и останавливает подмену до отправки', function (string $variant): void {
     ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
     $cast = $shot->scene?->episodeRevision?->characterRevisions()->sole() ?? throw new RuntimeException();
     $portrait = $cast->getFirstMedia(CharacterRevision::REFERENCES) ?? throw new RuntimeException();
@@ -1101,13 +1118,19 @@ test('передаёт закреплённый портрет в видео и 
         ->and(data_get($take->input_snapshot, 'image_prompt'))
         ->not->toContain('(ref #');
 
-    if ($changed) {
+    if ($variant === 'legacy_revocation') {
+        $snapshot = $take->input_snapshot ?? throw new RuntimeException();
+        unset($snapshot['asset_rights']);
+        $take->update(['input_snapshot' => $snapshot, 'input_hash' => Snapshot::hash($snapshot)]);
+        $video->update(['request_snapshot' => $snapshot]);
+        $portrait->setCustomProperty('rights', 'revoked')->save();
+    } elseif ($variant === 'changed') {
         File::put($portrait->getPath(), File::get(base_path('tests/Fixtures/landscape.png')));
     }
 
     app(SubmitShotGenerationAction::class)->run($video->id);
 
-    if ($changed) {
+    if ($variant !== 'ready') {
         Http::assertNothingSent();
         expect($video->refresh()->status)->toBe(GenerationOperationStatus::FAILED);
 
@@ -1117,7 +1140,7 @@ test('передаёт закреплённый портрет в видео и 
     Http::assertSent(fn(Request $request): bool => data_get($request['content'], '2.role') === 'reference_image'
         && data_get($request['content'], '2.image_url.url') === 'data:image/png;base64,' . base64_encode(File::get($prop->getPath()))
         && data_get($request['content'], '3.image_url.url') === 'data:image/png;base64,' . base64_encode(File::get($portrait->getPath())));
-})->with([false, true]);
+})->with(['ready', 'changed', 'legacy_revocation']);
 
 test('требует вернуть удалённый референс из постановки', function (): void {
     ['shot' => $shot, 'actor' => $actor] = serialShotFixture();

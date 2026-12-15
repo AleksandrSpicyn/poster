@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
+use App\Classes\Story\OpeningFramingComparison;
 use App\Classes\Story\ShotActionOrder;
 use App\Enums\ShotDefectKind;
 use Illuminate\Container\Attributes\Config;
@@ -31,7 +32,7 @@ final readonly class AssessShotQuality
     /**
      * @param array<string,mixed> $intent
      * @param array<int,LocalImage> $samples Indexed by source time in milliseconds
-     * @return array{findings:list<array{kind:string,evidence:string,confidence:float,frame_ms:int|null}>,action_order:array<string,mixed>|null}
+     * @return array{findings:list<array{kind:string,evidence:string,confidence:float,frame_ms:int|null}>,action_order:array<string,mixed>|null,opening_framing?:array{near_match:bool,mean_rgb_difference:float,max_tile_rgb_difference:float,peak_rgb_difference:int}}
      */
     public function inspect(array $intent, array $samples, ?Image $reference = null, ?Image $opening = null): array
     {
@@ -51,9 +52,16 @@ final readonly class AssessShotQuality
             $instruction .= ' The next attachment is the planned intermediate composition. Compare it with the video frame at intermediate_frame_time_ms. Cite only evidence visible in the video frame when reporting a discrepancy.';
         }
 
+        $comparison = $opening instanceof LocalImage && isset($samples[0]) ? OpeningFramingComparison::measure($samples[0], $opening) : null;
+        $nearMatch = $comparison?->nearMatch() === true;
+
         if ($opening instanceof Image) {
             $attachments[] = $opening;
             $instruction .= ' The final attachment is the submitted opening image. Compare the video frame at 0 ms with it for composition, hand pose and prop placement. In references mode it guided composition; in first_frame mode it was the supplied starting frame. Report visible discrepancies at 0 ms.';
+        }
+
+        if ($nearMatch) {
+            $instruction .= ' The first video frame and opening reference are near-identical in an aligned whole-image pixel comparison. Mark opening_framing_only true exclusively for a staging finding at 0 ms about a difference in overall crop, zoom or framing against that reference. Separate unrelated defects into their own findings and mark them false, including hand pose, props, identity and discrepancies against the written direction.';
         }
 
         $result = agent(
@@ -63,6 +71,7 @@ final readonly class AssessShotQuality
                 'evidence' => $schema->string()->max(1000)->required(),
                 'confidence' => $schema->number()->min(0)->max(1)->required(),
                 'frame_ms' => $schema->integer()->nullable()->required(),
+                ...($nearMatch ? ['opening_framing_only' => $schema->boolean()->required()] : []),
             ])->withoutAdditionalProperties())->required(), ...($samples === [] ? [] : ['action_order' => ShotActionOrder::schema($schema, $times)])],
         )->prompt(
             json_encode(['intent' => $intent, 'frame_times_ms' => $times], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
@@ -86,10 +95,18 @@ final readonly class AssessShotQuality
                 || ($times !== [] && ! in_array($item['frame_ms'] ?? null, $times, true))) {
                 throw ValidationException::withMessages(['inspection' => 'Замечание не прошло проверку доказательств.']);
             }
+
+            if ($nearMatch && ($item['opening_framing_only'] ?? null) === true && $item['frame_ms'] === 0 && $kind === ShotDefectKind::STAGING->value) {
+                continue;
+            }
+
             $validated[] = ['kind' => $kind, 'evidence' => $evidence, 'confidence' => (float) $confidence,
                 'frame_ms' => $times !== [] ? $item['frame_ms'] : null];
         }
 
-        return ['findings' => $validated, 'action_order' => ShotActionOrder::report($report['action_order'] ?? null, $intent, $samples)];
+        return ['findings' => $validated, 'action_order' => ShotActionOrder::report($report['action_order'] ?? null, $intent, $samples),
+            ...($comparison === null ? [] : ['opening_framing' => ['near_match' => $nearMatch,
+                'mean_rgb_difference' => round($comparison->meanDifference, 3), 'max_tile_rgb_difference' => round($comparison->maxTileDifference, 3),
+                'peak_rgb_difference' => $comparison->peakDifference]])];
     }
 }

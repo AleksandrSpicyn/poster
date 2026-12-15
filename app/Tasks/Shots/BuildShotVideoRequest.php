@@ -11,6 +11,7 @@ use App\Data\AudioReferenceData;
 use App\Data\Shots\PreparedShotVideoRequestData;
 use App\Data\VideoCapabilitiesData;
 use App\Data\VideoGenerationRequestData;
+use App\Enums\AssetUsageRights;
 use App\Enums\VideoProvider;
 use App\Models\CharacterRevision;
 use App\Models\GenerationOperation;
@@ -47,7 +48,7 @@ class BuildShotVideoRequest
             }
         }
 
-        if (in_array($image->getCustomProperty('rights'), ['restricted', 'revoked'], true)) {
+        if (AssetUsageRights::prohibitsUse($image->getCustomProperty('rights'))) {
             throw new RuntimeException('Использование стартового кадра ограничено.');
         }
 
@@ -113,7 +114,7 @@ class BuildShotVideoRequest
             $media = $this->media->findOrFail($pin['media_id']);
 
             if ($media->model_type !== new Series()->getMorphClass() || (int) $media->model_id !== $seriesId
-                || $media->disk !== 'local' || $media->getCustomProperty('rights') === 'restricted' || $media->collection_name !== Series::ASSETS || $media->mime_type !== 'video/mp4'
+                || $media->disk !== 'local' || AssetUsageRights::prohibitsUse($media->getCustomProperty('rights')) || $media->collection_name !== Series::ASSETS || $media->mime_type !== 'video/mp4'
                 || hash_file('sha256', $media->getPath()) !== ($pin['sha256'] ?? null)) {
                 throw new RuntimeException('Закреплённый аниматик изменился.');
             }
@@ -128,7 +129,7 @@ class BuildShotVideoRequest
             $media = is_array($last) && is_int($last['media_id'] ?? null) ? $this->media->findOrFail($last['media_id']) : null;
 
             if (! $media instanceof Model || $media->model_type !== new Series()->getMorphClass() || (int) $media->model_id !== $seriesId
-                || $media->collection_name !== Series::ASSETS || $media->disk !== 'local' || $media->getCustomProperty('rights') === 'restricted') {
+                || $media->collection_name !== Series::ASSETS || $media->disk !== 'local' || AssetUsageRights::prohibitsUse($media->getCustomProperty('rights'))) {
                 throw new RuntimeException('Закреплённый конечный кадр недоступен.');
             }
             $bytes = File::get($media->getPath());
@@ -184,7 +185,7 @@ class BuildShotVideoRequest
             $character = isset($pin['revision_id']);
             $owner = $character ? $pin['revision_id'] : $operation->request_snapshot['series_id'];
 
-            if ($record === null || $record->disk !== 'local' || $record->getCustomProperty('rights') === 'restricted' || (int) $record->model_id !== $owner
+            if ($record === null || $record->disk !== 'local' || AssetUsageRights::prohibitsUse($record->getCustomProperty('rights')) || (int) $record->model_id !== $owner
                 || $record->model_type !== ($character ? new CharacterRevision()->getMorphClass() : new Series()->getMorphClass())
                 || $record->collection_name !== ($character ? CharacterRevision::REFERENCES : Series::ASSETS)) {
                 throw new RuntimeException('The pinned video reference is unavailable.');
@@ -235,7 +236,7 @@ class BuildShotVideoRequest
 
             $record = $this->media->findOrFail($sample['media_id']);
 
-            if ($record->disk !== 'local' || $record->getCustomProperty('rights') === 'restricted' || ! in_array($record->collection_name, [CharacterRevision::VOICE_SAMPLE, CharacterRevision::PREVIOUS_VOICE_SAMPLES], true)
+            if ($record->disk !== 'local' || AssetUsageRights::prohibitsUse($record->getCustomProperty('rights')) || ! in_array($record->collection_name, [CharacterRevision::VOICE_SAMPLE, CharacterRevision::PREVIOUS_VOICE_SAMPLES], true)
                 || $record->model_type !== new CharacterRevision()->getMorphClass() || (int) $record->model_id !== $character['id']) {
                 throw new RuntimeException('The pinned voice sample is unavailable.');
             }

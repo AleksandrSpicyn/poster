@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Repositories;
 
 use App\Enums\AssemblyStatus;
+use App\Enums\AssetUsageRights;
 use App\Enums\UpscaleOperationStatus;
 use App\Models\Channel;
 use App\Models\CharacterRevision;
@@ -206,7 +207,7 @@ readonly class MediaRepository extends EloquentRepository
         foreach ($rights as $id => $pinned) {
             $material = $materials->get((int) $id);
 
-            if ($material === null || ! is_string($pinned) || in_array($pinned, ['restricted', 'revoked'], true) || $material->getCustomProperty('rights', 'unknown') !== $pinned) {
+            if ($material === null || ! is_string($pinned) || AssetUsageRights::prohibitsUse($pinned) || $material->getCustomProperty('rights', 'unknown') !== $pinned) {
                 return false;
             }
         }
