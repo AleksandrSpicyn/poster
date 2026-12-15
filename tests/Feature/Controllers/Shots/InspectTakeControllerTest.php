@@ -82,3 +82,54 @@ test('инспектор сверяет постановку с разрешён
         ->assertJsonPath('intermediate_frame.sampled', true)
         ->assertJsonCount($attached ? 9 : 10, 'frame_times_ms');
 })->with(['valid', 'revoked', 'changed', 'foreign']);
+
+test('инспектор сверяет начало дубля с фактически отправленным изображением', function (array $payload, ?string $expectedMode, string $variant): void {
+    Storage::fake('local');
+    $home = Storage::fake('codex');
+    $home->put('auth.json', '{}');
+    config(['services.codex.home' => $home->path('')]);
+    $ctx = episodeHttpFixture();
+    $series = $ctx['episode']->series()->firstOrFail();
+    $project = $series->project()->firstOrFail();
+    $take = Prompt::factory()->for($ctx['shot'])->for($project)->create(['input_snapshot' => ['series_id' => $series->id,
+        'direction' => ['opening_frame' => 'Start with the bare hand raised.']]]);
+    $take->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
+    $file = base_path('tests/Fixtures/portrait.png');
+    $hash = hash_file('sha256', $file);
+    $owner = $variant === 'foreign' ? Series::factory()->for($project)->create() : $series;
+    $frame = $variant === 'take'
+        ? $take->addMedia($file)->preservingOriginal()->toMediaCollection(Prompt::SHOT_IMAGE)
+        : $owner->addMedia($file)->preservingOriginal()->withCustomProperties(['rights' => $variant === 'revoked' ? 'revoked' : 'unknown'])->toMediaCollection(Series::ASSETS);
+    $take->generationOperations()->create(['stage' => 'video', 'status' => 'succeeded', 'request_key' => 'opening-role',
+        'idempotency_key' => 'opening-role', 'request_snapshot' => [],
+        'result_snapshot' => ['submission_payload' => $payload, 'opening_frame_sha256' => $variant === 'changed' ? str_repeat('b', 64) : $hash,
+            'approved_frame_id' => $variant === 'take' ? null : $frame->id]]);
+    $attached = $expectedMode !== null && in_array($variant, ['series', 'take'], true);
+    Process::fake(['*codex*' => function (PendingProcess $process) use ($hash, $attached) {
+        $references = File::files($process->path . '/references');
+        expect(in_array($hash, array_map(static fn(SplFileInfo $file): string|false => hash_file('sha256', $file->getPathname()), $references), true))->toBe($attached);
+        File::put($process->path . '/result.json', '{"findings":[]}');
+
+        return Process::result();
+    }]);
+
+    $response = actingAs($ctx['user'])->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $take]))
+        ->assertOk()
+        ->assertJsonPath('frame_times_ms.0', 0);
+
+    if ($expectedMode === null) {
+        $response->assertJsonMissingPath('opening_frame');
+    } else {
+        $response->assertJsonPath('opening_frame.input_mode', $expectedMode)
+            ->assertJsonPath('opening_frame.reference_attached', $attached);
+    }
+})->with([
+    'Loopling первый кадр' => [['first_frame_url' => 'https://media.invalid/opening-frame'], 'first_frame', 'take'],
+    'Loopling композиция' => [['reference_image_urls' => ['https://media.invalid/opening-frame']], 'references', 'series'],
+    'Seedance первый кадр' => [['content' => [['role' => 'first_frame', 'image_url' => ['url' => 'https://media.invalid/opening-frame']]]], 'first_frame', 'series'],
+    'Seedance композиция' => [['content' => [['role' => 'reference_image', 'image_url' => ['url' => 'https://media.invalid/opening-frame']]]], 'references', 'series'],
+    'изменился файл' => [['first_frame_url' => 'https://media.invalid/opening-frame'], 'first_frame', 'changed'],
+    'отозваны права' => [['first_frame_url' => 'https://media.invalid/opening-frame'], 'first_frame', 'revoked'],
+    'чужой сериал' => [['first_frame_url' => 'https://media.invalid/opening-frame'], 'first_frame', 'foreign'],
+    'нет сохранённой роли' => [[], null, 'series'],
+]);

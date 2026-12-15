@@ -9,6 +9,7 @@ use App\Models\Series;
 use App\Repositories\MediaRepository;
 use Illuminate\Support\Facades\Process;
 use Laravel\Ai\Files\Image;
+use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 final readonly class PrepareInspectionReference
 {
@@ -34,12 +35,35 @@ final readonly class PrepareInspectionReference
 
         $rights = $media->getCustomProperty('rights', 'unknown');
 
-        if ($rights === 'restricted' || $rights !== data_get($snapshot, 'asset_rights.' . $id)) {
+        if (in_array($rights, ['restricted', 'revoked'], true) || $rights !== data_get($snapshot, 'asset_rights.' . $id)) {
             return null;
         }
 
+        return $this->image($media, $hash, $workspace . '/intermediate-reference', 'Planned intermediate composition');
+    }
+
+    /** @param array<string, mixed> $receipt */
+    public function opening(Prompt $take, Series $series, array $receipt, string $workspace): ?Image
+    {
+        $hash = $receipt['opening_frame_sha256'] ?? null;
+
+        if (! is_string($hash) || $take->project_id !== $series->project_id || ($take->input_snapshot['series_id'] ?? null) !== $series->id) {
+            return null;
+        }
+
+        $asset = $receipt['approved_frame_id'] ?? null;
+        $media = $asset === null ? $take->getFirstMedia(Prompt::SHOT_IMAGE) : $series->getMedia(Series::ASSETS)->firstWhere('id', $asset);
+
+        if ($media === null || $media->disk !== 'local' || in_array($media->getCustomProperty('rights'), ['restricted', 'revoked'], true)) {
+            return null;
+        }
+
+        return $this->image($media, $hash, $workspace . '/opening-reference', 'Submitted opening composition');
+    }
+
+    private function image(Media $media, string $hash, string $copy, string $label): ?Image
+    {
         $source = $media->getPath();
-        $copy = $workspace . '/intermediate-reference';
 
         if (! is_file($source) || ! is_readable($source) || ! copy($source, $copy) || hash_file('sha256', $copy) !== $hash) {
             return null;
@@ -52,7 +76,7 @@ final readonly class PrepareInspectionReference
         }
 
         if (max($image[0], $image[1]) > 6000 || filesize($copy) > 20 * 1024 * 1024) {
-            $preview = $workspace . '/intermediate-preview.jpg';
+            $preview = $copy . '.jpg';
             $resize = Process::timeout(30)->run(['ffmpeg', '-v', 'error', '-nostdin', '-protocol_whitelist', 'file,pipe',
                 '-i', $copy, '-frames:v', '1', '-vf', 'scale=1024:1024:force_original_aspect_ratio=decrease', '-threads', '1', $preview]);
 
@@ -63,6 +87,6 @@ final readonly class PrepareInspectionReference
             $copy = $preview;
         }
 
-        return Image::fromPath($copy)->as('Planned intermediate composition');
+        return Image::fromPath($copy)->as($label);
     }
 }

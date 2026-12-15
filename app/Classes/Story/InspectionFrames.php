@@ -12,9 +12,9 @@ use RuntimeException;
 final class InspectionFrames
 {
     /** @return array<int, Image> Images indexed by source time in milliseconds. */
-    public static function sample(string $source, int $duration, string $workspace, int $count, ?int $plannedTime = null, bool $withReference = false): array
+    public static function sample(string $source, int $duration, string $workspace, int $count, ?int $plannedTime = null, int $referenceCount = 0): array
     {
-        $limit = $withReference ? 9 : 10;
+        $limit = 10 - max(0, min(2, $referenceCount));
         $count = max(2, min($limit, $count));
         $times = [];
 

@@ -7,6 +7,7 @@ namespace App\Tasks\Shots;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
 use App\Data\AudioReferenceData;
 use App\Data\VideoGenerationRequestData;
+use App\Enums\VideoInputMode;
 use App\Enums\VideoProvider;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -14,6 +15,38 @@ use UnexpectedValueException;
 
 final readonly class CompileShotPreview
 {
+    private const string OPENING_URL = 'https://media.invalid/opening-frame';
+
+    /** Identify the opening input in the stored, sanitized adapter payload. */
+    public static function openingMode(mixed $payload): ?VideoInputMode
+    {
+        if (! is_array($payload)) {
+            return null;
+        }
+
+        foreach (['first_frame_url', 'first_frame_image', 'promptImage'] as $field) {
+            if (($payload[$field] ?? null) === self::OPENING_URL) {
+                return VideoInputMode::FIRST_FRAME;
+            }
+        }
+
+        if (data_get($payload, 'reference_image_urls.0') === self::OPENING_URL) {
+            return VideoInputMode::REFERENCES;
+        }
+
+        foreach ((array) ($payload['content'] ?? []) as $part) {
+            if (data_get($part, 'image_url.url') === self::OPENING_URL) {
+                return match (data_get($part, 'role')) {
+                    'first_frame' => VideoInputMode::FIRST_FRAME,
+                    'reference_image' => VideoInputMode::REFERENCES,
+                    default => null,
+                };
+            }
+        }
+
+        return null;
+    }
+
     public function __construct(private VideoGeneratorFactory $generators) {}
 
     /**
@@ -67,7 +100,7 @@ final readonly class CompileShotPreview
             }
 
             $lastUrl = isset($snapshot['last_frame']) ? $this->mediaUrl('images', $snapshot['last_frame']) : null;
-            $request = VideoGenerationRequestData::forShot($snapshot, "$root/opening-frame", $images, $audio, $videos, lastFrameUrl: $lastUrl);
+            $request = VideoGenerationRequestData::forShot($snapshot, self::OPENING_URL, $images, $audio, $videos, lastFrameUrl: $lastUrl);
 
             if ($submission instanceof VideoGenerationRequestData) {
                 $actual = clone $submission;

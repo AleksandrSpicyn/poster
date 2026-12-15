@@ -280,6 +280,7 @@ test('разделяет ручной реквизит только для ви�
         ->assertStructuredContentPath('video_references.1.video_image_number', 3)
         ->assertStructuredContentPath('video_references.1.reason', 'matches_character_requirements');
     PosterServer::tool(CompileRequest::class, $args)
+        ->assertStructuredContentPath('payload.prompt', static fn(string $text): bool => str_contains($text, 'Starting pose and composition at 0 seconds: The actor waits at the door.'))
         ->assertStructuredContentPath('payload.reference_image_urls.0', 'https://media.invalid/opening-frame')
         ->assertStructuredContentPath('payload.reference_image_urls.1', 'https://media.invalid/images/' . $prop->id . '/' . hash_file('sha256', $path))
         ->assertStructuredContentPath('payload.reference_image_urls.2', 'https://media.invalid/images/' . $portrait->id . '/' . hash_file('sha256', $portrait->getPath()));

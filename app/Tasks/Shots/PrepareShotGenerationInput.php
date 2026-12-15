@@ -385,6 +385,7 @@ Use the series visual style, including animation when specified. Keep each refer
 TEXT;
 
         $authoredOpening = trim($direction->opening_frame ?? '');
+        $videoOpening = 'Follow the supplied opening composition.';
 
         if ($authoredOpening !== '') {
             $videoOnly = $direction->video_only_reference_ids ?? [];
@@ -404,6 +405,17 @@ TEXT;
             }
 
             $opening = $this->resolveReferences($authoredOpening, $openingSlots, false);
+
+            if ($compactPrompt && ! str_starts_with($videoAction, $opening)) {
+                // Opening-art references and video inputs have different numbering. Image 1 in the video is the composed opening.
+                $staging = preg_replace_callback('/@?\bImage ([1-9][0-9]*)\b/i', static function (array $match) use ($referenceMediaIds, $slots): string {
+                    $id = $referenceMediaIds[(int) $match[1] - 1] ?? null;
+                    $number = $slots['Image'][$id]['number'] ?? null;
+
+                    return $number === null ? 'the supplied opening frame' : '@Image ' . $number;
+                }, $opening) ?? throw new RuntimeException('Could not map opening composition references.');
+                $videoOpening = 'Starting pose and composition at 0 seconds: ' . $staging;
+            }
             $imagePrompt = "Create one vertical 9:16 opening frame. $opening\nSetting: $shotSetting\nVisual style: $style\nUse the supplied references for the specified identities and geography. Leave the frame free of captions and watermarks.";
 
             if ($openingLabels !== []) {
@@ -433,7 +445,7 @@ TEXT;
 $duration seconds. $videoAction
 Setting: $videoSetting
 $sceneContext
-Follow the supplied opening composition.
+$videoOpening
 Style: $style
 Camera: $camera
 {$finalState}{$seriesContext}

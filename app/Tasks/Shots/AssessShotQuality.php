@@ -21,17 +21,22 @@ final readonly class AssessShotQuality
      * @param array<int, Image> $samples Indexed by milliseconds in the source video
      * @return list<array{kind:string,evidence:string,confidence:float,frame_ms:int|null}>
      */
-    public function run(array $intent, array $samples = [], ?Image $reference = null): array
+    public function run(array $intent, array $samples = [], ?Image $reference = null, ?Image $opening = null): array
     {
         $times = array_keys($samples);
         $instruction = $samples === []
             ? 'Assess the planned shot for staging, action complexity, continuity, anatomy risks and dialogue timing. Explain concrete risks in the supplied plan. This is a prediction before rendering.'
-            : 'Assess only visible evidence in the attached frames against the intended shot. Look for identity swaps, anatomy and continuity errors. Sparse stills cannot establish continuous motion, audible speech or lip sync. Cite the timestamp of the frame for each finding.';
+            : 'Assess only visible evidence in the attached frames against the intended shot. Look for identity swaps, anatomy and continuity errors. Sparse stills cannot establish continuous motion, audible speech or lip sync. At 0 ms check the actual starting pose and prop positions against opening_direction. Cite the timestamp of the frame for each finding.';
         $attachments = array_values($samples);
 
         if ($reference instanceof Image) {
             $attachments[] = $reference;
-            $instruction .= ' The final attachment is the planned composition. Compare it with the video frame at intermediate_frame_time_ms. Cite only evidence visible in the video frame when reporting a discrepancy.';
+            $instruction .= ' The next attachment is the planned intermediate composition. Compare it with the video frame at intermediate_frame_time_ms. Cite only evidence visible in the video frame when reporting a discrepancy.';
+        }
+
+        if ($opening instanceof Image) {
+            $attachments[] = $opening;
+            $instruction .= ' The final attachment is the submitted opening image. Compare the video frame at 0 ms with it for composition, hand pose and prop placement. In references mode it guided composition; in first_frame mode it was the supplied starting frame. Report visible discrepancies at 0 ms.';
         }
 
         $result = agent(
