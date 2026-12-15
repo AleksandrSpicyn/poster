@@ -19,7 +19,7 @@ readonly class SaveEpisodeScriptAction
     public function importSeason(Episode $episode, int $assetId, int $version): EpisodeRevision
     {
         $asset = $this->media->seasonAsset($episode->series_id, $assetId);
-        $context = $this->context->run($episode);
+        $context = $this->context->run($episode, seasonDraft: true);
         $context['season_asset_id'] = $asset->id;
         $context['season_sha256'] = $asset->getCustomProperty('checksum');
 

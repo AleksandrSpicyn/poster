@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Models\Episode;
 use App\Models\Series;
 use Illuminate\Support\Facades\Storage;
 
@@ -41,4 +42,27 @@ test('импорт сезона закрепляет говорящего и в�
     }
 
     actingAs(serialOperator())->postJson($url, ['lock_version' => 0])->assertUnprocessable()->assertJsonValidationErrors('lock_version');
+});
+
+test('черновик следующей серии ждёт подтверждённый монтаж предыдущей', function (): void {
+    Storage::fake('local');
+    ['episode' => $previous, 'character' => $character] = storyFixture();
+    $series = $previous->series()->firstOrFail();
+    $episode = Episode::factory()->for($series)->create(['number' => 2, 'predecessor_episode_id' => $previous->id]);
+    $script = storyScriptPayload($character);
+    $script['cast'] = [$character->character()->firstOrFail()->name];
+    $bytes = json_encode(['format' => 'poster.season.v1', 'episodes' => [$script, $script]], JSON_THROW_ON_ERROR);
+    $asset = $series->addMediaFromString($bytes)->usingFileName('season.json')
+        ->withCustomProperties(['kind' => 'season', 'checksum' => hash('sha256', $bytes)])->toMediaCollection(Series::ASSETS);
+    $params = ['series' => $series, 'episode' => $episode];
+    $operator = serialOperator();
+
+    actingAs($operator)->post(route('episodes.scripts.season', [...$params, 'assetId' => $asset->id]), ['lock_version' => 0])
+        ->assertSessionHasNoErrors();
+
+    $draft = $episode->refresh()->currentRevision()->firstOrFail();
+    expect($draft->context_snapshot['awaiting_predecessor_id'])->toBe($previous->id)
+        ->and($draft->source_assembly_id)->toBeNull();
+    actingAs($operator)->postJson(route('episodes.scripts.approve', [...$params, 'revision' => $draft]))
+        ->assertUnprocessable()->assertJsonValidationErrors('predecessor');
 });

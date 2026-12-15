@@ -29,7 +29,7 @@ class BuildEpisodeContext
 
     /**
      * @return array{
-     *     cycle?: array<string, mixed>, lead_character_id?: int, series_voice?: string,
+     *     awaiting_predecessor_id?: int, cycle?: array<string, mixed>, lead_character_id?: int, series_voice?: string,
      *     schema_version: int, series_id: int, specification_version: int,
      *     specification: array<string, mixed>, continuity_version: int, episode_number: int,
      *     source_assembly_id: int|null, continuity: array<string, mixed>,
@@ -37,7 +37,7 @@ class BuildEpisodeContext
      *     history: list<array{episode_number: int, assembly_id: int|null, confirmed_events: mixed, previous_screenplay: array{title: string, objective: string}}>
      * }
      */
-    public function run(Episode $episode): array
+    public function run(Episode $episode, bool $seasonDraft = false): array
     {
         $series = $this->series->findOrFail($episode->series_id);
 
@@ -46,18 +46,22 @@ class BuildEpisodeContext
         }
 
         $source = null;
+        $awaiting = null;
 
         if ($episode->predecessor_episode_id !== null) {
             $previous = $this->episodes->forSeries($series->id, $episode->predecessor_episode_id);
 
             if ($previous->validity !== EpisodeValidity::CURRENT || $previous->accepted_assembly_id === null) {
-                throw ValidationException::withMessages(['predecessor' => 'Accept the preceding episode before preparing its continuation.']);
-            }
+                if (! $seasonDraft || $series->output_mode !== SeriesOutputMode::EPISODES) {
+                    throw ValidationException::withMessages(['predecessor' => 'Accept the preceding episode before preparing its continuation.']);
+                }
+                $awaiting = $previous->id;
+            } else {
+                $source = $this->assemblies->findOrFail($previous->accepted_assembly_id);
 
-            $source = $this->assemblies->findOrFail($previous->accepted_assembly_id);
-
-            if ($source->status !== AssemblyStatus::ACCEPTED) {
-                throw ValidationException::withMessages(['predecessor' => 'The preceding assembly has not been accepted.']);
+                if ($source->status !== AssemblyStatus::ACCEPTED) {
+                    throw ValidationException::withMessages(['predecessor' => 'The preceding assembly has not been accepted.']);
+                }
             }
         }
 
@@ -81,6 +85,10 @@ class BuildEpisodeContext
                 ])
                 ->all()),
         ];
+
+        if ($awaiting !== null) {
+            $snapshot['awaiting_predecessor_id'] = $awaiting;
+        }
 
         $cast = $series->cast_settings;
 

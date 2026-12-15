@@ -45,6 +45,10 @@ class ApproveEpisodeScript
                 return $revision;
             }
 
+            if (isset($revision->context_snapshot['awaiting_predecessor_id'])) {
+                throw ValidationException::withMessages(['predecessor' => 'Accept the preceding episode and reimport this screenplay to pin its continuity.']);
+            }
+
             if ($revision->status !== RevisionStatus::DRAFT || $episode->current_revision_id !== $revision->id
                 || $series->archived_at !== null || $revision->base_continuity_version !== $series->continuity_version
                 || data_get($revision->context_snapshot, 'specification_version') !== $series->specification_version) {
