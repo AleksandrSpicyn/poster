@@ -8,7 +8,6 @@ use App\Repositories\ArchivedCastPurgeRepository;
 use DomainException;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Storage;
-use Spatie\MediaLibrary\MediaCollections\Filesystem;
 
 final class PurgeArchivedCast extends Command
 {
@@ -16,7 +15,7 @@ final class PurgeArchivedCast extends Command
 
     protected $description = 'Preview or permanently remove the archived cast of one series';
 
-    public function handle(ArchivedCastPurgeRepository $repository, Filesystem $files): int
+    public function handle(ArchivedCastPurgeRepository $repository): int
     {
         $project = (int) $this->argument('project');
         $series = (int) $this->argument('series');
@@ -40,7 +39,13 @@ final class PurgeArchivedCast extends Command
         if ($apply !== null) {
             foreach ($repository->pendingFiles($project, $series, $apply) as $media) {
                 $directory = dirname($media->getPathRelativeToRoot());
-                $files->removeAllFiles($media);
+
+                if ($media->disk !== 'local' || basename($directory) !== (string) $media->id) {
+                    $this->error('Unexpected media directory for ' . $media->id);
+
+                    return self::FAILURE;
+                }
+                Storage::disk($media->disk)->deleteDirectory($directory);
 
                 if (Storage::disk($media->disk)->directoryExists($directory)) {
                     $this->error('File cleanup incomplete for media ' . $media->id . '. Retry the same snapshot.');

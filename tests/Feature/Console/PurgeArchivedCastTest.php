@@ -21,6 +21,8 @@ test('удаляет только проверенный архив сериал
     $revision = CharacterRevision::factory()->for($archived)->approved()->create();
     $archived->update(['current_revision_id' => $revision->id]);
     $audio = $revision->addMediaFromString('voice')->usingFileName('sample.wav')->toMediaCollection(CharacterRevision::PREVIOUS_VOICE_SAMPLES, 'local');
+    $excerpt = dirname($audio->getPath()) . '/excerpt.wav';
+    file_put_contents($excerpt, 'derived voice');
     $episode = Episode::factory()->for($series)->create();
     $script = EpisodeRevision::factory()->for($episode)->create();
     $script->characterRevisions()->attach($revision);
@@ -42,6 +44,7 @@ test('удаляет только проверенный архив сериал
         ->and($revision->fresh())->toBeNull()
         ->and($audio->fresh())->toBeNull()
         ->and(is_file($audio->getPath()))->toBeFalse()
+        ->and(is_file($excerpt))->toBeFalse()
         ->and($script->characterRevisions()->count())->toBe(0)
         ->and($active->fresh())->not->toBeNull()
         ->and($other->fresh())->not->toBeNull();
