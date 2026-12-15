@@ -243,6 +243,7 @@ readonly class PrepareShotGenerationInput
 
         $cast = collect($characters)->keyBy('character_id');
         $scheduledLines = [];
+        $timedLineEnds = [];
         $spokenLines = $shot->dialogue;
         $deliveryNotes = [];
         $missingDeliveryLines = [];
@@ -251,8 +252,14 @@ readonly class PrepareShotGenerationInput
             $line = DialogueLineData::from($entry);
             $speaker = $cast->get($line->character_id) ?? throw new RuntimeException('Missing dialogue speaker.');
 
+            $timed = $line->start_ms !== null && $line->end_ms !== null;
+
+            if ($timed) {
+                $timedLineEnds[] = $line->end_ms;
+            }
+
             if ($compactPrompt) {
-                $timing = $line->start_ms !== null && $line->end_ms !== null ? $line->start_ms . '–' . $line->end_ms . ' ms ' : '';
+                $timing = $timed ? $line->start_ms . '–' . $line->end_ms . ' ms ' : '';
                 $scheduledLines[] = $timing . $speaker->name . ' (' . $spokenLanguage . '): {' . $line->text . '}';
             } else {
                 unset($spokenLines[$index]['delivery']);
@@ -295,9 +302,27 @@ readonly class PrepareShotGenerationInput
             $track = ['media_id' => $id, 'sha256' => $assets[$id]['checksum'], 'duration_ms' => $recordedMs];
         }
 
+        $dialogueClock = '';
+
+        if ($track === null && $audioMode === SeriesAudioMode::NATIVE && $timedLineEnds !== []) {
+            $dialogueClock = 'Dialogue clock from the first video frame (0 ms). Start speaking on each cue and finish by its end. Play the action and camera movement through the lines.';
+
+            if (count($timedLineEnds) === count($shot->dialogue)) {
+                $dialogueClock .= ' Outside the dialogue windows, let the action continue without speech.';
+                $lastEnd = max($timedLineEnds);
+
+                if ($lastEnd < $shot->duration_ms) {
+                    $dialogueClock .= " Speech ends by {$lastEnd} ms; continue the shot through {$shot->duration_ms} ms.";
+                }
+            }
+
+            $dialogueClock .= "\nSpoken language: $spokenLanguage. Exact words and speakers in script order:\n$dialogue\n";
+        }
+
         $sound = match (true) {
             $track !== null => "Perform the scheduled dialogue with matching lip movements, timing and pauses: $dialogue. The approved dialogue soundtrack will be applied in the edit.",
             $audioMode === SeriesAudioMode::SILENT => 'Completely silent video. No speech, narration, music, singing, sound effects or any other audio.',
+            $dialogueClock !== '' => "Use each character's pinned voice blueprint and delivery for the scheduled lines. Keep voices distinct and consistent. Do not narrate the production instructions.",
             $hasDialogue => "Spoken language: $spokenLanguage. Speak only these exact dialogue lines at their scheduled times, using each character's pinned voice blueprint and delivery: $dialogue. Keep voices distinct and consistent. Do not narrate the production instructions.",
             default => 'No speech, narration, commentary, singing or intelligible vocals. Use natural ambience and sounds of the actions in this shot. Include music only if explicitly requested for this shot.',
         };
@@ -443,7 +468,7 @@ TEXT;
             $rules = $renderBrief->get('narrative_rules');
             $seriesContext = is_string($rules) && trim($rules) !== '' ? "\nSeries narrative context (only depict the scripted shot): $rules" : '';
             $videoPrompt = <<<TEXT
-$duration seconds. $videoAction
+{$dialogueClock}$duration seconds. $videoAction
 Setting: $videoSetting
 $sceneContext
 $videoOpening
@@ -456,7 +481,7 @@ No extra speech, subtitles, logos or watermark.
 TEXT;
         } else {
             $videoPrompt = <<<TEXT
-Produce this scripted {$duration}-second shot.
+{$dialogueClock}Produce this scripted {$duration}-second shot.
 Series world, style and constraints (not additional events to enact): $specification
 Pinned character versions: $characterPrompt
 Scene: $setting
@@ -493,6 +518,24 @@ TEXT;
             if ($instruction !== null && trim($instruction) !== '') {
                 $imagePrompt .= "\n$label (opening instant): " . $this->resolveReferences($instruction, $openingSlots ?? $slots, false);
                 $videoPrompt .= "\n$label: " . $this->resolveReferences($instruction, $slots, true);
+            }
+        }
+
+        $reflection = trim($direction->reflection ?? '');
+        $sceneDirections = implode("\n", [$videoAction, $authoredOpening, $camera, $direction->constraints ?? '', $direction->notes ?? '']);
+
+        // Older scripts may describe a visible reflection only in their free-text staging.
+        $describesReflection = preg_match('/\breflected (?:face|hand|figure|image)\b|\b(?:in|from) (?:the|a) mirror\b|отражени[ея] (?:лица|руки|героя)|в зеркале/iu', $sceneDirections) === 1
+            || (preg_match('/\breflection\b|отражени[ея]/iu', $sceneDirections) === 1
+                && preg_match('/\b(?:glass|mirror|blade|steel|window|water|plate|screen|polished)\b|стекл|стали|клинк|лезви|воде|окне/iu', $sceneDirections) === 1);
+
+        if ($reflection !== '' || $describesReflection) {
+            $imagePrompt .= "\nReflection at the opening instant: compose the scripted surface, its subject and the visible reflected features at a plausible angle. Keep room for the later gesture.";
+            $videoPrompt .= "\nReflection continuity: frame the source gesture and its image together when the reflection carries the action. For a synchronous reflection, match the source pose, visible hand contact and mouth shape, including while someone else speaks. For an independently acting double, preserve its scripted divergence and cue.";
+
+            if ($reflection !== '') {
+                $imagePrompt .= ' Depict only the initial state of this staging: ' . $this->resolveReferences($reflection, $openingSlots ?? $slots, false);
+                $videoPrompt .= ' ' . $this->resolveReferences($reflection, $slots, true);
             }
         }
 

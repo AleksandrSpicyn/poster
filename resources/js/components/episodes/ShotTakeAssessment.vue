@@ -198,6 +198,15 @@ async function inspect() {
                         </li>
                     </ul>
                 </template>
+                <p v-for="line in inspection.dialogue_timing" :key="'timing-' + line.line">
+                    Реплика №{{ line.line }} · по плану {{ line.planned_start_ms }}–{{ line.planned_end_ms }} мс.
+                    <template v-if="line.observed_start_ms !== null && line.observed_end_ms !== null">
+                        По распознанным словам {{ line.observed_start_ms }}–{{ line.observed_end_ms }} мс.
+                        {{ line.status === 'outside_window' ? 'Расхождение превышает 250 мс.' : 'Обе границы в пределах допуска 250 мс.' }}
+                    </template>
+                    <template v-else-if="line.status === 'transcript_unavailable'">Для проверки времени нужна расшифровка со временем слов.</template>
+                    <template v-else>По расшифровке не удалось однозначно определить границы реплики.</template>
+                </p>
                 <p v-for="line in inspection.dialogue_acoustics" :key="line.line">
                     Реплика №{{ line.line }} · окончание по плану {{ line.planned_end_ms }} мс.
                     <template v-if="line.status === 'candidate'"

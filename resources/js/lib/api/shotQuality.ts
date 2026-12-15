@@ -31,6 +31,14 @@ export interface TakeInspection {
         status: 'observed_in_order' | 'response_before_prerequisite' | 'insufficient_evidence';
         observations: { frame_ms: number; evidence: string }[];
     } | null;
+    dialogue_timing?: {
+        line: number;
+        planned_start_ms: number;
+        planned_end_ms: number;
+        observed_start_ms: number | null;
+        observed_end_ms: number | null;
+        status: 'outside_window' | 'within_tolerance' | 'transcript_unavailable' | 'inconclusive';
+    }[];
     dialogue_acoustics?: {
         line: number;
         planned_end_ms: number;

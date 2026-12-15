@@ -45,6 +45,10 @@ final readonly class AssessShotQuality
             $instruction .= ' For action_order, identify the main explicitly ordered pair of visible events in constraints or video_prompt. Quote the relevant instruction verbatim as instruction_quote. Return null when no such pair is scripted. Otherwise, even when the evidence is inconclusive, describe the prerequisite and the start of the response in the shot language. Record only timestamped visible states from actual video frames, excluding reference images. Use pending only for positive evidence that the event is still ahead within this gesture, established only when the target or response is visibly reached or underway, and unclear for occlusion, ambiguous contact or an unseen interval. A gap after an event may be a release: do not label a reset pending. Describe the spatial or other visible evidence for each state. Do not infer touch from overlapping silhouettes, unseen movement from a cut, or an exact onset time between samples.';
         }
 
+        $instruction .= $samples === []
+            ? ' For a scripted reflection, check that surface size, angle and framing allow the source and its reflected gesture to be seen together. Identify conflicting camera or action cues.'
+            : ' When reflection or the saved shot text calls for a reflected gesture, compare the source with its image in the same video frame. Check separately whether the corresponding hand/contact is visible and whether reflected and source mouths have matching open/closed shapes. Cite the source pose and the reflected pose at the sampled time for each visible contradiction. Follow any scripted delay or independent double. Occlusion or a narrow surface may hide a feature; distinguish an unobservable gesture from a contradictory pose. Never assign a speaking voice from stills.';
+
         $attachments = array_values($samples);
 
         if ($reference instanceof Image) {

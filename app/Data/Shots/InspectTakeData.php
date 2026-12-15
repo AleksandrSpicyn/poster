@@ -8,5 +8,5 @@ use Spatie\LaravelData\Data;
 
 final class InspectTakeData extends Data
 {
-    public function __construct(public ?TakeIntervalData $inspection_window = null) {}
+    public function __construct(public ?TakeIntervalData $inspection_window = null, public ?TakeTranscriptData $transcript = null) {}
 }

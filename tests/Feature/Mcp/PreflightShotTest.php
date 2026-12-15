@@ -183,6 +183,9 @@ test('проверяет измеренную запись реплики до �
         ->assertStructuredContentPath('dialogue_track.media_id', $audio->id)
         ->assertStructuredContentPath('dialogue_track.duration_ms', 3000)
         ->assertStructuredContentPath('missing_dialogue_delivery_lines', []);
+    PosterServer::tool(CompileRequest::class, $args)
+        ->assertStructuredContentPath('payload.prompt', static fn(string $prompt): bool => str_contains($prompt, 'The approved dialogue soundtrack')
+            && ! str_contains($prompt, 'Dialogue clock'));
     $audio->setCustomProperty('duration_ms', 6000)->save();
     $ctx['shot']->update(['dialogue' => [['character_id' => $character->character_id, 'text' => 'Стоп.', 'start_ms' => 100, 'end_ms' => 5900]]]);
     PosterServer::tool(PreflightShot::class, $args)->assertStructuredContentPath('ready', false)
@@ -399,12 +402,22 @@ test('компилирует подачу отдельно от слов и от
             && str_contains($prompt, 'Ink and charcoal.')
             && ! str_contains($prompt, 'observatory')
             && str_contains($prompt, 'unspoken acting directions')
-            && str_contains($prompt, 'Stay here.')
-            && str_contains($prompt, 'Please.'));
-    $ctx['shot']->update(['camera' => []]);
+            && str_starts_with($prompt, 'Dialogue clock from the first video frame (0 ms).')
+            && str_contains($prompt, 'Outside the dialogue windows')
+            && str_contains($prompt, 'Speech ends by 2200 ms; continue the shot through 6000 ms.')
+            && substr_count($prompt, 'Stay here.') === 1
+            && substr_count($prompt, 'Please.') === 1
+            && strpos($prompt, 'Please.') < strpos($prompt, $ctx['shot']->action));
+    $ctx['shot']->update(['camera' => [], 'dialogue' => [
+        ['character_id' => $character->character_id, 'text' => 'Stay here.', 'start_ms' => 100, 'end_ms' => 1200],
+        ['character_id' => $character->character_id, 'text' => 'Please.'],
+    ]]);
 
     PosterServer::tool(CompileRequest::class, $args)
-        ->assertStructuredContentPath($promptPath, static fn(string $prompt): bool => str_contains($prompt, 'End each episode at the observatory.')
+        ->assertStructuredContentPath($promptPath, static fn(string $prompt): bool => str_starts_with($prompt, 'Dialogue clock')
+            && ! str_contains($prompt, 'Outside the dialogue windows')
+            && ! str_contains($prompt, 'Speech ends by')
+            && str_contains($prompt, 'End each episode at the observatory.')
             && ! str_contains($prompt, 'Direction: End each episode'));
     Http::assertNothingSent();
 })->with([

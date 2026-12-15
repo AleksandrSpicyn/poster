@@ -162,6 +162,38 @@ test('закрепляет драматургическую цель и огра
     Http::assertNothingSent();
 });
 
+test('передаёт постановку отражения в стартовый кадр и запрос видео', function (string $action, ?string $reflection, bool $expected): void {
+    Storage::fake('local');
+    $ctx = episodeHttpFixture(specification: ['video_model' => 'seedance-2.5-flash', 'video_resolution' => '480p']);
+    $episode = $ctx['episode']->refresh();
+    $series = $episode->series()->firstOrFail();
+    serialReferenceMedia($ctx['revision']->characterRevisions()->firstOrFail());
+    config(['production.mcp_read_project_id' => $series->project_id, 'production.mcp_draft_enabled' => true]);
+    $scope = ['project_id' => $series->project_id, 'series_id' => $series->id];
+    $direction = $reflection === null ? [] : ['reflection' => $reflection];
+
+    PosterServer::tool(UpdateShotDraft::class, [...$scope, 'shot_id' => $ctx['shot']->id, 'expected_version' => $episode->lock_version, 'patch' => ['action' => $action, 'direction' => $direction]])
+        ->assertOk();
+    $revision = $episode->refresh()->currentRevision()->firstOrFail();
+    app(ApproveEpisodeScriptAction::class)->run($revision, $ctx['user']);
+    $args = [...$scope, 'shot_id' => $revision->scenes()->sole()->shots()->sole()->id];
+
+    PosterServer::tool(CompileRequest::class, $args)
+        ->assertStructuredContentPath('payload.prompt', static fn(string $prompt): bool => str_contains($prompt, 'Reflection continuity:') === $expected
+            && (! $expected || str_contains($prompt, 'preserve its scripted divergence and cue'))
+            && ($reflection === null || str_contains($prompt, $reflection)) && str_contains($prompt, $action));
+    PosterServer::tool(PreflightShot::class, $args)
+        ->assertStructuredContentPath('image_prompt', static fn(string $prompt): bool => str_contains($prompt, 'Reflection at the opening instant:') === $expected
+            && ($reflection === null || str_contains($prompt, $reflection)));
+})->with([
+    'читаемый жест' => ['She touches her cheek.', 'Keep the passenger and her fingertips visible in the window. Her reflected mouth stays closed while the guard speaks.', true],
+    'старая постановка' => ['Her reflection in the brass plate copies the gesture.', null, true],
+    'самостоятельный двойник' => ['The passenger stops.', 'The double in the window raises its hand only after the passenger stops.', true],
+    'исторический независимый двойник' => ['His reflection in the glass raises a gloved hand after he touches the glass.', null, true],
+    'переносное значение' => ['Her reflection on the journey comes to an end.', null, false],
+    'сцена без отражения' => ['The passenger opens the gate.', null, false],
+]);
+
 test('наследует место и время сцены с учётом постановки плана', function (array $direction, string $location, string $time, string $stale): void {
     Storage::fake('local');
     $context = episodeHttpFixture(specification: ['video_model' => 'seedance-2.5-flash', 'video_resolution' => '480p']);

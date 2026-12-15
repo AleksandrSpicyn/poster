@@ -45,6 +45,31 @@ test('инспектор связывает замечание с кадром �
     'вне готового ролика' => [1000, 6, false],
 ]);
 
+test('инспектор получает постановку зеркала и отмечает расхождение в исходном кадре', function (): void {
+    Storage::fake('local');
+    $home = Storage::fake('codex');
+    $home->put('auth.json', '{}');
+    config(['services.codex.home' => $home->path('')]);
+    $ctx = episodeHttpFixture();
+    $series = $ctx['episode']->series()->firstOrFail();
+    $reflection = 'The driver and her image in the windshield lift the same hand together.';
+    $take = Prompt::factory()->for($ctx['shot'])->for($series->project()->firstOrFail())
+        ->create(['input_snapshot' => ['direction' => ['reflection' => $reflection]]]);
+    $take->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
+    Process::fake(['*codex*' => function (PendingProcess $process) use ($reflection) {
+        expect($process->input)->toContain($reflection, 'same video frame', 'mouths have matching open', 'scripted delay or independent double', 'Occlusion');
+        File::put($process->path . '/result.json', json_encode(['findings' => [['kind' => 'continuity', 'frame_ms' => 0,
+            'evidence' => 'Her raised hand is visible beside her face. The corresponding reflected hand is visible resting on the wheel.', 'confidence' => 0.9]], 'action_order' => null], JSON_THROW_ON_ERROR));
+
+        return Process::result();
+    }]);
+
+    actingAs($ctx['user'])->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $take]))
+        ->assertOk()
+        ->assertJsonPath('findings.0.kind', 'continuity')
+        ->assertJsonPath('findings.0.frame_ms', 0);
+});
+
 test('инспектор сверяет постановку с разрешённым закреплённым изображением', function (string $variant): void {
     Storage::fake('local');
     $home = Storage::fake('codex');
@@ -304,3 +329,49 @@ test('сопоставляет общее кадрирование с пиксе
         $response->assertJsonPath("findings.$index.evidence", $evidence);
     }
 })->with(['тот же кадр' => false, 'локальное изменение при малой средней разнице' => true]);
+
+test('привязывает распознанное время к видео конкретного дубля', function (): void {
+    $disk = Storage::fake('local');
+    $home = Storage::fake('codex');
+    $home->put('auth.json', '{}');
+    config(['services.codex.home' => $home->path('')]);
+    $ctx = episodeHttpFixture();
+    $project = $ctx['episode']->series()->firstOrFail()->project()->firstOrFail();
+    $snapshot = ['audio_mode' => 'native', 'dialogue' => [['start_ms' => 100, 'end_ms' => 450, 'text' => 'Stop.']]];
+    $path = $disk->path('take.mp4');
+    Process::run(['ffmpeg', '-v', 'error', '-i', base_path('tests/Fixtures/shot.mp4'), '-f', 'lavfi', '-i', 'sine=frequency=250:duration=1', '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', $path])->throw();
+    $take = Prompt::factory()->for($ctx['shot'])->for($project)->create(['input_snapshot' => $snapshot]);
+    $take->addMedia($path)->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
+    $otherTake = Prompt::factory()->for($ctx['shot'])->for($project)->create(['input_snapshot' => $snapshot, 'take_number' => 2]);
+    $otherTake->addMedia($path)->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
+    $route = route('shots.inspection', [...$ctx['params'], 'prompt' => $take]);
+    Process::fake(['*codex*' => function (PendingProcess $process) {
+        File::put($process->path . '/result.json', '{"findings":[],"action_order":null}');
+
+        return Process::result();
+    }]);
+    $word = ['text' => 'stop!', 'start_ms' => 650, 'end_ms' => 900, 'probability' => 0.99];
+    $checksum = hash_file('sha256', $path);
+
+    actingAs($ctx['user'])->postJson($route, ['transcript' => ['media_sha256' => str_repeat('b', 64), 'words' => [$word]]])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('transcript.media_sha256');
+
+    actingAs($ctx['user'])->postJson($route, ['transcript' => ['media_sha256' => $checksum, 'words' => [$word, $word]]])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('transcript.words.1');
+
+    actingAs($ctx['user'])->postJson($route, ['transcript' => ['media_sha256' => $checksum, 'words' => [$word]]])
+        ->assertOk()
+        ->assertJsonPath('dialogue_timing.0.status', 'outside_window')
+        ->assertJsonPath('dialogue_timing.0.start_delta_ms', 550)
+        ->assertJsonPath('dialogue_timing.0.end_delta_ms', 450);
+
+    actingAs($ctx['user'])->postJson($route)
+        ->assertOk()
+        ->assertJsonPath('dialogue_timing.0.observed_start_ms', 650);
+
+    actingAs($ctx['user'])->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $otherTake]))
+        ->assertOk()
+        ->assertJsonPath('dialogue_timing.0.status', 'transcript_unavailable');
+});

@@ -140,6 +140,7 @@ interface ShotDirection {
     time?: string | null;
     intermediate_frame?: { media_id: number; time_ms: number } | null;
     dramatic_purpose?: string | null;
+    reflection?: string | null;
     constraints?: string | null;
     notes?: string | null;
     visible_character_ids: number[] | null;

@@ -28,6 +28,13 @@ final class InspectTakeController
      * @bodyParam inspection_window object Интервал для более частой выборки кадров. Без него кадры распределяются по ролику.
      * @bodyParam inspection_window.start_ms integer Начало интервала от начала видео в миллисекундах. Example: 500
      * @bodyParam inspection_window.end_ms integer Конец интервала в пределах видео, строго позже начала. Example: 1500
+     * @bodyParam transcript object Распознанные слова из полной звуковой дорожки этого видео. Время относительно начала видеодорожки.
+     * @bodyParam transcript.media_sha256 string SHA-256 видео, из которого получена расшифровка.
+     * @bodyParam transcript.words object[] Слова в порядке произнесения.
+     * @bodyParam transcript.words[].text string Распознанное слово.
+     * @bodyParam transcript.words[].start_ms integer Начало слова в миллисекундах.
+     * @bodyParam transcript.words[].end_ms integer Конец слова в миллисекундах.
+     * @bodyParam transcript.words[].probability number Вероятность слова по оценке ASR от 0 до 1.
      * @response 200 {"media_id":1,"media_sha256":"a47d209fd89164be9dc48d2721edc8ebdb3ca262018e1f2aa12630de76853637","duration_ms":2000,"frame_times_ms":[0,500,1000,1500,1999],"source":"recommendation","findings":[{"kind":"staging","evidence":"Кисть пересекает край закрытой двери.","confidence":0.8,"frame_ms":500}],"action_order":{"instruction_quote":"Open the door before reaching inside.","prerequisite":"Открыть дверь","response":"Протянуть руку","status":"response_before_prerequisite","observations":[{"frame_ms":500,"prerequisite":"pending","response":"established","evidence":"Дверь закрыта, рука уже тянется внутрь."}]},"dialogue_acoustics":[{"line":1,"planned_end_ms":1200,"candidate_end_ms":1240,"delta_ms":40,"status":"candidate"}],"opening_framing":{"near_match":true,"mean_rgb_difference":1.18,"max_tile_rgb_difference":2.31,"peak_rgb_difference":20},"opening_frame":{"input_mode":"references","time_ms":0,"reference_attached":true},"intermediate_frame":{"time_ms":1000,"sampled":true,"reference_attached":false}}
      * @responseField media_id integer Идентификатор видео.
      * @responseField media_sha256 string Контрольная сумма проверенного файла.
@@ -62,6 +69,15 @@ final class InspectTakeController
      * @responseField action_order.observations[].prerequisite string Состояние первого действия (pending, established, unclear).
      * @responseField action_order.observations[].response string Состояние ответного действия в том же кадре.
      * @responseField action_order.observations[].evidence string Видимые признаки обоих состояний.
+     * @responseField dialogue_timing object[] Сопоставление окон реплик с предоставленной расшифровкой по однозначным последовательностям слов.
+     * @responseField dialogue_timing[].line integer Порядковый номер реплики, начиная с единицы.
+     * @responseField dialogue_timing[].status string transcript_unavailable, inconclusive, outside_window или within_tolerance. Допуск по каждой границе 250 мс.
+     * @responseField dialogue_timing[].planned_start_ms integer Начало реплики по сценарию.
+     * @responseField dialogue_timing[].planned_end_ms integer Конец реплики по сценарию.
+     * @responseField dialogue_timing[].observed_start_ms integer Начало первого уверенно распознанного слова либо null.
+     * @responseField dialogue_timing[].observed_end_ms integer Конец последнего уверенно распознанного слова либо null.
+     * @responseField dialogue_timing[].start_delta_ms integer Смещение начала в миллисекундах либо null.
+     * @responseField dialogue_timing[].end_delta_ms integer Смещение конца в миллисекундах либо null.
      * @responseField dialogue_acoustics object[] Акустические измерения для размеченных реплик с генерируемым звуком.
      * @responseField dialogue_acoustics[].line integer Номер реплики, начиная с единицы.
      * @responseField dialogue_acoustics[].planned_end_ms integer Запланированный конец реплики.
@@ -75,6 +91,6 @@ final class InspectTakeController
     {
         $dialogue = ($prompt->input_snapshot['episode_revision_id'] ?? null) === $revision->id && $prompt->shot_id === $shot->id ? $shot->dialogue : [];
 
-        return response()->json($action->run($prompt, $series, $data->inspection_window, $dialogue));
+        return response()->json($action->run($prompt, $series, $data->inspection_window, $dialogue, $data->transcript));
     }
 }
