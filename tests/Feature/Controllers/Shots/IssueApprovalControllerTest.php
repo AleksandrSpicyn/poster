@@ -32,8 +32,12 @@ test('одно согласование ограничивает сумму, с�
     $series = $ctx['episode']->series()->firstOrFail();
     $series->update(['specification' => [...$series->specification, 'video_model' => 'seedance-2.5-flash', 'video_resolution' => '480p']]);
     config(['production.mcp_read_project_id' => $series->project_id, 'production.mcp_submit_enabled' => true]);
-    serialReferenceMedia($ctx['revision']->characterRevisions()->firstOrFail());
-    $shot->update(['camera' => [...$shot->camera, 'direction' => ['review_frame' => true]]]);
+    $character = $ctx['revision']->characterRevisions()->firstOrFail();
+    serialReferenceMedia($character);
+    $shot->update([
+        'camera' => [...$shot->camera, 'direction' => ['review_frame' => true]],
+        'dialogue' => [['character_id' => $character->character_id, 'text' => 'Who is there?']],
+    ]);
     $frame = file_get_contents(base_path('tests/Fixtures/portrait.png'));
     assert(is_string($frame));
     Storage::disk('public')->put('generated-images/approval.png', $frame);
@@ -48,6 +52,7 @@ test('одно согласование ограничивает сумму, с�
     $preview = app(PreviewVideoApprovalAction::class)->run($series, $take, $video, null);
     $payload = ['acknowledged_warnings_hash' => $preview['warnings_hash'], 'payload_hash' => $preview['payload_hash'], 'input_hash' => $take->input_hash, 'frame_sha256' => hash('sha256', $frame), 'max_usd_cents' => 100];
 
+    expect($preview['warnings']['missing_dialogue_delivery_lines'] ?? null)->toBe([1]);
     actingAs($ctx['user'])->postJson($url, [...$payload, 'max_usd_cents' => 1])->assertUnprocessable();
     actingAs($ctx['user'])->postJson($url, [...$payload, 'frame_sha256' => str_repeat('0', 64)])->assertUnprocessable();
     actingAs($ctx['user'])->postJson($url, [...$payload, 'payload_hash' => str_repeat('0', 64)])->assertUnprocessable();

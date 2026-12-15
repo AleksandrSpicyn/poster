@@ -52,7 +52,7 @@ export interface ShotSummary {
         description?: string;
         direction?: { cues?: ShotCue[]; video_model?: string | null; video_resolution?: string | null; last_frame_asset_id?: number | null };
     };
-    dialogue?: { text: string }[] | null;
+    dialogue?: { text: string; delivery?: string | null }[] | null;
     transition_mode: string;
     source_prompt_id: number | null;
     source_assembly_id: number | null;
@@ -157,7 +157,7 @@ export interface ScreenplayShot {
     action: string;
     camera: string;
     transition_mode: string;
-    dialogue: { character_id: number; text: string; start_ms?: number | null; end_ms?: number | null }[];
+    dialogue: { character_id: number; text: string; delivery?: string | null; start_ms?: number | null; end_ms?: number | null }[];
     source_prompt_id?: number | null;
     source_assembly_id?: number | null;
     source_time_ms?: number;

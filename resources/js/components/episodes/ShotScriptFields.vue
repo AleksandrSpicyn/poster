@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DialogueDeliveryEditor from '@/components/episodes/DialogueDeliveryEditor.vue';
 import ShotDirectionEditor from '@/components/episodes/ShotDirectionEditor.vue';
 import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
@@ -152,14 +153,14 @@ function error(field: string): string | undefined {
                 <div
                     v-for="(line, lineIndex) in shot.dialogue"
                     :key="lineIndex"
-                    class="grid items-end gap-3 sm:grid-cols-[minmax(8rem,1fr)_minmax(0,3fr)_auto]"
+                    class="grid min-w-0 items-end gap-4 rounded-lg border p-4 sm:grid-cols-[minmax(8rem,1fr)_minmax(0,3fr)]"
                     :class="{ 'dialogue-focus': recoveringLine === lineId(lineIndex) }"
                 >
                     <h2 v-if="recoveringLine === lineId(lineIndex)" class="text-xl font-bold">Диалог героя</h2>
                     <div
                         v-if="recoveringLine === lineId(lineIndex)"
                         role="status"
-                        class="bg-muted flex items-start gap-3 rounded-md border-l-2 p-3 sm:col-span-3"
+                        class="bg-muted flex items-start gap-3 rounded-md border-l-2 p-3 sm:col-span-2"
                         :class="connected ? 'border-primary' : 'border-amber-500'"
                     >
                         <component :is="connected ? CircleCheck : CircleAlert" class="mt-0.5 size-5 shrink-0" aria-hidden="true" />
@@ -193,11 +194,20 @@ function error(field: string): string | undefined {
                             :message="error('dialogue.' + lineIndex + '.text')"
                         />
                     </div>
+                    <DialogueDeliveryEditor
+                        v-show="recoveringLine !== lineId(lineIndex)"
+                        :id="lineId(lineIndex)"
+                        v-model="line.delivery"
+                        :speaker="speakers.find((speaker) => speaker.character_id === line.character_id)?.character_name ?? 'Персонаж'"
+                        :text="line.text"
+                        :error="error('dialogue.' + lineIndex + '.delivery')"
+                        class="sm:col-span-2"
+                    />
                     <Button
                         v-show="recoveringLine !== lineId(lineIndex)"
                         type="button"
                         variant="outline"
-                        class="h-11"
+                        class="h-11 justify-self-start"
                         @click="shot.dialogue.splice(lineIndex, 1)"
                         >Удалить реплику</Button
                     >
@@ -205,7 +215,7 @@ function error(field: string): string | undefined {
                         v-if="recoveringLine === lineId(lineIndex)"
                         type="submit"
                         :disabled="!connected"
-                        class="h-11 justify-self-start sm:col-span-3"
+                        class="h-11 justify-self-start sm:col-span-2"
                         >Сохранить на сервере</Button
                     >
                 </div>

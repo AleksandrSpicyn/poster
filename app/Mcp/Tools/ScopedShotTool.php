@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Data\Episodes\DialogueLineData;
 use App\Models\Shot;
 use App\Repositories\ShotRepository;
 use Illuminate\Container\Attributes\Config;
@@ -40,6 +41,17 @@ abstract class ScopedShotTool extends Tool
     }
 
     abstract protected function read(Request $request, Shot $shot, int $project, int $series): Response|ResponseFactory;
+
+    protected function dialogueSchema(JsonSchema $schema): Type
+    {
+        return $schema->array()->max(20)->items($schema->object([
+            'character_id' => $schema->integer()->min(1)->required(),
+            'text' => $schema->string()->max(2000)->required(),
+            'start_ms' => $schema->integer()->min(0)->nullable(),
+            'end_ms' => $schema->integer()->min(1)->nullable(),
+            'delivery' => $schema->string()->max(DialogueLineData::MAX_DELIVERY_LENGTH)->nullable()->description('Режиссёрская ремарка об исполнении этой реплики.'),
+        ]));
+    }
 
     /** @return array<string, Type> */
     public function schema(JsonSchema $schema): array

@@ -24,7 +24,12 @@ interface Preview {
     payload: Record<string, unknown>;
     estimate: { estimated_cents: number } | null;
     warnings_hash: string | null;
-    warnings: { unverified_rights_ids?: number[]; newer_character_revisions?: unknown[]; frame_rights_unknown?: boolean };
+    warnings: {
+        missing_dialogue_delivery_lines?: number[];
+        unverified_rights_ids?: number[];
+        newer_character_revisions?: unknown[];
+        frame_rights_unknown?: boolean;
+    };
 }
 interface Grant {
     hash: string;
@@ -188,6 +193,9 @@ async function issue() {
                         </p>
                         <p v-if="preview.warnings.newer_character_revisions?.length">Есть новые версии персонажей.</p>
                         <p v-if="preview.warnings.frame_rights_unknown">Права на выбранный кадр требуют проверки.</p>
+                        <p v-if="preview.warnings.missing_dialogue_delivery_lines?.length">
+                            Подача не указана для реплик №{{ preview.warnings.missing_dialogue_delivery_lines.join(', ') }}.
+                        </p>
                         <label><input v-model="acknowledged" type="checkbox" /> Подтверждаю предупреждения для этого запуска</label>
                     </div>
                     <Button :disabled="!canIssue" @click="confirm = true">Согласовать один запуск</Button>

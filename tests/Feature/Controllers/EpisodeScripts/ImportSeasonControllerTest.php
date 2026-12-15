@@ -21,7 +21,7 @@ test('импорт сезона закрепляет говорящего и в�
     $shot = data_get($script, 'scenes.0.shots.0');
     $shot['visible'] = [$name];
     $shot['direction'] = ['notes' => 'Слышен звон.', 'review_frame' => true];
-    $shot['dialogue'] = [['speaker' => $name, 'text' => 'Я здесь.', 'start_ms' => 250, 'end_ms' => 3000]];
+    $shot['dialogue'] = [['speaker' => $name, 'text' => 'Я здесь.', 'delivery' => 'Шёпотом, с коротким выдохом.', 'start_ms' => 250, 'end_ms' => 3000]];
     $script = array_replace_recursive($script, ['scenes' => [['shots' => [$shot, $shot]]]]);
     $script['cast'] = [$name];
     $script['target_duration_seconds'] = 10;
@@ -38,6 +38,7 @@ test('импорт сезона закрепляет говорящего и в�
         expect($plan->direction()?->notes)->toBe('Слышен звон.')
             ->and($plan->direction()?->visible_character_ids)->toBe([$revision->character_id])
             ->and($plan->direction()?->use_video_references)->toBeTrue()
+            ->and($plan->dialogue[0]['delivery'])->toBe('Шёпотом, с коротким выдохом.')
             ->and($plan->dialogue[0]['start_ms'])->toBe(250);
     }
 

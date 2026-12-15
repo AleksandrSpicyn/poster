@@ -75,7 +75,7 @@ final class GetShot extends ScopedShotTool
             'source_time_ms' => $schema->integer()->min(0)->required(),
             'action' => $schema->string()->required(),
             'camera' => $schema->object(),
-            'dialogue' => $schema->array()->items($schema->object()),
+            'dialogue' => $this->dialogueSchema($schema),
             'source_prompt_id' => $schema->integer()->nullable(),
             'source_assembly_id' => $schema->integer()->nullable(),
             'duration_ms' => $schema->integer()->required(),

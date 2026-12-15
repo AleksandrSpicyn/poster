@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Classes\Story;
 
+use App\Data\Episodes\DialogueLineData;
 use App\Enums\TransitionMode;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
@@ -16,6 +17,7 @@ class EpisodeScriptSchema
         $dialogue = $schema->object([
             'character_id' => $schema->integer()->min(1)->required(),
             'text' => $schema->string()->max(2000)->required(),
+            'delivery' => $schema->string()->min(1)->max(DialogueLineData::MAX_DELIVERY_LENGTH)->required(),
             'start_ms' => $schema->integer()->min(0)->required(),
             'end_ms' => $schema->integer()->min(1)->required(),
         ]);

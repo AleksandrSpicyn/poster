@@ -194,6 +194,9 @@ async function save() {
                     {{ data.estimate ? 'Оценка одной попытки · ' + usd(data.estimate.estimated_cents) : 'Стоимость попытки неизвестна.' }}
                 </p>
                 <p v-if="data?.unverified_rights_ids.length">Уточните права на материалы №{{ data.unverified_rights_ids.join(', ') }}.</p>
+                <p v-if="data?.missing_dialogue_delivery_lines?.length">
+                    Добавьте подачу для реплик №{{ data.missing_dialogue_delivery_lines.join(', ') }}.
+                </p>
                 <VideoApprovalDialog
                     v-if="awaiting && take && !archived"
                     :params="{ ...params, prompt: take.id, operation: awaiting.id }"

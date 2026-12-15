@@ -206,7 +206,7 @@ test('проводит выпуск до публикации и продолж�
     });
     $series->update(['cast_settings' => new SeriesCastData($character->id, 'Quiet measured cadence', true)]);
     $script = storyScriptPayload($appearance);
-    data_set($script, 'scenes.0.shots.0.dialogue', [['character_id' => $character->id, 'text' => 'I found the key.']]);
+    data_set($script, 'scenes.0.shots.0.dialogue', [['character_id' => $character->id, 'text' => 'I found the key.', 'delivery' => 'Whisper in relief, stressing key.']]);
     StructuredAnonymousAgent::fake([
         $script,
         ['usable' => true, 'confirmed_events' => 'The cat rests on an opened box.',

@@ -44,6 +44,7 @@ class StoreController extends EpisodeController
      * @bodyParam script.scenes[].shots[].dialogue object[] До 20 реплик; при silent массив пустой. Example: []
      * @bodyParam script.scenes[].shots[].dialogue[].character_id integer required Постоянный ID говорящего из выбранных версий персонажей. Example: 1
      * @bodyParam script.scenes[].shots[].dialogue[].text string required Реплика до 2000 символов. Example: I found the key.
+     * @bodyParam script.scenes[].shots[].dialogue[].delivery string Подача этой реплики до 300 символов: слышимый темп, интонация, акцент или пауза. Example: A quiet exhale, with the pitch falling on the last word.
      * @bodyParam script.scenes[].shots[].source_prompt_id integer Готовый дубль предыдущего плана этого эпизода или null. Example: null
      * @bodyParam script.scenes[].shots[].source_assembly_id integer Принятая сборка источника или null; несовместимо с source_prompt_id. Example: null
      * @bodyParam script.scenes[].shots[].source_time_ms integer Точка продолжения в миллисекундах от 0; 0 выбирает финал источника. Example: 0

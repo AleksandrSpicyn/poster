@@ -25,7 +25,7 @@ test('генерирует структурированный черновик �
         'visible_character_ids' => [$character->character_id], 'reference_ids' => [], 'notes' => 'Hold on the open door.',
     ]);
     data_set($payload, 'scenes.0.shots.0.dialogue', [
-        ['character_id' => $character->character_id, 'text' => 'Come in.', 'start_ms' => 1000, 'end_ms' => 2000],
+        ['character_id' => $character->character_id, 'text' => 'Come in.', 'delivery' => 'A quick, low invitation.', 'start_ms' => 1000, 'end_ms' => 2000],
     ]);
     Http::fake();
     fakeCodex(function (PendingProcess $process) use ($payload): ProcessResult {
@@ -40,6 +40,7 @@ test('генерирует структурированный черновик �
     expect($shot->direction()?->use_video_references)->toBeTrue()
         ->and($shot->direction()?->visible_character_ids)->toBe([$character->character_id])
         ->and($shot->dialogue[0]['text'])->toBe('Come in.')
+        ->and($shot->dialogue[0]['delivery'])->toBe('A quick, low invitation.')
         ->and($shot->dialogue[0]['start_ms'])->toBe(1000);
     expect($revision->title)->toBe('The locked door');
     expect($revision->scenes()->count())->toBe(1);
@@ -62,11 +63,11 @@ test('синхронная генерация проверяет операто�
     Http::assertNothingSent();
 });
 
-test('останавливает непригодную английскую реплику до сохранения сценария', function (string $text): void {
+test('останавливает непригодную реплику до сохранения сценария', function (string $text, ?string $delivery): void {
     ['episode' => $episode, 'character' => $character] = storyFixture();
     $payload = storyScriptPayload($character);
     data_set($payload, 'scenes.0.shots.0.dialogue', [
-        ['character_id' => $character->character_id, 'text' => $text, 'start_ms' => 1000, 'end_ms' => 1500],
+        ['character_id' => $character->character_id, 'text' => $text, 'delivery' => $delivery, 'start_ms' => 1000, 'end_ms' => 1500],
     ]);
     fakeCodex(function (PendingProcess $process) use ($payload): ProcessResult {
         File::put(($process->path ?? '') . '/result.json', json_encode($payload, JSON_THROW_ON_ERROR));
@@ -78,4 +79,9 @@ test('останавливает непригодную английскую р�
         ->toThrow(ValidationException::class);
 
     expect($episode->revisions()->exists())->toBeFalse();
-})->with(['Где находится ключ?', 'You should really come and see what just happened here.']);
+})->with([
+    'неверный язык' => ['Где находится ключ?', 'Quietly.'],
+    'не хватает времени' => ['You should really come and see what just happened here.', 'A deliberate whisper.'],
+    'нет указания для исполнения' => ['Come in.', null],
+    'пробелы вместо ремарки' => ['Come in.', '   '],
+]);

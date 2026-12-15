@@ -181,7 +181,8 @@ test('проверяет измеренную запись реплики до �
 
     PosterServer::tool(PreflightShot::class, $args)->assertStructuredContentPath('ready', true)
         ->assertStructuredContentPath('dialogue_track.media_id', $audio->id)
-        ->assertStructuredContentPath('dialogue_track.duration_ms', 3000);
+        ->assertStructuredContentPath('dialogue_track.duration_ms', 3000)
+        ->assertStructuredContentPath('missing_dialogue_delivery_lines', []);
     $audio->setCustomProperty('duration_ms', 6000)->save();
     $ctx['shot']->update(['dialogue' => [['character_id' => $character->character_id, 'text' => 'Стоп.', 'start_ms' => 100, 'end_ms' => 5900]]]);
     PosterServer::tool(PreflightShot::class, $args)->assertStructuredContentPath('ready', false)
@@ -369,3 +370,31 @@ test('закадровая реплика проходит подготовку 
     assertDatabaseCount('generation_operations', 0);
     Http::assertNothingSent();
 });
+
+test('компилирует подачу отдельно от слов и отмечает пропуски по номеру реплики', function (VideoModel $model, string $promptPath): void {
+    Storage::fake('local');
+    $ctx = episodeHttpFixture(specification: ['video_model' => $model->value, 'video_resolution' => '480p', 'audio_mode' => 'native']);
+    $series = $ctx['episode']->series()->firstOrFail();
+    $character = $ctx['revision']->characterRevisions()->firstOrFail();
+    serialReferenceMedia($character);
+    $ctx['shot']->update(['duration_ms' => 6000, 'dialogue' => [
+        ['character_id' => $character->character_id, 'text' => 'Stay here.', 'start_ms' => 100, 'end_ms' => 1200, 'delivery' => 'A low whisper, suddenly clipped.'],
+        ['character_id' => $character->character_id, 'text' => 'Please.', 'start_ms' => 1500, 'end_ms' => 2200],
+    ]]);
+    config(['production.mcp_read_project_id' => $series->project_id, 'services.video.provider' => 'seedance']);
+    $args = ['project_id' => $series->project_id, 'series_id' => $series->id, 'shot_id' => $ctx['shot']->id];
+
+    PosterServer::tool(PreflightShot::class, $args)
+        ->assertStructuredContentPath('ready', true)
+        ->assertStructuredContentPath('missing_dialogue_delivery_lines', [2]);
+    PosterServer::tool(CompileRequest::class, $args)
+        ->assertStructuredContentPath($promptPath, static fn(string $prompt): bool => substr_count($prompt, 'A low whisper, suddenly clipped.') === 1
+            && str_contains($prompt, 'Line 1 (' . $character->character()->firstOrFail()->name . '): A low whisper, suddenly clipped.')
+            && str_contains($prompt, 'unspoken acting directions')
+            && str_contains($prompt, 'Stay here.')
+            && str_contains($prompt, 'Please.'));
+    Http::assertNothingSent();
+})->with([
+    'Loopling Flash' => [VideoModel::LOOPLING_FLASH, 'payload.prompt'],
+    'Seedance Mini' => [VideoModel::V2_0_MINI, 'payload.content.0.text'],
+]);

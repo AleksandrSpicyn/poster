@@ -60,7 +60,7 @@ final class UpdateShotDraft extends ScopedShotTool
             'title' => $schema->string()->max(255)->nullable(), 'plan_type' => $schema->string()->max(255)->nullable(),
             'duration_ms' => $schema->integer()->min(4000)->max(30000), 'transition_mode' => $schema->string()->enum(TransitionMode::values()),
             'source_prompt_id' => $schema->integer()->nullable(), 'source_assembly_id' => $schema->integer()->nullable(), 'source_time_ms' => $schema->integer()->min(0),
-            'direction' => $schema->object(['intermediate_frame' => $schema->object(['media_id' => $schema->integer()->min(1)->required(), 'time_ms' => $schema->integer()->min(1)->required()])->nullable(), 'dramatic_purpose' => $schema->string()->max(1500)->nullable(), 'constraints' => $schema->string()->max(3000)->nullable()]), 'dialogue' => $schema->array()->items($schema->object())])->withoutAdditionalProperties()->required()];
+            'direction' => $schema->object(['intermediate_frame' => $schema->object(['media_id' => $schema->integer()->min(1)->required(), 'time_ms' => $schema->integer()->min(1)->required()])->nullable(), 'dramatic_purpose' => $schema->string()->max(1500)->nullable(), 'constraints' => $schema->string()->max(3000)->nullable()]), 'dialogue' => $this->dialogueSchema($schema)])->withoutAdditionalProperties()->required()];
     }
 
     /** @return array<string, Type> */

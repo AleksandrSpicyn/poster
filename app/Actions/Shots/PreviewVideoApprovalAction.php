@@ -43,6 +43,7 @@ final readonly class PreviewVideoApprovalAction
 
         $rights = $operation->request_snapshot['asset_rights'] ?? [];
         $warnings = array_filter([
+            'missing_dialogue_delivery_lines' => $operation->request_snapshot['missing_dialogue_delivery_lines'] ?? [],
             'unverified_rights_ids' => is_array($rights) ? array_keys(array_filter($rights, static fn($right): bool => $right === 'unknown')) : [],
             'newer_character_revisions' => $operation->request_snapshot['newer_character_revisions'] ?? [],
             'frame_rights_unknown' => $assetId !== null && $frame->getCustomProperty('rights', 'unknown') === 'unknown',

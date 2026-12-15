@@ -226,7 +226,6 @@ readonly class PrepareShotGenerationInput
             $setting .= "\nEpisode continuity notes (episode-relative timing; depict only this shot): " . $sceneNotes;
         }
 
-        $dialogue = json_encode($shot->dialogue, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         $initialState = json_encode($scene->initial_state, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         $finalState = $shot->position === $scene->shots->max('position')
             ? 'This is the last shot of the scene. Reach this visible state by the end: ' . json_encode($scene->expected_final_state, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)
@@ -235,20 +234,38 @@ readonly class PrepareShotGenerationInput
         $spokenLanguage = is_string($language) && trim($language) !== '' ? $language : 'en';
         $compactPrompt = in_array($settings->capabilities->model, [Model::V2_5->value, Model::V2_5_FLASH->value, VideoModel::LOOPLING_SEEDANCE_2->value, VideoModel::LOOPLING_FLASH->value, VideoModel::LOOPLING_MAGI->value], true);
 
-        if ($compactPrompt && $hasDialogue) {
-            $cast = collect($characters)->keyBy('character_id');
-            $lines = [];
+        $cast = collect($characters)->keyBy('character_id');
+        $scheduledLines = [];
+        $spokenLines = $shot->dialogue;
+        $deliveryNotes = [];
+        $missingDeliveryLines = [];
 
-            foreach ($shot->dialogue as $entry) {
-                $line = DialogueLineData::from($entry);
-                $speaker = $cast->get($line->character_id) ?? throw new RuntimeException('Missing dialogue speaker.');
+        foreach ($shot->dialogue as $index => $entry) {
+            $line = DialogueLineData::from($entry);
+            $speaker = $cast->get($line->character_id) ?? throw new RuntimeException('Missing dialogue speaker.');
+
+            if ($compactPrompt) {
                 $timing = $line->start_ms !== null && $line->end_ms !== null ? $line->start_ms . '–' . $line->end_ms . ' ms ' : '';
-                $lines[] = $timing . $speaker->name . ' (' . $spokenLanguage . '): {' . $line->text . '}';
+                $scheduledLines[] = $timing . $speaker->name . ' (' . $spokenLanguage . '): {' . $line->text . '}';
+            } else {
+                unset($spokenLines[$index]['delivery']);
             }
 
-            $dialogue = implode("\n", $lines);
+            if ($direction?->dialogue_track_asset_id !== null) {
+                continue;
+            }
+
+            $delivery = trim($line->delivery ?? '');
+            $number = $index + 1;
+
+            if ($delivery === '') {
+                $missingDeliveryLines[] = $number;
+            } else {
+                $deliveryNotes[] = "Line $number ($speaker->name): $delivery";
+            }
         }
 
+        $dialogue = $compactPrompt ? implode("\n", $scheduledLines) : json_encode($spokenLines, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         $track = null;
 
         if ($direction?->dialogue_track_asset_id !== null) {
@@ -277,6 +294,10 @@ readonly class PrepareShotGenerationInput
             $hasDialogue => "Spoken language: $spokenLanguage. Speak only these exact dialogue lines at their scheduled times, using each character's pinned voice blueprint and delivery: $dialogue. Keep voices distinct and consistent. Do not narrate the production instructions.",
             default => 'No speech, narration, commentary, singing or intelligible vocals. Use natural ambience and sounds of the actions in this shot. Include music only if explicitly requested for this shot.',
         };
+
+        if ($deliveryNotes !== []) {
+            $sound .= "\nVocal delivery for the numbered lines in script order (unspoken acting directions):\n" . implode("\n", $deliveryNotes);
+        }
 
         foreach ($characters as $speaker) {
             if ($visible !== null && ! in_array($speaker->character_id, $visible, true)) {
@@ -492,6 +513,7 @@ TEXT;
             'schema_version' => 1,
             ...($newRevisions === [] ? [] : ['newer_character_revisions' => $newRevisions]),
             ...($track === null ? [] : ['dialogue_track' => $track]),
+            ...($missingDeliveryLines === [] ? [] : ['missing_dialogue_delivery_lines' => $missingDeliveryLines]),
             ...($lastFrame === null ? [] : ['last_frame' => $lastFrame]),
             'asset_rights' => $rights,
             ...($actor instanceof User ? ['actor_id' => $actor->id] : []),
