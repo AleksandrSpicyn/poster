@@ -22,9 +22,9 @@ final readonly class IssueVideoApprovalAction
     public function __construct(private ApproveOpeningFrame $approve, private PreviewVideoApprovalAction $preview, private GenerationOperationRepository $operations) {}
 
     /** @return array<string, mixed> */
-    public function run(Series $series, Prompt $take, GenerationOperation $operation, User $owner, IssueVideoApprovalData $data): array
+    public function run(Series $series, Prompt $take, GenerationOperation $operation, User $owner, IssueVideoApprovalData $data, bool $development = false): array
     {
-        return DB::transaction(function () use ($series, $take, $operation, $owner, $data): array {
+        return DB::transaction(function () use ($series, $take, $operation, $owner, $data, $development): array {
             $preview = $this->preview->run($series, $take, $operation, $data->asset_id);
 
             if ($data->acknowledged_warnings_hash !== $preview['warnings_hash']) {
@@ -55,9 +55,11 @@ final readonly class IssueVideoApprovalAction
             $grant = $receipt['submit_approval'] ?? null;
 
             if (! is_array($grant) || ($grant['hash'] ?? null) !== $hash || ($grant['max_usd_cents'] ?? null) !== $data->max_usd_cents
+                || ($grant['development'] ?? false) !== $development
                 || ($grant['estimated_usd_cents'] ?? null) !== $estimate['estimated_cents']
                 || ($grant['expires_at'] ?? 0) <= now()->timestamp || isset($grant['consumed_at'])) {
                 $grant = [
+                    ...($development ? ['development' => true] : []),
                     'id' => (string) Str::uuid(), 'hash' => $hash,
                     'warnings_hash' => $preview['warnings_hash'], 'payload_hash' => $payloadHash, 'approved_by' => $owner->id, 'max_usd_cents' => $data->max_usd_cents,
                     'estimated_usd_cents' => $estimate['estimated_cents'], 'rate_e4' => $estimate['rate_e4'], 'expires_at' => now()->addMinutes(15)->timestamp,

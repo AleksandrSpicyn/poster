@@ -10,12 +10,14 @@ use App\Enums\GenerationOperationStatus;
 use App\Enums\VideoProvider;
 use App\Events\WorkspaceUpdated;
 use App\Models\GenerationOperation;
+use App\Models\GenerationProviderUsage;
 use App\Models\ProductionRun;
 use App\Models\Project;
 use App\Models\Prompt;
 use App\Models\Series;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
+use UnexpectedValueException;
 
 /** @extends EloquentRepository<GenerationOperation> */
 readonly class GenerationOperationRepository extends EloquentRepository
@@ -150,6 +152,42 @@ readonly class GenerationOperationRepository extends EloquentRepository
     public function hasUnresolvedForPrompt(Prompt $latest): bool
     {
         return $latest->generationOperations()->whereIn('status', array_column(GenerationOperationStatus::active(), 'value'))->exists();
+    }
+
+    /** Read current reservations after locking the project, including concurrent grants committed while waiting. */
+    public function reservedDevelopmentCents(int $projectId, int $seriesId): int
+    {
+        $reservations = GenerationOperation::query()
+            ->whereRelation('prompt', 'project_id', $projectId)
+            ->where('request_snapshot->series_id', $seriesId)
+            ->where('stage', GenerationOperationStage::VIDEO)
+            ->where('result_snapshot->submit_approval->development', true)
+            ->whereNotNull('result_snapshot->submit_approval->consumed_at')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get(['id', 'result_snapshot->submit_approval->reserved_usd_cents as reserved_cents'])
+            ->pluck('reserved_cents', 'id');
+
+        $charges = GenerationProviderUsage::query()
+            ->whereIn('operation_id', $reservations->keys())
+            ->where('currency', 'USD')
+            ->whereNotNull('charge_e8')
+            ->get(['operation_id', 'charge_e8'])
+            ->groupBy('operation_id');
+
+        return $reservations->sum(static function (mixed $reserved, int $id) use ($charges): int {
+            $receipts = $charges->get($id);
+
+            if ($receipts !== null) {
+                $charge = $receipts->sum(static fn(GenerationProviderUsage $row): int => $row->charge_e8 ?? 0);
+
+                return intdiv($charge + 999_999, 1_000_000);
+            }
+
+            $cents = filter_var($reserved, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+
+            return $cents !== false ? $cents : throw new UnexpectedValueException('Invalid development budget reservation.');
+        });
     }
 
     /** @param array<string, mixed> $snapshot */

@@ -29,7 +29,7 @@ final readonly class PreviewVideoApprovalAction
         $frame = $assetId === null ? $take->getFirstMedia(Prompt::SHOT_IMAGE) : $series->getMedia(Series::ASSETS)->firstWhere('id', $assetId);
 
         if ($frame === null || $frame->disk !== 'local' || ! str_starts_with($frame->mime_type ?? '', 'image/')
-            || $frame->getCustomProperty('rights') === 'restricted' || ! is_file($frame->getPath()) || ! is_readable($frame->getPath())) {
+            || in_array($frame->getCustomProperty('rights'), ['restricted', 'revoked'], true) || ! is_file($frame->getPath()) || ! is_readable($frame->getPath())) {
             throw ValidationException::withMessages(['frame' => 'Выбранный кадр недоступен.']);
         }
 

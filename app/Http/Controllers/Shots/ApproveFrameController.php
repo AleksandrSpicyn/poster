@@ -14,6 +14,8 @@ use App\Models\Prompt;
 use App\Models\Scene;
 use App\Models\Series;
 use App\Models\Shot;
+use App\Models\User;
+use Illuminate\Container\Attributes\CurrentUser;
 use Illuminate\Http\RedirectResponse;
 
 class ApproveFrameController extends EpisodeController
@@ -27,9 +29,9 @@ class ApproveFrameController extends EpisodeController
      * @response 302
      * @response 422
      */
-    public function __invoke(Series $series, Episode $episode, EpisodeRevision $revision, Scene $scene, Shot $shot, Prompt $prompt, GenerationOperation $operation, ApproveOpeningFrameData $data, ApproveOpeningFrameAction $action): RedirectResponse
+    public function __invoke(Series $series, Episode $episode, EpisodeRevision $revision, Scene $scene, Shot $shot, Prompt $prompt, GenerationOperation $operation, ApproveOpeningFrameData $data, #[CurrentUser] User $owner, ApproveOpeningFrameAction $action): RedirectResponse
     {
-        $action->run($series, $prompt, $operation->id, $data->asset_id);
+        $action->run($series, $shot, $prompt, $operation, $owner, $data->asset_id);
 
         return $this->redirectToEpisode($series, $episode)->withFragment('shots');
     }

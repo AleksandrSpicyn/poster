@@ -30,6 +30,7 @@ use DomainException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
 
@@ -44,6 +45,7 @@ readonly class SubmitShotGenerationAction
         private VideoGeneratorFactory $generators,
         private DownloadShotVideo $download,
         private UpdateGenerationOperation $update,
+        private SubmitDevelopmentVideoAction $development,
     ) {}
 
     public function run(int $operationId): void
@@ -143,6 +145,26 @@ readonly class SubmitShotGenerationAction
                 } else {
                     $media = $this->download->run($operation);
                     $next = $this->update->run($operation, GenerationOperationStatus::SUCCEEDED, ['result_snapshot' => [...($operation->result_snapshot ?? []), 'video_media_id' => $media->id]]);
+                }
+
+                if ($next instanceof GenerationOperation && $next->status === GenerationOperationStatus::FRAME_REVIEW
+                    && $operation->production_run_id === null && ($operation->request_snapshot['development_video_requested'] ?? false) === true) {
+                    try {
+                        $shot = $prompt->shot ?? throw new RuntimeException('The shot no longer exists.');
+                        $series = $operation->request_snapshot['series_id'] ?? null;
+
+                        if (! is_int($series)) {
+                            throw new RuntimeException('The series identity is missing.');
+                        }
+
+                        $this->development->run($shot, $prompt->project_id, $series, $next->id);
+                    } catch (ValidationException $exception) {
+                        $this->update->run($next, GenerationOperationStatus::FRAME_REVIEW, [
+                            'error_code' => mb_substr($exception->getMessage(), 0, 255),
+                        ], expectedStatus: GenerationOperationStatus::FRAME_REVIEW);
+                    }
+
+                    return;
                 }
 
                 if ($next instanceof GenerationOperation && $next->status === GenerationOperationStatus::PLANNED) {

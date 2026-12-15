@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Actions\Shots\SubmitShotGenerationAction;
+use App\Classes\Generators\ImageGenerator\ImageGenerator;
+use App\Enums\GenerationOperationStage;
+use App\Enums\GenerationOperationStatus;
 use App\Enums\VideoProvider;
 use App\Jobs\SubmitShotGenerationJob;
 use App\Models\Series;
@@ -12,6 +16,7 @@ use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 
 use function Pest\Laravel\actingAs;
+use function Pest\Laravel\mock;
 use function Tests\Support\episodeHttpFixture;
 use function Tests\Support\serialReferenceMedia;
 
@@ -201,3 +206,52 @@ test('видео из материалов нельзя передать как 
     expect($shot->prompts()->exists())->toBeFalse();
     Bus::assertNothingDispatched();
 });
+
+test('ручной запуск одного плана учитывает разрешённый бюджет разработки', function (bool $inScope, int $budget, bool $submitted): void {
+    Storage::fake('local');
+    Storage::fake('public');
+    $context = episodeHttpFixture(specification: ['video_model' => 'seedance-2.5-flash', 'video_resolution' => '480p']);
+    $shot = $context['shot'];
+    $series = $context['episode']->series()->firstOrFail();
+    config([
+        'production.development_enabled' => true,
+        'production.development_owner_id' => $context['user']->id,
+        'production.development_project_id' => $series->project_id,
+        'production.development_series_id' => $inScope ? $series->id : $series->id + 1,
+        'production.development_max_usd_cents' => 1000,
+        'production.development_budget_cents' => $budget,
+    ]);
+    $shot->update(['camera' => [...$shot->camera, 'direction' => ['review_frame' => ! $inScope]]]);
+    serialReferenceMedia($context['revision']->characterRevisions()->firstOrFail());
+    $frame = file_get_contents(base_path('tests/Fixtures/portrait.png'));
+    assert(is_string($frame));
+    Storage::disk('public')->put('generated-images/development.png', $frame);
+    mock(ImageGenerator::class)->shouldReceive('generate')->once()->andReturn(Storage::disk('public')->url('generated-images/development.png'));
+    Bus::fake();
+
+    actingAs($context['user'])
+        ->post(route('shots.generate', $context['params']), ['request_key' => 'manual-development'])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect();
+    $take = $shot->prompts()->sole();
+    $image = $take->generationOperations()->sole();
+    expect($take->input_snapshot['development_video_requested'] ?? false)->toBe($inScope)
+        ->and(data_get($take->input_snapshot, 'direction.review_frame'))->toBeTrue();
+    Bus::fake();
+    $submit = app(SubmitShotGenerationAction::class);
+    $submit->run($image->id);
+    $submit->run($image->id);
+
+    $video = $take->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->sole();
+    expect($image->refresh()->status)->toBe(GenerationOperationStatus::SUCCEEDED)
+        ->and($video->production_run_id)->toBeNull()
+        ->and($video->status)->toBe($submitted ? GenerationOperationStatus::PLANNED : GenerationOperationStatus::FRAME_REVIEW)
+        ->and(data_get($video->result_snapshot, 'submit_approval.development', false))->toBe($submitted)
+        ->and($video->error_code)->toBe($inScope && ! $submitted ? 'development_budget_exceeded' : null);
+    Bus::assertDispatchedTimes(SubmitShotGenerationJob::class, $submitted ? 1 : 0);
+    Http::assertNothingSent();
+})->with([
+    'выбранный сериал' => [true, 1000, true],
+    'исчерпанный бюджет' => [true, 1, false],
+    'другой сериал' => [false, 1000, false],
+]);

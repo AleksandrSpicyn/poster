@@ -47,22 +47,14 @@ class BuildShotVideoRequest
             }
         }
 
-        if ($image->getCustomProperty('rights') === 'restricted') {
+        if (in_array($image->getCustomProperty('rights'), ['restricted', 'revoked'], true)) {
             throw new RuntimeException('Использование стартового кадра ограничено.');
         }
 
         $rights = $operation->request_snapshot['asset_rights'] ?? [];
 
-        if (is_array($rights) && $rights !== []) {
-            $materials = $this->media->byIds(array_map(intval(...), array_keys($rights)));
-
-            foreach ($rights as $id => $pinned) {
-                $material = $materials->get((int) $id);
-
-                if ($material === null || $material->getCustomProperty('rights', 'unknown') !== $pinned || $pinned === 'restricted') {
-                    throw new RuntimeException('Права на закреплённый материал изменились. Подготовьте новый запрос.');
-                }
-            }
+        if (is_array($rights) && $rights !== [] && ! $this->media->pinnedRightsMatch($rights)) {
+            throw new RuntimeException('Права на закреплённый материал изменились. Подготовьте новый запрос.');
         }
 
         $size = File::size($image->getPath());

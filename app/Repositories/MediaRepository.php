@@ -198,6 +198,22 @@ readonly class MediaRepository extends EloquentRepository
         return Media::query()->whereKey($ids)->get()->keyBy('id');
     }
 
+    /** @param array<array-key, mixed> $rights */
+    public function pinnedRightsMatch(array $rights): bool
+    {
+        $materials = $this->byIds(array_map(intval(...), array_keys($rights)));
+
+        foreach ($rights as $id => $pinned) {
+            $material = $materials->get((int) $id);
+
+            if ($material === null || ! is_string($pinned) || in_array($pinned, ['restricted', 'revoked'], true) || $material->getCustomProperty('rights', 'unknown') !== $pinned) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public function referenceByFileName(CharacterRevision $revision, string $fileName): ?Media
     {
         return $revision->media()
