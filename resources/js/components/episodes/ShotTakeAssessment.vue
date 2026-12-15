@@ -2,7 +2,7 @@
 import { ref, computed } from 'vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { shotRequest, type TakeAssessment } from '@/lib/api/shotQuality';
+import { shotRequest, type TakeAssessment, type TakeInspection } from '@/lib/api/shotQuality';
 import { useRoute } from '@/composables/useRoute';
 const props = defineProps<{
     params: { series: number; episode: number; revision: number; scene: number; shot: number; prompt: number };
@@ -36,7 +36,12 @@ const busy = ref(false),
     localVersion = ref<number>(),
     requestId = ref(''),
     lastBody = ref('');
-const findings = ref<{ kind: string; frame_ms: number | null; evidence: string; confidence: number }[]>();
+const inspection = ref<TakeInspection>();
+const orderLabels = {
+    observed_in_order: 'На выбранных кадрах действия видны в заданном порядке.',
+    response_before_prerequisite: 'Ответное движение видно раньше первого действия.',
+    insufficient_evidence: 'По выбранным кадрам порядок действий определить не удалось.',
+};
 const version = computed(() => Math.max(localVersion.value ?? 0, props.assessment?.version ?? 0));
 async function save() {
     if (busy.value) return;
@@ -88,8 +93,9 @@ async function inspect() {
     if (busy.value) return;
     busy.value = true;
     message.value = '';
+    inspection.value = undefined;
     try {
-        findings.value = (await shotRequest<{ findings: typeof findings.value }>(route('shots.inspection', props.params), {})).findings;
+        inspection.value = await shotRequest<TakeInspection>(route('shots.inspection', props.params), {});
     } catch (e) {
         message.value = (e as Error).message;
     } finally {
@@ -139,11 +145,32 @@ async function inspect() {
             >Сохранить фрагмент {{ span.start_ms }}–{{ span.end_ms }} мс</Button
         >
         <a v-if="fragment" class="block underline" :href="fragment">Открыть сохранённый фрагмент</a>
-        <Button variant="outline" :disabled="busy" @click="inspect">Проверить кадры инспектором</Button>
-        <p v-if="findings?.length === 0">Инспектор не отметил дефектов на выбранных кадрах.</p>
-        <ul v-if="findings?.length">
-            <li v-for="f in findings" :key="f.evidence">{{ f.frame_ms === null ? '' : f.frame_ms + ' мс · ' }}{{ f.evidence }}</li>
-        </ul>
+        <Button variant="outline" :disabled="busy" @click="inspect">Проверить дубль</Button>
+        <div aria-live="polite" class="space-y-2 wrap-anywhere">
+            <template v-if="inspection">
+                <p v-if="!inspection.findings.length && !inspection.action_order">Инспектор не отметил дефектов на выбранных кадрах.</p>
+                <ul v-if="inspection.findings.length">
+                    <li v-for="f in inspection.findings" :key="f.evidence">{{ f.frame_ms === null ? '' : f.frame_ms + ' мс · ' }}{{ f.evidence }}</li>
+                </ul>
+                <template v-if="inspection.action_order">
+                    <p>{{ orderLabels[inspection.action_order.status] }}</p>
+                    <p>{{ inspection.action_order.prerequisite }} → {{ inspection.action_order.response }}</p>
+                    <ul v-if="inspection.action_order.observations.length">
+                        <li v-for="item in inspection.action_order.observations" :key="item.frame_ms">
+                            {{ item.frame_ms }} мс · {{ item.evidence }}
+                        </li>
+                    </ul>
+                </template>
+                <p v-for="line in inspection.dialogue_acoustics" :key="line.line">
+                    Реплика №{{ line.line }} · окончание по плану {{ line.planned_end_ms }} мс.
+                    <template v-if="line.status === 'candidate'"
+                        >Звук затихает около {{ line.candidate_end_ms }} мс. Проверьте окончание на слух.</template
+                    >
+                    <template v-else-if="line.status === 'audio_unavailable'">Звуковая дорожка недоступна.</template>
+                    <template v-else>В записи не удалось выделить окончание звука.</template>
+                </p>
+            </template>
+        </div>
         <p role="status" aria-live="polite">{{ message }}</p>
     </section>
 </template>

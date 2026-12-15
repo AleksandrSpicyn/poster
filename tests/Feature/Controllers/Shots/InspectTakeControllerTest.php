@@ -23,7 +23,7 @@ test('инспектор связывает замечание с кадром �
     $take = Prompt::factory()->for($ctx['shot'])->for($series->project()->firstOrFail())->create(['input_snapshot' => $time === null ? [] : ['direction' => ['intermediate_frame' => ['time_ms' => $time]]]]);
     $take->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
     Process::fake(['*codex*' => function (PendingProcess $process) use ($time, $sampled) {
-        File::put(($process->path ?? '') . '/result.json', json_encode(['findings' => [['kind' => 'continuity', 'evidence' => 'На первом кадре исчез ремень.',
+        File::put(($process->path ?? '') . '/result.json', json_encode(['action_order' => null, 'findings' => [['kind' => 'continuity', 'evidence' => 'На первом кадре исчез ремень.',
             'confidence' => 0.75, 'frame_ms' => $sampled ? $time : 0]]], JSON_THROW_ON_ERROR));
 
         return Process::result();
@@ -71,7 +71,7 @@ test('инспектор сверяет постановку с разрешён
         $received = array_map(static fn(SplFileInfo $file): string|false => hash_file('sha256', $file->getPathname()), $references);
         expect($received)->toHaveCount(10)
             ->and(in_array($hash, $received, true))->toBe($attached);
-        File::put($process->path . '/result.json', '{"findings":[]}');
+        File::put($process->path . '/result.json', '{"findings":[],"action_order":null}');
 
         return Process::result();
     }]);
@@ -108,7 +108,7 @@ test('инспектор сверяет начало дубля с фактич�
     Process::fake(['*codex*' => function (PendingProcess $process) use ($hash, $attached) {
         $references = File::files($process->path . '/references');
         expect(in_array($hash, array_map(static fn(SplFileInfo $file): string|false => hash_file('sha256', $file->getPathname()), $references), true))->toBe($attached);
-        File::put($process->path . '/result.json', '{"findings":[]}');
+        File::put($process->path . '/result.json', '{"findings":[],"action_order":null}');
 
         return Process::result();
     }]);
@@ -133,3 +133,122 @@ test('инспектор сверяет начало дубля с фактич�
     'чужой сериал' => [['first_frame_url' => 'https://media.invalid/opening-frame'], 'first_frame', 'foreign'],
     'нет сохранённой роли' => [[], null, 'series'],
 ]);
+
+test('проверяет тайминг только для собственной синтезируемой реплики', function (string $variant, ?int $end): void {
+    Storage::fake('local');
+    $home = Storage::fake('codex');
+    $home->put('auth.json', '{}');
+    config(['services.codex.home' => $home->path('')]);
+    $ctx = episodeHttpFixture();
+    $series = $ctx['episode']->series()->firstOrFail();
+    $ctx['shot']->update(['dialogue' => [['start_ms' => 200, 'end_ms' => 650, 'text' => 'Wait.', 'character_id' => 1]]]);
+    $snapshot = ['episode_revision_id' => $ctx['revision']->id, 'audio_mode' => $variant === 'silent' ? 'silent' : 'native'];
+
+    if ($variant === 'snapshot') {
+        $snapshot['dialogue'] = [['start_ms' => 200, 'end_ms' => 500]];
+    } elseif ($variant === 'foreign_revision') {
+        $snapshot['episode_revision_id']++;
+    } elseif ($variant === 'recorded') {
+        $snapshot['dialogue_track'] = ['media_id' => 1];
+    }
+    $take = Prompt::factory()->for($ctx['shot'])->for($series->project()->firstOrFail())->create(['input_snapshot' => $snapshot]);
+    $take->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
+    Process::fake(['*codex*' => function (PendingProcess $process) {
+        File::put($process->path . '/result.json', '{"findings":[],"action_order":null}');
+
+        return Process::result();
+    }]);
+
+    $response = actingAs($ctx['user'])->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $take]))
+        ->assertOk();
+
+    if ($end === null) {
+        $response->assertJsonCount(0, 'dialogue_acoustics');
+    } else {
+        $response->assertJsonPath('dialogue_acoustics.0.planned_end_ms', $end)
+            ->assertJsonPath('dialogue_acoustics.0.status', 'audio_unavailable');
+    }
+})->with([
+    'тайминг дубля имеет приоритет' => ['snapshot', 500],
+    'архив со ссылкой на редакцию' => ['legacy', 650],
+    'архив другой редакции' => ['foreign_revision', null],
+    'немой дубль' => ['silent', null],
+    'реплика накладывается при монтаже' => ['recorded', null],
+]);
+
+test('сверяет порядок по цитате постановки и выбранным кадрам', function (string $variant, ?string $expected): void {
+    $disk = Storage::fake('local');
+    $home = Storage::fake('codex');
+    $home->put('auth.json', '{}');
+    config(['services.codex.home' => $home->path('')]);
+    $ctx = episodeHttpFixture();
+    $quote = 'Release the latch before the flag rises.';
+    $project = $ctx['episode']->series()->firstOrFail()->project()->firstOrFail();
+    $take = Prompt::factory()->for($ctx['shot'])->for($project)->create(['input_snapshot' => ['video_prompt' => $quote]]);
+    $source = $disk->path('sequence.mp4');
+    Process::run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=64x64:rate=2:duration=1', '-threads', '1', $source])->throw();
+    $take->addMedia($source)->toMediaCollection(Prompt::SHOT_VIDEO);
+
+    Process::fake(['*codex*' => function (PendingProcess $process) use ($variant, $quote) {
+        $observations = [
+            ['frame_ms' => 200, 'prerequisite' => 'established', 'response' => 'pending', 'evidence' => 'Latch clear, flag down.'],
+            ['frame_ms' => 800, 'prerequisite' => 'established', 'response' => 'established', 'evidence' => 'Flag raised.'],
+        ];
+
+        match ($variant) {
+            'early' => $observations[0] = ['frame_ms' => 200, 'prerequisite' => 'pending', 'response' => 'established', 'evidence' => 'Latch still locked, flag raised.'],
+            'reset' => $observations[1]['prerequisite'] = 'pending',
+            'simultaneous' => $observations = [$observations[1]],
+            'same pixels' => $observations[1]['frame_ms'] = 286,
+            'duplicate timestamp' => $observations[1]['frame_ms'] = 200,
+            'unsampled' => $observations[0]['frame_ms'] = 310,
+            'foreign quote' => $quote = 'A different shot.',
+            default => null,
+        };
+        $order = ['instruction_quote' => $quote, 'prerequisite' => 'Release latch', 'response' => 'Flag rises', 'observations' => $observations];
+        File::put($process->path . '/result.json', json_encode(['findings' => [], 'action_order' => $order], JSON_THROW_ON_ERROR));
+
+        return Process::result();
+    }]);
+
+    $result = actingAs($ctx['user'])->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $take]), [
+        'inspection_window' => ['start_ms' => 200, 'end_ms' => 800],
+    ]);
+
+    if ($expected === null) {
+        $result->assertUnprocessable()->assertJsonValidationErrors('inspection');
+    } else {
+        $result->assertOk()
+            ->assertJsonCount(10, 'frame_times_ms')
+            ->assertJsonPath('frame_times_ms.0', 0)
+            ->assertJsonPath('frame_times_ms.9', 999)
+            ->assertJsonPath('action_order.status', $expected)
+            ->assertJsonPath('action_order.instruction_quote', $quote);
+    }
+
+    expect(TakeReview::query()->count())->toBe(0);
+})->with([
+    'сначала причина, затем ответ' => ['ordered', 'observed_in_order'],
+    'ответ до события' => ['early', 'response_before_prerequisite'],
+    'противоречивые признаки' => ['reset', 'insufficient_evidence'],
+    'в одном кадре оба уже произошли' => ['simultaneous', 'insufficient_evidence'],
+    'показан тот же декодированный кадр' => ['same pixels', 'insufficient_evidence'],
+    'метка повторена' => ['duplicate timestamp', null],
+    'метка между отсчётами' => ['unsampled', null],
+    'выдуманная инструкция' => ['foreign quote', null],
+]);
+
+test('отклоняет интервал наблюдения за пределами дубля до анализа', function (): void {
+    Storage::fake('local');
+    $ctx = episodeHttpFixture();
+    $project = $ctx['episode']->series()->firstOrFail()->project()->firstOrFail();
+    $take = Prompt::factory()->for($ctx['shot'])->for($project)->create();
+    $take->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
+
+    actingAs($ctx['user'])
+        ->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $take]), [
+            'inspection_window' => ['start_ms' => 500, 'end_ms' => 1500],
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('inspection_window');
+});

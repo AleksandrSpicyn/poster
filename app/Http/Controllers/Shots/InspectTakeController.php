@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Shots;
 
 use App\Actions\Shots\InspectTakeAction;
+use App\Data\Shots\InspectTakeData;
 use App\Models\Episode;
 use App\Models\EpisodeRevision;
 use App\Models\Prompt;
@@ -15,8 +16,60 @@ use Illuminate\Http\JsonResponse;
 
 final class InspectTakeController
 {
-    public function __invoke(Series $series, Episode $episode, EpisodeRevision $revision, Scene $scene, Shot $shot, Prompt $prompt, InspectTakeAction $action): JsonResponse
+    /**
+     * Проверка готового дубля
+     *
+     * Инспектор сравнивает выбранные кадры с постановкой и измеряет затихание звука около размеченных реплик.
+     * Результат можно использовать при ручной оценке дубля. Вызов не изменяет решение владельца.
+     *
+     * @group Кабинет
+     * @subgroup Эпизоды
+     * @authenticated
+     * @bodyParam inspection_window object Интервал для более частой выборки кадров. Без него кадры распределяются по ролику.
+     * @bodyParam inspection_window.start_ms integer Начало интервала от начала видео в миллисекундах. Example: 500
+     * @bodyParam inspection_window.end_ms integer Конец интервала в пределах видео, строго позже начала. Example: 1500
+     * @response 200 {"media_id":1,"media_sha256":"a47d209fd89164be9dc48d2721edc8ebdb3ca262018e1f2aa12630de76853637","duration_ms":2000,"frame_times_ms":[0,500,1000,1500,1999],"source":"recommendation","findings":[{"kind":"staging","evidence":"Кисть пересекает край закрытой двери.","confidence":0.8,"frame_ms":500}],"action_order":{"instruction_quote":"Open the door before reaching inside.","prerequisite":"Открыть дверь","response":"Протянуть руку","status":"response_before_prerequisite","observations":[{"frame_ms":500,"prerequisite":"pending","response":"established","evidence":"Дверь закрыта, рука уже тянется внутрь."}]},"dialogue_acoustics":[{"line":1,"planned_end_ms":1200,"candidate_end_ms":1240,"delta_ms":40,"status":"candidate"}],"opening_frame":{"input_mode":"references","time_ms":0,"reference_attached":true},"intermediate_frame":{"time_ms":1000,"sampled":true,"reference_attached":false}}
+     * @responseField media_id integer Идентификатор видео.
+     * @responseField media_sha256 string Контрольная сумма проверенного файла.
+     * @responseField duration_ms integer Длительность видеодорожки.
+     * @responseField frame_times_ms integer[] Моменты воспроизведения выбранных кадров.
+     * @responseField source string Происхождение автоматической рекомендации.
+     * @responseField findings object[] Замечания по изображению.
+     * @responseField findings[].kind string Тип дефекта.
+     * @responseField findings[].frame_ms integer Момент проверенного кадра.
+     * @responseField findings[].evidence string Видимые признаки дефекта.
+     * @responseField findings[].confidence number Уверенность модели от 0 до 1.
+     * @responseField opening_frame object Проверка отправленного стартового изображения, если установлена его роль.
+     * @responseField opening_frame.input_mode string Роль изображения в запросе провайдера.
+     * @responseField opening_frame.time_ms integer Момент первого кадра.
+     * @responseField opening_frame.reference_attached boolean Стартовое изображение приложено к проверке.
+     * @responseField intermediate_frame object Сведения о проверке запланированного промежуточного кадра.
+     * @responseField intermediate_frame.time_ms integer Запланированный момент.
+     * @responseField intermediate_frame.sampled boolean Момент попал в выборку.
+     * @responseField intermediate_frame.reference_attached boolean Эталон приложен к проверке.
+     * @responseField action_order object Проверка основной пары последовательных действий. null, если такая пара не выделена.
+     * @responseField action_order.instruction_quote string Выдержка из сохранённой постановки.
+     * @responseField action_order.prerequisite string Первое действие.
+     * @responseField action_order.response string Ожидаемое ответное действие.
+     * @responseField action_order.status string observed_in_order, response_before_prerequisite или insufficient_evidence.
+     * @responseField action_order.observations object[] Наблюдения на фактически выбранных кадрах.
+     * @responseField action_order.observations[].frame_ms integer Момент кадра.
+     * @responseField action_order.observations[].prerequisite string Состояние первого действия (pending, established, unclear).
+     * @responseField action_order.observations[].response string Состояние ответного действия в том же кадре.
+     * @responseField action_order.observations[].evidence string Видимые признаки обоих состояний.
+     * @responseField dialogue_acoustics object[] Акустические измерения для размеченных реплик с генерируемым звуком.
+     * @responseField dialogue_acoustics[].line integer Номер реплики, начиная с единицы.
+     * @responseField dialogue_acoustics[].planned_end_ms integer Запланированный конец реплики.
+     * @responseField dialogue_acoustics[].candidate_end_ms integer Возможный конец звуковой активности либо null.
+     * @responseField dialogue_acoustics[].delta_ms integer Смещение относительно плана либо null. Положительное значение означает запаздывание.
+     * @responseField dialogue_acoustics[].status string candidate, inconclusive или audio_unavailable.
+     * @response 422 {"message":"Интервал проверки должен находиться в пределах видео.","errors":{"inspection_window":["Интервал проверки должен находиться в пределах видео."]}}
+     * @response 429 {"message":"Too Many Attempts."}
+     */
+    public function __invoke(Series $series, Episode $episode, EpisodeRevision $revision, Scene $scene, Shot $shot, Prompt $prompt, InspectTakeData $data, InspectTakeAction $action): JsonResponse
     {
-        return response()->json($action->run($prompt, $series));
+        $dialogue = ($prompt->input_snapshot['episode_revision_id'] ?? null) === $revision->id && $prompt->shot_id === $shot->id ? $shot->dialogue : [];
+
+        return response()->json($action->run($prompt, $series, $data->inspection_window, $dialogue));
     }
 }

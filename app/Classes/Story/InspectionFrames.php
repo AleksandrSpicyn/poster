@@ -4,15 +4,18 @@ declare(strict_types=1);
 
 namespace App\Classes\Story;
 
+use App\Data\Shots\TakeIntervalData;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Validation\ValidationException;
 use Laravel\Ai\Files\Image;
+use Laravel\Ai\Files\LocalImage;
 use RuntimeException;
 
 final class InspectionFrames
 {
-    /** @return array<int, Image> Images indexed by source time in milliseconds. */
-    public static function sample(string $source, int $duration, string $workspace, int $count, ?int $plannedTime = null, int $referenceCount = 0, bool $exactTimes = false): array
+    /** @return array<int, LocalImage> Images indexed by source time in milliseconds. */
+    public static function sample(string $source, int $duration, string $workspace, int $count, ?int $plannedTime = null, int $referenceCount = 0, bool $exactTimes = false, ?TakeIntervalData $window = null): array
     {
         $limit = 10 - max(0, min(2, $referenceCount));
         $count = max(2, min($limit, $count));
@@ -34,7 +37,29 @@ final class InspectionFrames
             sort($times);
         }
 
-        $frameIndices = $exactTimes || $plannedTime !== null ? self::framesAt($source, $times) : [];
+        if ($window !== null) {
+            if ($window->start_ms < 0 || $window->start_ms >= $window->end_ms || $window->end_ms > $duration) {
+                throw ValidationException::withMessages(['inspection_window' => 'Интервал проверки должен находиться в пределах видео.']);
+            }
+
+            $times = [0, $duration - 1];
+
+            if ($plannedTime !== null && $plannedTime > 0 && $plannedTime < $duration) {
+                $times[] = $plannedTime;
+            }
+
+            $available = $limit - count($times);
+            $end = min($window->end_ms, $duration - 1);
+
+            for ($index = 0; $index < $available; $index++) {
+                $times[] = $window->start_ms + (int) round(($end - $window->start_ms) * $index / ($available - 1));
+            }
+
+            $times = array_unique($times);
+            sort($times);
+        }
+
+        $frameIndices = $exactTimes || $plannedTime !== null || $window !== null ? self::framesAt($source, $times) : [];
         $frames = [];
 
         foreach ($times as $index => $timeMs) {

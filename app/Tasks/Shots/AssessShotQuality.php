@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
+use App\Classes\Story\ShotActionOrder;
 use App\Enums\ShotDefectKind;
 use Illuminate\Container\Attributes\Config;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\ValidationException;
 use Laravel\Ai\Files\Image;
+use Laravel\Ai\Files\LocalImage;
 
 use function Laravel\Ai\agent;
 
@@ -18,15 +20,30 @@ final readonly class AssessShotQuality
 
     /**
      * @param array<string, mixed> $intent
-     * @param array<int, Image> $samples Indexed by milliseconds in the source video
+     * @param array<int,LocalImage> $samples Indexed by source time in milliseconds
      * @return list<array{kind:string,evidence:string,confidence:float,frame_ms:int|null}>
      */
     public function run(array $intent, array $samples = [], ?Image $reference = null, ?Image $opening = null): array
+    {
+        return $this->inspect($intent, $samples, $reference, $opening)['findings'];
+    }
+
+    /**
+     * @param array<string,mixed> $intent
+     * @param array<int,LocalImage> $samples Indexed by source time in milliseconds
+     * @return array{findings:list<array{kind:string,evidence:string,confidence:float,frame_ms:int|null}>,action_order:array<string,mixed>|null}
+     */
+    public function inspect(array $intent, array $samples, ?Image $reference = null, ?Image $opening = null): array
     {
         $times = array_keys($samples);
         $instruction = $samples === []
             ? 'Assess the planned shot for staging, action complexity, continuity, anatomy risks and dialogue timing. Explain concrete risks in the supplied plan. This is a prediction before rendering.'
             : 'Assess only visible evidence in the attached frames against the intended shot. Look for identity swaps, anatomy and continuity errors. Sparse stills cannot establish continuous motion, audible speech or lip sync. At 0 ms check the actual starting pose and prop positions against opening_direction. Cite the timestamp of the frame for each finding.';
+
+        if ($samples !== []) {
+            $instruction .= ' For action_order, identify the main explicitly ordered pair of visible events in constraints or video_prompt. Quote the relevant instruction verbatim as instruction_quote. Return null when no such pair is scripted. Otherwise, even when the evidence is inconclusive, describe the prerequisite and the start of the response in the shot language. Record only timestamped visible states from actual video frames, excluding reference images. Use pending only for positive evidence that the event is still ahead within this gesture, established only when the target or response is visibly reached or underway, and unclear for occlusion, ambiguous contact or an unseen interval. A gap after an event may be a release: do not label a reset pending. Describe the spatial or other visible evidence for each state. Do not infer touch from overlapping silhouettes, unseen movement from a cut, or an exact onset time between samples.';
+        }
+
         $attachments = array_values($samples);
 
         if ($reference instanceof Image) {
@@ -46,16 +63,17 @@ final readonly class AssessShotQuality
                 'evidence' => $schema->string()->max(1000)->required(),
                 'confidence' => $schema->number()->min(0)->max(1)->required(),
                 'frame_ms' => $schema->integer()->nullable()->required(),
-            ])->withoutAdditionalProperties())->required()],
+            ])->withoutAdditionalProperties())->required(), ...($samples === [] ? [] : ['action_order' => ShotActionOrder::schema($schema, $times)])],
         )->prompt(
             json_encode(['intent' => $intent, 'frame_times_ms' => $times], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             attachments: $attachments,
             provider: 'codex',
             timeout: $this->timeout,
         );
-        $items = $result->toArray()['findings'] ?? null;
+        $report = $result->toArray();
+        $items = $report['findings'] ?? null;
 
-        if (! is_array($items) || ! array_is_list($items) || count($items) > 12) {
+        if (! is_array($items) || ! array_is_list($items) || count($items) > 12 || ($samples !== [] && ! array_key_exists('action_order', $report))) {
             throw ValidationException::withMessages(['inspection' => 'Некорректный отчёт проверки.']);
         }
 
@@ -72,6 +90,6 @@ final readonly class AssessShotQuality
                 'frame_ms' => $times !== [] ? $item['frame_ms'] : null];
         }
 
-        return $validated;
+        return ['findings' => $validated, 'action_order' => ShotActionOrder::report($report['action_order'] ?? null, $intent, $samples)];
     }
 }

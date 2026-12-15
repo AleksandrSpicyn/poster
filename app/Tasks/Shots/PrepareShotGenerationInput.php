@@ -543,6 +543,7 @@ TEXT;
             'characters' => collect($characters)->map(fn(PinnedCharacterData $character): array => array_filter($character->toArray(), static fn(mixed $value, string $key): bool => $key !== 'voice_sample' || $value !== null, ARRAY_FILTER_USE_BOTH))->all(),
             'transition_mode' => $shot->transition_mode->value,
             'audio_mode' => $audioMode->value,
+            ...($audioMode === SeriesAudioMode::NATIVE && $hasDialogue ? ['dialogue' => $shot->dialogue] : []),
             'reference_media_ids' => $referenceMediaIds,
             ...($videoReferences === [] ? [] : ['video_references' => $videoReferences]),
             ...($direction instanceof ShotDirectionData ? ['direction' => $direction->snapshot(), 'series_assets' => $assets] : []),

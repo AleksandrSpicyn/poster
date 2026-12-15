@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Classes\Story\InspectionFrames;
+use App\Data\Shots\TakeIntervalData;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 
@@ -19,4 +20,13 @@ test('отсчёт между сменами изображения показы
     expect($images[1])->toBe($images[0])
         ->and($images[2])->not->toBe($images[0])
         ->and($images[3])->toBe($images[2]);
+});
+
+test('сохраняет опорный кадр и место для двух референсов при проверке интервала', function (): void {
+    $disk = Storage::fake('local');
+    $window = new TakeIntervalData(300, 600);
+
+    $frames = InspectionFrames::sample(base_path('tests/Fixtures/shot.mp4'), 1000, $disk->path(''), 10, 710, 2, window: $window);
+
+    expect(array_keys($frames))->toBe([0, 300, 375, 450, 525, 600, 710, 999]);
 });

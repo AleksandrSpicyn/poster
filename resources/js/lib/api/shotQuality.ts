@@ -22,6 +22,21 @@ interface Fact {
     value: string;
     aspect: string;
 }
+export interface TakeInspection {
+    findings: { kind: string; frame_ms: number | null; evidence: string; confidence: number }[];
+    action_order?: {
+        prerequisite: string;
+        response: string;
+        status: 'observed_in_order' | 'response_before_prerequisite' | 'insufficient_evidence';
+        observations: { frame_ms: number; evidence: string }[];
+    } | null;
+    dialogue_acoustics?: {
+        line: number;
+        planned_end_ms: number;
+        candidate_end_ms: number | null;
+        status: 'candidate' | 'inconclusive' | 'audio_unavailable';
+    }[];
+}
 export interface TakeAssessment {
     version: number;
     human_version: number | null;
