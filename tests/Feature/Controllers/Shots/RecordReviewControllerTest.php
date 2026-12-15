@@ -141,3 +141,32 @@ test('отказ без причины можно исправить с тем �
         ->and(data_get($saved->observations, 'defects.0.evidence'))->toBe($defect['evidence'])
         ->and($saved->usable_ms)->toBe(0);
 })->with(['кабинет' => false, 'MCP' => true]);
+
+test('противоречивые наблюдения нельзя скрыть порядком записи', function (): void {
+    Storage::fake('local');
+    $ctx = episodeHttpFixture();
+    $fact = ['aspect' => 'prop', 'subject' => 'ключ', 'value' => 'в руке'];
+    $take = Prompt::factory()
+        ->for($ctx['episode']->series()->firstOrFail()->project()->firstOrFail())
+        ->for($ctx['shot'])
+        ->create(['input_snapshot' => ['planned_state' => ['after' => [$fact]]]]);
+    $take->addMedia(base_path('tests/Fixtures/shot.mp4'))
+        ->preservingOriginal()
+        ->toMediaCollection(Prompt::SHOT_VIDEO);
+    $url = route('shots.reviews.store', [...$ctx['params'], 'prompt' => $take]);
+    $review = ['request_id' => (string) Str::uuid(), 'expected_version' => 0, 'decision' => 'accepted'];
+    $observed = [...$fact, 'value' => 'на столе'];
+
+    actingAs($ctx['user'])
+        ->postJson($url, [...$review, 'observed_state' => [$observed, $fact]])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('observed_state');
+
+    expect(TakeReview::query()->count())->toBe(0);
+
+    actingAs($ctx['user'])
+        ->postJson($url, [...$review, 'observed_state' => [$observed]])
+        ->assertOk()
+        ->assertJsonPath('version', 1)
+        ->assertJsonPath('continuity_differences.0.observed', 'на столе');
+});

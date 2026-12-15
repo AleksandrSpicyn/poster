@@ -36,6 +36,11 @@ final class TakeReviewData extends Data
     public function continuityDifferences(mixed $plannedEnding): array
     {
         $observed = collect($this->observed_state)->keyBy(static fn(ShotStateFactData $fact): string => $fact->key());
+
+        if ($observed->count() !== count($this->observed_state)) {
+            throw ValidationException::withMessages(['observed_state' => 'Укажите одно итоговое значение для каждой пары «аспект и объект».']);
+        }
+
         $differences = [];
 
         foreach (is_array($plannedEnding) ? $plannedEnding : [] as $planned) {

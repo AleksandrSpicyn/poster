@@ -155,6 +155,7 @@ test('принятие через цепочку восстановлений з
     $series = $episode->series()->firstOrFail();
     $neighbor = Shot::factory()->create(['scene_id' => $first->shot()->firstOrFail()->scene_id, 'position' => 2]);
     $foreign = Prompt::factory()->create(['project_id' => $series->project_id, 'shot_id' => $neighbor->id, 'take_number' => 1, 'generated' => false]);
+    $first->update(['generated' => false]);
     $parent = $first;
 
     foreach ([2, 3] as $number) {
@@ -171,11 +172,16 @@ test('принятие через цепочку восстановлений з
     PosterServer::tool(GetMetrics::class, $args)
         ->assertStructuredContentPath('metrics.first_pass_yield', 1)
         ->assertStructuredContentPath('lineage_metrics.first_pass_yield', 1)
+        ->assertStructuredContentPath('metrics.original_video_defects.videos', 1)
+        ->assertStructuredContentPath('metrics.original_video_defects.reviewed', 0)
+        ->assertStructuredContentPath('metrics.original_video_defects.rate', null)
         ->assertStructuredContentPath('metrics.reused_copies', 2)
         ->assertStructuredContentPath('metrics.approved_seconds', 0.8);
 
+    $first->update(['generated' => true]);
     $parent->update(['input_snapshot' => ['reused_from' => ['prompt_id' => $foreign->id]]]);
     PosterServer::tool(GetMetrics::class, $args)
+        ->assertStructuredContentPath('metrics.original_video_defects.videos', 1)
         ->assertStructuredContentPath('metrics.accepted_first_takes', 0)
         ->assertStructuredContentPath('lineage_metrics.first_pass_yield', 0)
         ->assertStructuredContentPath('metrics.unfinished_first_attempts', 1);

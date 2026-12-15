@@ -201,7 +201,7 @@ final class MeasureRevisionQuality
         $timed = $reviewHistory->filter(fn(TakeReview $review): bool => isset($review->observations['review_seconds']));
         $withDefect = $assessments->filter(fn(TakeReview $review): bool => array_intersect(['identity', 'continuity'], array_column($review->observations['defects'], 'kind')) !== []);
         $originalVideos = $takes->filter(fn(Prompt $take): bool => $take->reusedFromId() === null && ! $take->isImportedVideo()
-            && ($take->generated || $take->humanReview !== null || $selectedTakeIds->has($take->id)))->keyBy('id');
+            && ($take->generated || $take->humanReview !== null || $chosen->has($take->id)))->keyBy('id');
         $reviewedOriginals = $originalVideos->filter(fn(Prompt $take): bool => $take->humanReview !== null)->count();
         $defectiveOriginals = $withDefect->filter(fn(TakeReview $review): bool => $originalVideos->has($review->prompt_id))->count();
 

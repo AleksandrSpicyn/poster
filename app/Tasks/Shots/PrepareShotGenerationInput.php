@@ -197,7 +197,13 @@ readonly class PrepareShotGenerationInput
         }
 
         $brief = $revision->effectiveSpecification($series->specification);
-        $specification = json_encode(collect($brief)->except(['story_outline', 'video_model', 'video_resolution', 'shot_duration_seconds', 'episode_duration_seconds'])->all(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $renderBrief = collect($brief)->except(['story_outline', 'video_model', 'video_resolution', 'shot_duration_seconds', 'episode_duration_seconds']);
+
+        if (trim($direction->notes ?? '') !== '' || trim($direction->constraints ?? '') !== '') {
+            $renderBrief->forget('narrative_rules');
+        }
+
+        $specification = json_encode($renderBrief->all(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         $characterPrompt = json_encode($visualCast->values()->map(fn(PinnedCharacterData $character): array => [
             'id' => $character->id,
             'character_id' => $character->character_id,
@@ -302,14 +308,14 @@ readonly class PrepareShotGenerationInput
         foreach ($characters as $speaker) {
             if ($visible !== null && ! in_array($speaker->character_id, $visible, true)) {
                 $voice = json_encode($speaker->voice, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-                $sound .= " Off-screen speaker {$speaker->name} (character_id {$speaker->character_id}), voice: $voice. Keep this speaker outside the frame.";
+                $sound .= "\nOff-screen speaker {$speaker->name} (character_id {$speaker->character_id}), voice: $voice. Keep this speaker outside the frame.";
             }
         }
 
         if ($direction instanceof ShotDirectionData) {
             foreach ($direction->cues as $cue) {
                 if ($cue->kind === ShotCueKind::SOUND && $cue->asset_id === null) {
-                    $sound .= " At {$cue->start_ms}–{$cue->end_ms} ms: {$cue->text}.";
+                    $sound .= "\nAt {$cue->start_ms}–{$cue->end_ms} ms: {$cue->text}.";
                 }
             }
         }
@@ -336,7 +342,7 @@ readonly class PrepareShotGenerationInput
         $imageNotes = $this->resolveReferences($direction->notes ?? '', $slots, false);
 
         if ($direction?->notes !== null) {
-            $sound .= ' Shot direction (staging, performance and timing; speak exclusively the scheduled dialogue; text overlays are added in editing): '
+            $sound .= "\nShot direction (staging, performance and timing; speak exclusively the scheduled dialogue; text overlays are added in editing): "
                 . $this->resolveReferences($direction->notes, $slots, true);
         }
 
@@ -345,9 +351,9 @@ readonly class PrepareShotGenerationInput
 
         if ($audioMode !== SeriesAudioMode::SILENT && $hasDialogue && is_string($seriesVoice) && $seriesVoice !== '') {
             if ($lead === null) {
-                $sound .= " Series voice direction for the scripted lines: $seriesVoice.";
+                $sound .= "\nSeries voice direction for the scripted lines: $seriesVoice.";
             } elseif (is_int($lead) && in_array($lead, array_column($shot->dialogue, 'character_id'), true)) {
-                $sound .= " For character $lead, apply the series voice direction: $seriesVoice. Keep other characters' individual voice blueprints.";
+                $sound .= "\nFor character $lead, apply the series voice direction: $seriesVoice. Keep other characters' individual voice blueprints.";
             }
         }
 
@@ -358,7 +364,7 @@ readonly class PrepareShotGenerationInput
         }
 
         if ($voiceDirections !== []) {
-            $sound .= ' Use Image 1 as the opening composition. Use these samples for speaker timbre only. Do not repeat the sample words or background sounds. ' . implode(' ', $voiceDirections);
+            $sound .= "\nUse Image 1 as the opening composition. Use these samples for speaker timbre only. Do not repeat the sample words or background sounds. " . implode(' ', $voiceDirections);
         }
 
         $style = is_string($brief['visual_style'] ?? null) ? $brief['visual_style'] : '';
@@ -421,7 +427,8 @@ TEXT;
             }
 
             $videoSetting = $authoredOpening === '' ? $setting : $shotSetting;
-            $rules = is_string($brief['narrative_rules'] ?? null) ? $brief['narrative_rules'] : '';
+            $rules = $renderBrief->get('narrative_rules');
+            $seriesContext = is_string($rules) && trim($rules) !== '' ? "\nSeries narrative context (only depict the scripted shot): $rules" : '';
             $videoPrompt = <<<TEXT
 $duration seconds. $videoAction
 Setting: $videoSetting
@@ -429,8 +436,7 @@ $sceneContext
 Follow the supplied opening composition.
 Style: $style
 Camera: $camera
-$finalState
-Direction: $rules
+{$finalState}{$seriesContext}
 Cast: $characterPrompt
 $sound
 No extra speech, subtitles, logos or watermark.

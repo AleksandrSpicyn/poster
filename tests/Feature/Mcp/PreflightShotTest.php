@@ -373,11 +373,14 @@ test('закадровая реплика проходит подготовку 
 
 test('компилирует подачу отдельно от слов и отмечает пропуски по номеру реплики', function (VideoModel $model, string $promptPath): void {
     Storage::fake('local');
-    $ctx = episodeHttpFixture(specification: ['video_model' => $model->value, 'video_resolution' => '480p', 'audio_mode' => 'native']);
+    $ctx = episodeHttpFixture(specification: ['video_model' => $model->value, 'video_resolution' => '480p', 'audio_mode' => 'native',
+        'visual_style' => 'Ink and charcoal.', 'narrative_rules' => 'End each episode at the observatory.']);
     $series = $ctx['episode']->series()->firstOrFail();
     $character = $ctx['revision']->characterRevisions()->firstOrFail();
     serialReferenceMedia($character);
-    $ctx['shot']->update(['duration_ms' => 6000, 'dialogue' => [
+    $ctx['shot']->update(['duration_ms' => 6000, 'camera' => ['direction' => [
+        'notes' => 'Hold the locked door in frame.',
+    ]], 'dialogue' => [
         ['character_id' => $character->character_id, 'text' => 'Stay here.', 'start_ms' => 100, 'end_ms' => 1200, 'delivery' => 'A low whisper, suddenly clipped.'],
         ['character_id' => $character->character_id, 'text' => 'Please.', 'start_ms' => 1500, 'end_ms' => 2200],
     ]]);
@@ -390,9 +393,18 @@ test('компилирует подачу отдельно от слов и от
     PosterServer::tool(CompileRequest::class, $args)
         ->assertStructuredContentPath($promptPath, static fn(string $prompt): bool => substr_count($prompt, 'A low whisper, suddenly clipped.') === 1
             && str_contains($prompt, 'Line 1 (' . $character->character()->firstOrFail()->name . '): A low whisper, suddenly clipped.')
+            && str_contains($prompt, "A low whisper, suddenly clipped.\nShot direction")
+            && str_contains($prompt, 'Hold the locked door in frame.')
+            && str_contains($prompt, 'Ink and charcoal.')
+            && ! str_contains($prompt, 'observatory')
             && str_contains($prompt, 'unspoken acting directions')
             && str_contains($prompt, 'Stay here.')
             && str_contains($prompt, 'Please.'));
+    $ctx['shot']->update(['camera' => []]);
+
+    PosterServer::tool(CompileRequest::class, $args)
+        ->assertStructuredContentPath($promptPath, static fn(string $prompt): bool => str_contains($prompt, 'End each episode at the observatory.')
+            && ! str_contains($prompt, 'Direction: End each episode'));
     Http::assertNothingSent();
 })->with([
     'Loopling Flash' => [VideoModel::LOOPLING_FLASH, 'payload.prompt'],
