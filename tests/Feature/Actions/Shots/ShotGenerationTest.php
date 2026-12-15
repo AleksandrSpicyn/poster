@@ -1306,7 +1306,7 @@ test('Loopling отправляет закреплённый кадр с нео�
     $receipt = ['id' => 'vgen_test', 'model' => $model, 'status' => 'succeeded', 'ink_reserved' => 35, 'ink_charged' => 35, 'video' => ['url' => 'https://media.loopling.ai/test', 'duration_seconds' => 5]];
     Http::fake([
         'loopling.ai/v1/models/*' => Http::response(['available' => true, 'id' => $model, 'availability' => ['resolutions' => ['480p' => true, '1080p' => true]],
-            'pricing' => ['usd_payg_per_second' => ['480p' => $model === 'seedance-2.0' ? 0.0590 : 0.0564, '1080p' => 0.0672], 'usd_payg_per_second_with_video' => ['480p' => $model === 'seedance-2.0' ? 0.0362 : 0.0347]]]),
+            'pricing' => ['usd_payg_per_second' => ['480p' => $model === 'seedance-2.0' ? 0.0590 : 0.0564, '1080p' => 0.0616], 'usd_payg_per_second_with_video' => ['480p' => $model === 'seedance-2.0' ? 0.0362 : 0.0347]]]),
         'loopling.ai/v1/video/generations' => $lostResponse ? Http::sequence()->pushStatus(503)->push(['id' => 'vgen_test'], 202) : Http::response(['id' => 'vgen_test'], 202),
         'loopling.ai/v1/video/generations/vgen_test' => Http::response($receipt),
         'media.loopling.ai/test' => Http::response(File::get(base_path('tests/Fixtures/shot.mp4'))),

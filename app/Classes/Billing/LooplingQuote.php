@@ -13,7 +13,7 @@ final class LooplingQuote
     public const array RATES = [
         VideoModel::LOOPLING_SEEDANCE_2->value => ['480p' => [590, 362], '720p' => [1270, 780], '1080p' => [3143, 1918]],
         VideoModel::LOOPLING_FLASH->value => ['480p' => [564, 347], '720p' => [1270, 780]],
-        VideoModel::LOOPLING_MAGI->value => ['1080p' => [672]],
+        VideoModel::LOOPLING_MAGI->value => ['1080p' => [616]],
     ];
 
     /** @return array{currency:string,rate_e4:int,input_ms:?int,output_seconds:int,billable_seconds:int,estimated_cents:int} */
