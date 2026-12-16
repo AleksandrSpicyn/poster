@@ -17,6 +17,7 @@ const props = defineProps<{
     series: SeriesSummary;
     characters: PaginatedResource<CharacterSummary>;
     episodes: EpisodeSummary[];
+    episodeList: PaginatedResource<EpisodeSummary>;
 }>();
 const route = useRoute();
 const page = usePage();
@@ -107,7 +108,7 @@ const breadcrumbs = computed(() => [
                 :project="project"
                 :series="series"
                 :characters="characters"
-                :episodes="episodes"
+                :episode-list="episodeList"
             />
             <ProjectArchive v-if="section === 'overview'" :project-id="project.id" :archived="!!project.archived_at" />
         </div>

@@ -147,12 +147,12 @@ const managing = computed(() => new URL(page.url, page.props.ziggy.url).searchPa
                 />
             </section>
             <SeriesWorkspace
-                v-else-if="page.props.series && page.props.characters"
+                v-else-if="page.props.series && page.props.characters && page.props.episodeList"
                 actions-target="#project-heading-actions"
                 :project="page.props.project"
                 :series="page.props.series"
                 :characters="page.props.characters"
-                :episodes="page.props.episodes"
+                :episode-list="page.props.episodeList"
             />
             <section
                 v-else-if="!page.props.opusClips"

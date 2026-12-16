@@ -64,6 +64,7 @@ export interface ProjectPageProps extends WorkspacePageProps {
     sortDirections: Record<string, string>;
     series: SeriesSummary | null;
     characters: PaginatedResource<CharacterSummary> | null;
+    episodeList: PaginatedResource<EpisodeSummary> | null;
     episodes: EpisodeSummary[];
 }
 

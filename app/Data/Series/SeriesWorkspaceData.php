@@ -15,11 +15,13 @@ class SeriesWorkspaceData extends Data
 {
     /**
      * @param LengthAwarePaginator<int, Character> $characters
+     * @param LengthAwarePaginator<int, Episode> $episodeList
      * @param Collection<int, Episode> $episodes
      */
     public function __construct(
         public Series $series,
         public LengthAwarePaginator $characters,
+        public LengthAwarePaginator $episodeList,
         public Collection $episodes,
     ) {}
 }

@@ -149,3 +149,21 @@ test('карточка показывает фактический режим о
     [['channel_ids' => [1], 'skip_delivery' => true], false],
     [['channel_ids' => null], true],
 ]);
+
+test('список серий листается по порядку независимо от персонажей и производства', function (): void {
+    $context = serialCharacterContext();
+
+    foreach (range(1, 41) as $number) {
+        Episode::factory()->for($context['series'])->create(['number' => $number]);
+    }
+
+    actingAs(serialOperator())
+        ->get(route('series.show', [...$context['params'], 'episodes_page' => 2]))
+        ->assertOk()
+        ->assertInertia(fn(Assert $page): Assert => $page
+            ->where('episodeList.data.0.number', 21)
+            ->where('episodeList.data.19.number', 40)
+            ->where('episodeList.meta.last_page', 3)
+            ->where('characters.meta.current_page', 1)
+            ->where('episodes.0.number', 41));
+});

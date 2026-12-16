@@ -61,6 +61,7 @@ class ShowController
             'prompts' => fn(): AnonymousResourceCollection => PromptResource::collection($action->prompts($owner, $project, $filters)),
             'series' => fn(): ?array => $series() instanceof SeriesWorkspaceData ? SeriesResource::make($series()->series)->resolve() : null,
             'characters' => fn(): ?AnonymousResourceCollection => $series() instanceof SeriesWorkspaceData ? CharacterResource::collection($series()->characters) : null,
+            'episodeList' => fn(): ?AnonymousResourceCollection => $series() instanceof SeriesWorkspaceData ? EpisodeSummaryResource::collection($series()->episodeList) : null,
             'episodes' => fn(): array => EpisodeSummaryResource::collection($series()->episodes ?? [])->resolve(),
             'sortDirections' => SortDirection::labels(),
             'filters' => ['active' => $filters->active, 'sort' => ($filters->sort instanceof SortDirection ? $filters->sort : SortDirection::DESC)->value],

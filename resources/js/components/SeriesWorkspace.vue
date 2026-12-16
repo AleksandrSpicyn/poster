@@ -18,7 +18,7 @@ const props = defineProps<{
     project: Pick<ProjectSummary, 'id' | 'name' | 'is_active' | 'cover'>;
     series: SeriesSummary;
     characters: PaginatedResource<CharacterSummary>;
-    episodes: EpisodeSummary[];
+    episodeList: PaginatedResource<EpisodeSummary>;
     actionsTarget: string;
 }>();
 const submitForm = useFormApi();
@@ -50,7 +50,7 @@ function cancelEntry() {
     adding.value = null;
     nextTick(() => entryTrigger.value?.focus());
 }
-const chronologicalEpisodes = computed(() => [...props.episodes].sort((a, b) => a.number - b.number));
+const episodeHeading = ref<HTMLElement | null>(null);
 function episodeLabel(episode: EpisodeSummary) {
     if (episode.validity === 'requires_review') return 'Нужна проверка';
     if (episode.accepted_assembly_id) return 'Принято';
@@ -67,8 +67,13 @@ function createEpisode() {
 }
 
 function changePage(page: number) {
-    const url = route().current('series.show') ? route('series.show', params) : route('projects.show', props.project.id);
-    router.get(url, { page }, { preserveScroll: true });
+    const url = new URL(window.location.href);
+    url.searchParams.set('page', String(page));
+    router.visit(url.toString(), { preserveScroll: true });
+}
+
+function changeEpisodePage(url: string | null) {
+    if (url) router.visit(url, { preserveScroll: true, onSuccess: () => nextTick(() => episodeHeading.value?.focus()) });
 }
 </script>
 
@@ -85,10 +90,10 @@ function changePage(page: number) {
         <div class="grid items-start gap-4 md:grid-cols-[min(34%,400px)_minmax(0,1fr)]">
             <ProjectArtwork :name="project.name" :cover="project.cover" class="h-[210px] w-full rounded-xl md:h-[393px]" />
             <section class="min-w-0 [&_h2]:mb-4" aria-labelledby="series-episodes">
-                <h2 id="series-episodes" class="text-xl font-semibold">Эпизоды</h2>
-                <p v-if="!episodes.length" class="text-muted-foreground text-sm">Добавьте персонажей и создайте первый эпизод.</p>
+                <h2 id="series-episodes" ref="episodeHeading" tabindex="-1" class="text-xl font-semibold">Эпизоды</h2>
+                <p v-if="!episodeList.data.length" class="text-muted-foreground text-sm">Добавьте персонажей и создайте первый эпизод.</p>
                 <Link
-                    v-for="episode in chronologicalEpisodes"
+                    v-for="episode in episodeList.data"
                     :key="episode.id"
                     :href="route('episodes.show', { series: series.id, episode: episode.id })"
                     :aria-label="'Открыть эпизод ' + episode.title"
@@ -103,9 +108,32 @@ function changePage(page: number) {
                         >{{ episodeLabel(episode) }}</span
                     >
                 </Link>
-                <p v-if="(series.episodes_count ?? 0) > episodes.length" class="text-muted-foreground text-sm">
-                    Последние {{ episodes.length }} из {{ series.episodes_count }}
-                </p>
+                <nav
+                    v-if="episodeList.meta.last_page > 1"
+                    aria-label="Страницы эпизодов"
+                    class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm"
+                >
+                    <span aria-live="polite">{{ episodeList.meta.from }}–{{ episodeList.meta.to }} из {{ episodeList.meta.total }}</span>
+                    <div class="flex items-center gap-3">
+                        <Button
+                            variant="outline"
+                            class="size-11"
+                            aria-label="Предыдущая страница эпизодов"
+                            :disabled="!episodeList.links.prev"
+                            @click="changeEpisodePage(episodeList.links.prev)"
+                            >←</Button
+                        >
+                        <span>{{ episodeList.meta.current_page }} из {{ episodeList.meta.last_page }}</span>
+                        <Button
+                            variant="outline"
+                            class="size-11"
+                            aria-label="Следующая страница эпизодов"
+                            :disabled="!episodeList.links.next"
+                            @click="changeEpisodePage(episodeList.links.next)"
+                            >→</Button
+                        >
+                    </div>
+                </nav>
                 <div class="mt-4 flex flex-wrap gap-2">
                     <Button
                         v-if="series.cycle_plan"

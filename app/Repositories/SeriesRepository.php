@@ -65,6 +65,9 @@ readonly class SeriesRepository extends EloquentRepository
                 ->whereHas('prompt.media', fn(Builder $media) => $media->where('collection_name', Prompt::SHOT_VIDEO)),
         ]);
 
+        $episodeTotal = (int) $series->episodes_count;
+        $episodePage = min(LengthAwarePaginator::resolveCurrentPage('episodes_page'), max(1, (int) ceil($episodeTotal / 20)));
+
         return new SeriesWorkspaceData(
             series: $series,
             characters: $series->characters()
@@ -74,6 +77,7 @@ readonly class SeriesRepository extends EloquentRepository
                 ->orderBy('id')
                 ->paginate(20, page: $page)
                 ->withQueryString(),
+            episodeList: $series->episodes()->orderBy('number')->paginate(20, pageName: 'episodes_page', page: $episodePage, total: $episodeTotal)->withQueryString(),
             episodes: $series->episodes()->orderByDesc('number')->limit(20)->get(),
         );
     }

@@ -41,6 +41,7 @@ class ShowController
             'project' => ProjectResource::make($details->series->project)->resolve(),
             'series' => SeriesResource::make($details->series)->resolve(),
             'characters' => CharacterResource::collection($details->characters),
+            'episodeList' => EpisodeSummaryResource::collection($details->episodeList),
             'episodes' => EpisodeSummaryResource::collection($details->episodes)->resolve(),
         ]);
     }
