@@ -117,6 +117,10 @@ return [
 
     'youtube' => [
         'api_url' => 'https://www.googleapis.com/youtube/v3',
+        'playlist_series' => (int) env('YOUTUBE_PLAYLIST_SERIES_ID', 0),
+        'playlist_channel' => (int) env('YOUTUBE_PLAYLIST_CHANNEL_ID', 0),
+        'playlist_account' => env('YOUTUBE_PLAYLIST_ACCOUNT', ''),
+        'playlist_title' => env('YOUTUBE_PLAYLIST_TITLE', ''),
         'analytics_url' => 'https://youtubeanalytics.googleapis.com/v2',
         'token_url' => 'https://oauth2.googleapis.com/token',
         'authorize_url' => 'https://accounts.google.com/o/oauth2/v2/auth',

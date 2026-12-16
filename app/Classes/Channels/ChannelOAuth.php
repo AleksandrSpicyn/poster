@@ -25,7 +25,9 @@ readonly class ChannelOAuth
     {
         return match ($channel->type) {
             ChannelType::YOUTUBE => $channel->external_account === null
-                ? [self::UPLOAD_SCOPE, self::READ_SCOPE]
+                ? ($channel->id === config('services.youtube.playlist_channel')
+                    ? [self::UPLOAD_SCOPE, self::READ_SCOPE, 'https://www.googleapis.com/auth/youtube.force-ssl']
+                    : [self::UPLOAD_SCOPE, self::READ_SCOPE])
                 : [self::READ_SCOPE, 'https://www.googleapis.com/auth/yt-analytics.readonly'],
             ChannelType::FACEBOOK => FacebookOAuth::SCOPES,
             ChannelType::TIKTOK => $this->tiktok->scopes($channel),

@@ -50,6 +50,7 @@ class ChannelResource extends JsonResource
         }
 
         $labels = [
+            'https://www.googleapis.com/auth/youtube.force-ssl' => 'Управление плейлистами',
             'https://www.googleapis.com/auth/youtube.upload' => 'Публикация',
             'https://www.googleapis.com/auth/youtube.readonly' => 'Чтение канала',
             'https://www.googleapis.com/auth/yt-analytics.readonly' => 'Чтение отчётов',

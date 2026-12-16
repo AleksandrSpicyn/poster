@@ -36,6 +36,25 @@ use RuntimeException;
 /** @extends EloquentRepository<PublicationRequest> */
 readonly class PublicationRequestRepository extends EloquentRepository
 {
+    /** @return list<string> */
+    public function publishedSeriesVideos(Series $series, Channel $channel): array
+    {
+        $videos = PublicationRequest::query()
+            ->join('episode_assemblies', 'episode_assemblies.id', '=', 'publication_requests.episode_assembly_id')
+            ->join('episode_revisions', 'episode_revisions.id', '=', 'episode_assemblies.episode_revision_id')
+            ->join('episodes', 'episodes.id', '=', 'episode_revisions.episode_id')
+            ->join('posts', 'posts.publication_request_id', '=', 'publication_requests.id')
+            ->where('episodes.series_id', $series->id)
+            ->where('publication_requests.channel_id', $channel->id)
+            ->where('publication_requests.created_by', $channel->owner_id)
+            ->where('publication_requests.status', PublicationStatus::PUBLISHED)
+            ->whereColumn('posts.channel_id', 'publication_requests.channel_id')
+            ->orderBy('episodes.number')->orderBy('publication_requests.part_number')->orderBy('publication_requests.id')
+            ->pluck('posts.external_id')->filter(static fn(mixed $id): bool => is_string($id) && $id !== '')->unique()->all();
+
+        return array_values($videos);
+    }
+
     protected function model(): string
     {
         return PublicationRequest::class;

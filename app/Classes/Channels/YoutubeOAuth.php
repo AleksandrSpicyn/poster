@@ -36,7 +36,9 @@ final readonly class YoutubeOAuth
             throw new ChannelAuthorizationException('Grant all requested YouTube permissions when connecting the channel.');
         }
 
-        $profile = $this->findChannel($token, $channel->external_account);
+        $assigned = $channel->id === config('services.youtube.playlist_channel')
+            ? config()->string('services.youtube.playlist_account') : $channel->external_account;
+        $profile = $this->findChannel($token, $assigned);
         $refresh = $response->json('refresh_token');
 
         if (! is_string($refresh) || $refresh === '') {

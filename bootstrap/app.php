@@ -29,6 +29,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command('publications:metrics')->dailyAt('06:45')->timezone('Asia/Bangkok')->withoutOverlapping(120);
         $schedule->command('opus:metrics')->dailyAt('06:15')->timezone('Asia/Bangkok')->when($hasClippingWorkspace)->withoutOverlapping(120);
 
+        if (config()->integer('services.youtube.playlist_series') > 0) {
+            $schedule->command('publications:sync-series-playlist')->everyFiveMinutes()->withoutOverlapping(10);
+        }
+
         $schedule->command('horizon:snapshot')->everyFiveMinutes();
         $schedule->command('billing:audit')->daily()->withoutOverlapping();
         $schedule->command('billing:receipts')->everyMinute()->withoutOverlapping(30);
