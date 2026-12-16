@@ -103,6 +103,7 @@ class PrepareEpisodePublication
             $final ? $assembly->id : null,
             $request->payload['use_public_description'] ?? false,
             tiktok: $options,
+            tags: $request->payload['tags'] ?? [],
         ), $request);
     }
 }

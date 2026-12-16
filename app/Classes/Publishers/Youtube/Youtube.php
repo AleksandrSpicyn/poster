@@ -160,6 +160,10 @@ class Youtube extends AbstractPublisher implements VerifiablePublisher
         $snippet->setDescription($this->getDescription());
         $snippet->setCategoryId('22');
 
+        if ($this->prompt instanceof PublishVideoData && $this->prompt->tags !== []) {
+            $snippet->setTags($this->prompt->tags);
+        }
+
         $video->setSnippet($snippet);
     }
 

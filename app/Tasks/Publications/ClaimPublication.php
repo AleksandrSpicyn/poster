@@ -16,6 +16,7 @@ use App\Enums\SeriesOutputMode;
 use App\Enums\UpscaleExport;
 use App\Enums\UpscaleOperationStatus;
 use App\Models\Episode;
+use App\Models\EpisodeAssembly;
 use App\Models\ProductionRun;
 use App\Models\Prompt;
 use App\Models\PublicationRequest;
@@ -72,7 +73,16 @@ class ClaimPublication
                 return false;
             }
 
-            if (! $container) {
+            $imported = $context?->assembly instanceof EpisodeAssembly
+                && isset($context->assembly->manifest['import_sha256'], $request->payload['media_id'], $request->payload['sha256'])
+                && str_starts_with($request->release_key ?? '', 'import:');
+            $previousId = $request->payload['previous_request_id'] ?? null;
+
+            if ($imported && $previousId !== null && $this->publications->findOrFail($previousId)->status !== PublicationStatus::PUBLISHED) {
+                return false;
+            }
+
+            if (! $container && ! $imported) {
                 $source = $context->assembly ?? $this->publications->shortWithProject($request);
 
                 if ($source === null) {
