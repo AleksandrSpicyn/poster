@@ -6,6 +6,8 @@ Pest, TypeScript, сборку frontend и Scribe. После проверок C
 
 `deploy/server-deploy.sh` включает maintenance mode и обновляет файлы в
 `/var/www/poster` через rsync. `.env`, `storage` и `public/storage` сохраняются.
+Существующие серверные экспорты в `public/reels-*/` также не входят в релиз
+и сохраняются при синхронизации.
 Затем обновляется обнаружение пакетов (`package:discover`), выполняются миграции,
 генерация Scribe и кеширование Laravel,
 перезапуск Horizon. При завершении скрипта maintenance

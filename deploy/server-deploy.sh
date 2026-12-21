@@ -9,7 +9,9 @@ trap '/usr/bin/php8.4 artisan up; rm -rf "$incoming"' EXIT
 /usr/bin/php8.4 artisan down --retry=60
 
 tar -xzf - -C "$incoming" --no-same-owner
-rsync -a --delete --exclude=/.env --exclude=/storage --exclude=/public/storage "$incoming/" ./
+# Preserve legacy reel exports created on the server outside the release.
+rsync -a --delete --exclude=/.env --exclude=/storage --exclude=/public/storage \
+  --exclude='/public/reels-*/' "$incoming/" ./
 
 /usr/bin/php8.4 artisan package:discover --no-interaction
 /usr/bin/php8.4 artisan migrate --force --no-interaction
