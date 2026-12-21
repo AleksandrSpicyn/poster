@@ -11,8 +11,10 @@ use function Tests\Support\serialOperator;
 use function Tests\Support\storyFixture;
 use function Tests\Support\storyScriptPayload;
 
-test('импорт сезона закрепляет говорящего и видимых персонажей в каждом кадре', function (): void {
+test('импорт сезона закрепляет говорящего и видимых персонажей в каждом кадре', function (string $disk): void {
     Storage::fake('local');
+    Storage::fake('s3');
+    config(['services.video.provider' => 'seedance']);
     ['episode' => $episode, 'character' => $revision] = storyFixture();
     $series = $episode->series()->firstOrFail();
     $name = $revision->character()->firstOrFail()->name;
@@ -26,7 +28,7 @@ test('импорт сезона закрепляет говорящего и в�
     $script['cast'] = [$name];
     $script['target_duration_seconds'] = 10;
     $bytes = json_encode(['format' => 'poster.season.v1', 'episodes' => [$script]], JSON_THROW_ON_ERROR);
-    $asset = $series->addMediaFromString($bytes)->usingFileName('season.json')->withCustomProperties(['kind' => 'season', 'checksum' => hash('sha256', $bytes)])->toMediaCollection(Series::ASSETS);
+    $asset = $series->addMediaFromString($bytes)->usingFileName('season.json')->withCustomProperties(['kind' => 'season', 'checksum' => hash('sha256', $bytes)])->toMediaCollection(Series::ASSETS, $disk);
     $url = route('episodes.scripts.season', ['series' => $series, 'episode' => $episode, 'assetId' => $asset->id]);
 
     actingAs(serialOperator())->post($url, ['lock_version' => 0])->assertSessionHasNoErrors()->assertRedirect();
@@ -43,7 +45,7 @@ test('импорт сезона закрепляет говорящего и в�
     }
 
     actingAs(serialOperator())->postJson($url, ['lock_version' => 0])->assertUnprocessable()->assertJsonValidationErrors('lock_version');
-});
+})->with(['local', 's3']);
 
 test('черновик следующей серии ждёт подтверждённый монтаж предыдущей', function (): void {
     Storage::fake('local');

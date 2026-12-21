@@ -22,7 +22,7 @@ use App\Models\SeriesAssembly;
 use App\Models\User;
 
 /** @return array{project: Project, series: Series, run: ProductionRun, channel: Channel, user: User} */
-function singleVideoFixture(int $count = 3): array
+function singleVideoFixture(int $count = 3, string $disk = 'local'): array
 {
     $user = serialOperator();
     $project = Project::factory()->recycle(workspaceOwner())->create(['content_mode' => ProjectContentMode::SERIES]);
@@ -39,7 +39,7 @@ function singleVideoFixture(int $count = 3): array
         $assembly = EpisodeAssembly::factory()->for($revision)->create(['status' => AssemblyStatus::ACCEPTED, 'duration_ms' => 1000,
             'continuity_snapshot' => ['confirmed_events' => 'Progress ' . $number, 'scene_closed' => true]]);
         $assembly->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()
-            ->withCustomProperties(['checksum' => hash_file('sha256', base_path('tests/Fixtures/shot.mp4'))])->toMediaCollection(EpisodeAssembly::VIDEO);
+            ->withCustomProperties(['checksum' => hash_file('sha256', base_path('tests/Fixtures/shot.mp4'))])->toMediaCollection(EpisodeAssembly::VIDEO, $disk);
         $episode->update(['accepted_assembly_id' => $assembly->id, 'current_revision_id' => $revision->id]);
         $previous = $episode;
     }

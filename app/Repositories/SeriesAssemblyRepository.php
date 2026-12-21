@@ -42,7 +42,7 @@ readonly class SeriesAssemblyRepository extends EloquentRepository
             return false;
         }
 
-        if ($video instanceof Media && (! is_file($video->getPath()) || hash_file('sha256', $video->getPath()) !== $video->getCustomProperty('checksum'))) {
+        if ($video instanceof Media && ! $this->matchesMediaRevision($video, $video->getCustomProperty('checksum'))) {
             return false;
         }
 
@@ -63,12 +63,24 @@ readonly class SeriesAssemblyRepository extends EloquentRepository
             if ($episode->id !== $item['episode_id'] || $episode->number !== $index + 1 || $episode->number !== $item['number']
                 || $episode->validity !== EpisodeValidity::CURRENT || $episode->accepted_assembly_id !== $item['assembly_id']
                 || $episode->acceptedAssembly?->status !== AssemblyStatus::ACCEPTED || $media?->id !== $item['media_id']
-                || ! is_file($media->getPath()) || hash_file('sha256', $media->getPath()) !== $item['checksum']) {
+                || ! $this->matchesMediaRevision($media, $item['checksum'])) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    private function matchesMediaRevision(Media $media, mixed $checksum): bool
+    {
+        if (! is_string($checksum) || ! preg_match('/^[a-f0-9]{64}$/D', $checksum)) {
+            return false;
+        }
+
+        // Do not download remote video while checking a locked publication claim.
+        // The render, acceptance and delivery paths independently verify the bytes.
+        return $media->disk === 's3' ? $media->getCustomProperty('checksum') === $checksum
+            : $media->disk === 'local' && is_file($media->getPath()) && hash_file('sha256', $media->getPath()) === $checksum;
     }
 
     public function loadSeries(SeriesAssembly $assembly): void

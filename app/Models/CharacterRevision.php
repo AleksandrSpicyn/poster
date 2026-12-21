@@ -83,10 +83,9 @@ class CharacterRevision extends Model implements HasMedia
 
     public function registerMediaCollections(): void
     {
-        $this->addMediaCollection(self::VOICE_SAMPLE)->useDisk('local')->acceptsMimeTypes(['audio/wav', 'audio/x-wav', 'audio/vnd.wave']);
+        $this->addMediaCollection(self::VOICE_SAMPLE)->acceptsMimeTypes(['audio/wav', 'audio/x-wav', 'audio/vnd.wave']);
 
         $this->addMediaCollection(self::REFERENCES)
-            ->useDisk('local')
             ->acceptsMimeTypes([
                 'image/png',
                 'image/jpeg',

@@ -11,9 +11,11 @@ use Illuminate\Validation\ValidationException;
 
 use function Tests\Support\singleVideoFixture;
 
-test('собирает все принятые части в один файл настоящим ffmpeg', function (): void {
+test('собирает все принятые части в один файл настоящим ffmpeg', function (string $disk): void {
     Storage::fake('local');
-    $context = singleVideoFixture();
+    Storage::fake('s3');
+    config(['media-library.disk_name' => $disk]);
+    $context = singleVideoFixture(disk: $disk);
     $assembly = app(SaveSeriesAssembly::class)->run($context['series']);
 
     app(BuildSeriesAssemblyAction::class)->run($assembly->id);
@@ -21,11 +23,16 @@ test('собирает все принятые части в один файл �
     expect($assembly->refresh()->status)->toBe(AssemblyStatus::READY);
     expect($assembly->duration_ms)->toBeGreaterThanOrEqual(2900);
     expect($assembly->duration_ms)->toBeLessThanOrEqual(3100);
-    expect($assembly->getFirstMedia(SeriesAssembly::VIDEO)?->getPath())->toBeFile();
+    $file = $assembly->getFirstMedia(SeriesAssembly::VIDEO) ?? throw new LogicException('Missing video.');
+    expect($file->disk)->toBe($disk);
+    Storage::disk($disk)->assertExists($file->getPathRelativeToRoot());
+    expect(hash('sha256', Storage::disk($disk)->get($file->getPathRelativeToRoot()) ?? ''))->toBe($file->getCustomProperty('checksum'));
+    expect(Storage::disk('local')->allFiles('media-work'))->toBe([]);
+    expect(Storage::disk('local')->allDirectories('series-builds'))->toBe([]);
     expect($assembly->publications()->count())->toBe(0);
     expect($context['series']->refresh()->continuity_version)->toBe($context['series']->continuity_version);
     expect(app(SaveSeriesAssembly::class)->run($context['series'])->id)->toBe($assembly->id);
-});
+})->with(['local', 's3']);
 
 test('отклоняет неполный цикл и изменённый файл принятой части', function (bool $missing): void {
     Storage::fake('local');

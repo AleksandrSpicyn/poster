@@ -61,7 +61,7 @@ class Series extends Model implements HasMedia
 
     public function registerMediaCollections(): void
     {
-        $this->addMediaCollection(self::ASSETS)->useDisk('local');
+        $this->addMediaCollection(self::ASSETS);
     }
 
     protected $fillable = [

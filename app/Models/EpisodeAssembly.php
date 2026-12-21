@@ -138,10 +138,10 @@ class EpisodeAssembly extends Model implements HasMedia
 
     public function registerMediaCollections(): void
     {
-        $this->addMediaCollection(self::UPSCALED)->useDisk('local');
-        $this->addMediaCollection(self::UPSCALE_INPUT)->useDisk('local');
-        $this->addMediaCollection(self::VIDEO)->useDisk('local');
-        $this->addMediaCollection(self::CONTINUATION_FRAME)->useDisk('local');
-        $this->addMediaCollection(self::CONTINUATION_TAIL)->useDisk('local');
+        $this->addMediaCollection(self::UPSCALED);
+        $this->addMediaCollection(self::UPSCALE_INPUT);
+        $this->addMediaCollection(self::VIDEO);
+        $this->addMediaCollection(self::CONTINUATION_FRAME);
+        $this->addMediaCollection(self::CONTINUATION_TAIL);
     }
 }

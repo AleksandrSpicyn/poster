@@ -31,7 +31,7 @@ readonly class MediaRepository extends EloquentRepository
     }
 
     /** @return Collection<int, Media> */
-    public function seriesCatalog(int $project, int $series, int $after = 0, ?int $id = null, ?int $character = null, ?int $revision = null, ?string $kind = null): Collection
+    public function seriesCatalog(int $project, int $series, int $after = 0, ?int $id = null, ?int $character = null, ?int $revision = null, ?string $kind = null, bool $includeRemote = false): Collection
     {
         $seriesIds = Series::query()->select('id')->whereKey($series)->where('project_id', $project);
         $revisions = CharacterRevision::query()->select('id')
@@ -39,7 +39,7 @@ readonly class MediaRepository extends EloquentRepository
             ->when($character !== null, fn(Builder $query) => $query->where('character_id', $character))
             ->when($revision !== null, fn(Builder $query) => $query->whereKey($revision));
 
-        return Media::query()->where('disk', 'local')->where('id', '>', $after)
+        return Media::query()->whereIn('disk', $includeRemote ? ['local', 's3'] : ['local'])->where('id', '>', $after)
             ->when($id !== null, fn(Builder $query) => $query->whereKey($id))
             ->where(function (Builder $query) use ($revisions, $seriesIds, $character, $revision, $kind): void {
                 $query->where(function (Builder $query) use ($revisions, $kind): void {
@@ -75,7 +75,7 @@ readonly class MediaRepository extends EloquentRepository
     public function screenplayImages(int $seriesId): Collection
     {
         return Media::query()->where('model_type', new Series()->getMorphClass())->where('model_id', $seriesId)
-            ->where('collection_name', Series::ASSETS)->where('disk', 'local')->whereLike('mime_type', 'image/%')
+            ->where('collection_name', Series::ASSETS)->whereIn('disk', ['local', 's3'])->whereLike('mime_type', 'image/%')
             ->whereIn('custom_properties->kind', ['location', 'ensemble', 'prop', 'wardrobe', 'insert'])->orderBy('id')->get();
     }
 
@@ -136,16 +136,16 @@ readonly class MediaRepository extends EloquentRepository
 
     public function episodeExport(EpisodeAssembly|SeriesAssembly|Prompt $assembly, int $id, ?string $checksum = null): ?Media
     {
-        $media = $assembly->media()->whereKey($id)->where('disk', 'local')
+        $media = $assembly->media()->whereKey($id)->whereIn('disk', ['local', 's3'])
             ->whereIn('collection_name', [$assembly instanceof Prompt ? 'default' : $assembly::VIDEO, EpisodeAssembly::UPSCALED])->first();
 
-        if ($media === null || ! is_file($media->getPath())) {
+        if ($media === null || ($media->disk === 'local' && ! is_file($media->getPath()))) {
             return null;
         }
 
-        $actual = hash_file('sha256', $media->getPath());
+        $actual = $media->disk === 's3' ? $media->getCustomProperty('checksum') : hash_file('sha256', $media->getPath());
 
-        if ($actual === false || ($checksum !== null && $checksum !== $actual)) {
+        if (! is_string($actual) || ! preg_match('/^[a-f0-9]{64}$/D', $actual) || ($checksum !== null && $checksum !== $actual)) {
             return null;
         }
 

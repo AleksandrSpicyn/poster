@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Actions\Episodes;
 
+use App\Data\Publications\PreparedPublicationData;
+use App\Data\PublicationSubmissionData;
 use App\Enums\PublicationStatus;
 use App\Exceptions\FacebookRateLimitException;
 use App\Exceptions\PublicationRejectedException;
@@ -33,8 +35,7 @@ readonly class SubmitEpisodePublicationAction
         }
 
         try {
-            $context = $this->prepare->run($request);
-            $result = $this->send->run($context->channel, $context->video);
+            $result = $this->prepare->withPrepared($request, fn(PreparedPublicationData $context): PublicationSubmissionData => $this->send->run($context->channel, $context->video));
 
             if ($result->containerId !== null) {
                 if ($this->update->run($request, PublicationStatus::SUBMITTING, PublicationStatus::PROCESSING, $result->containerId)) {

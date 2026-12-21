@@ -7,6 +7,7 @@ namespace App\Tasks\Episodes;
 use App\Models\EpisodeAssembly;
 use RuntimeException;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
+use Throwable;
 
 final class StoreImportedEpisodeMedia
 {
@@ -22,8 +23,13 @@ final class StoreImportedEpisodeMedia
             throw new RuntimeException('The input must be an MP4 video.');
         }
 
-        $media = $assembly->addMedia($path)->preservingOriginal()->withCustomProperties(['checksum' => $hash])
-            ->toMediaCollection(EpisodeAssembly::VIDEO, 'local');
+        $file = $assembly->addMedia($path)->preservingOriginal()->withCustomProperties(['checksum' => $hash]);
+
+        try {
+            $media = $file->toMediaCollection(EpisodeAssembly::VIDEO);
+        } catch (Throwable) {
+            throw new RuntimeException('Could not store the imported episode media.');
+        }
         $assembly->unsetRelation('media');
 
         return $media;

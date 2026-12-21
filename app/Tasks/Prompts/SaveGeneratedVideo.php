@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tasks\Prompts;
 
 use App\Classes\Billing\MeteredVideo;
+use App\Classes\Media\ReadableMediaFile;
 use App\Models\Prompt;
 use App\Repositories\GenerationReservationRepository;
 use App\Support\Integrations\Payload;
@@ -15,7 +16,7 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 readonly class SaveGeneratedVideo
 {
-    public function __construct(private GenerationReservationRepository $usage) {}
+    public function __construct(private GenerationReservationRepository $usage, private ReadableMediaFile $files) {}
 
     /**
      * @throws FileDoesNotExist
@@ -25,12 +26,26 @@ readonly class SaveGeneratedVideo
     {
         $this->verify($prompt, $path);
         $this->usage->assertDeliverable($prompt->id);
-        $prompt->addMedia($path)->toMediaCollection();
+        $checksum = hash_file('sha256', $path);
+
+        if ($checksum === false) {
+            throw new RuntimeException('Не удалось проверить сохранённый ролик.');
+        }
+
+        $prompt->addMedia($path)->withCustomProperties(['checksum' => $checksum])
+            ->toMediaCollection('default');
     }
 
     public function verifyAttachment(Prompt $prompt, Media $existing): void
     {
-        $this->verify($prompt, $existing->getPath(), $existing->size);
+        $this->files->withPath($existing, function (string $path) use ($prompt, $existing): void {
+            $this->verify($prompt, $path, $existing->size);
+            $checksum = $existing->getCustomProperty('checksum');
+
+            if ($checksum !== null && hash_file('sha256', $path) !== $checksum) {
+                throw new RuntimeException('Содержимое сохранённого ролика изменилось.');
+            }
+        });
     }
 
     private function verify(Prompt $prompt, string $path, ?int $expectedSize = null): void

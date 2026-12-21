@@ -38,7 +38,7 @@ class ListAssets extends ScopedProjectTool
             return Response::error('invalid_arguments');
         }
 
-        $page = $this->media->seriesCatalog($project, $series, $after, character: $character, revision: $revision, kind: $kind);
+        $page = $this->media->seriesCatalog($project, $series, $after, character: $character, revision: $revision, kind: $kind, includeRemote: true);
 
         return Response::structured(['assets' => $page->take(20)->map($this->metadata(...))->values()->all(),
             'next_after_id' => $page->count() > 20 ? $page->get(19)?->id : null]);

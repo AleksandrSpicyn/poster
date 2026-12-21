@@ -160,11 +160,11 @@ class Prompt extends Model implements HasMedia
 
     public function registerMediaCollections(): void
     {
-        $this->addMediaCollection('default')->useDisk('local');
-        $this->addMediaCollection(self::SHOT_IMAGE)->useDisk('local');
-        $this->addMediaCollection(self::SHOT_FRAGMENT)->useDisk('local');
-        $this->addMediaCollection(self::SHOT_VIDEO)->useDisk('local');
-        $this->addMediaCollection(self::SHOT_LAST_FRAME)->useDisk('local')->singleFile();
+        $this->addMediaCollection('default');
+        $this->addMediaCollection(self::SHOT_IMAGE);
+        $this->addMediaCollection(self::SHOT_FRAGMENT);
+        $this->addMediaCollection(self::SHOT_VIDEO);
+        $this->addMediaCollection(self::SHOT_LAST_FRAME)->singleFile();
     }
 
     public function isImportedVideo(): bool

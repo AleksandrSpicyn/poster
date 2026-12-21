@@ -53,3 +53,19 @@ test('подтверждённый посторонний пользовател
         ->get(route('characters.references.show', ['revision' => $context['revision'], 'media' => $media]))
         ->assertNotFound();
 });
+
+test('выдаёт приватный S3 референс только для своей версии и владельца', function (): void {
+    Storage::fake('s3')->buildTemporaryUrlsUsing(fn(string $path): string => 'https://objects.example.test/' . $path . '?signature=fixture');
+    ['revision' => $revision] = serialCharacterContext();
+    $media = $revision->addMedia(base_path('tests/Fixtures/portrait.png'))
+        ->preservingOriginal()
+        ->toMediaCollection(CharacterRevision::REFERENCES, 's3');
+    $url = route('characters.references.show', [$revision, $media]);
+    $wrongVersion = CharacterRevision::factory()->create();
+
+    get($url)->assertRedirect(route('login'));
+    actingAs(User::factory()->create())->get($url)->assertNotFound();
+    actingAs(serialOperator())->get(route('characters.references.show', [$wrongVersion, $media]))->assertNotFound();
+    $response = get($url)->assertRedirect('https://objects.example.test/' . $media->getPathRelativeToRoot() . '?signature=fixture');
+    expect($response->headers->hasCacheControlDirective('no-store'))->toBeTrue();
+});

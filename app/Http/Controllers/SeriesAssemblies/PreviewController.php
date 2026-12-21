@@ -25,6 +25,6 @@ class PreviewController extends Controller
      */
     public function __invoke(SeriesAssembly $assembly, Media $media, GetSeriesExportAction $action): BinaryFileResponse
     {
-        return $this->privateFile($action->run($assembly, $media, true));
+        return $this->privateDownload($action->run($assembly, $media, true));
     }
 }

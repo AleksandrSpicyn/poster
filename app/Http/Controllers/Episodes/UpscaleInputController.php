@@ -5,13 +5,17 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Episodes;
 
 use App\Actions\Upscale\GetUpscaleInputAction;
+use App\Http\Controllers\Controller;
 use App\Models\VideoUpscaleOperation;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
-class UpscaleInputController
+class UpscaleInputController extends Controller
 {
     public function __invoke(VideoUpscaleOperation $operation, string $checksum, GetUpscaleInputAction $action): BinaryFileResponse
     {
-        return response()->file($action->run($operation, $checksum), ['Content-Type' => 'video/mp4', 'Cache-Control' => 'private, no-store']);
+        $response = $this->privateDownload($action->run($operation, $checksum));
+        $response->headers->set('Content-Type', 'video/mp4');
+
+        return $response;
     }
 }

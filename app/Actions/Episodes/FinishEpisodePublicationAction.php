@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Episodes;
 
+use App\Data\Publications\PreparedPublicationData;
 use App\Enums\PublicationStatus;
 use App\Exceptions\FacebookRateLimitException;
 use App\Exceptions\PublicationProcessingException;
@@ -33,8 +34,9 @@ readonly class FinishEpisodePublicationAction
         }
 
         try {
-            $context = $this->prepare->run($request);
-            $this->publish->run($context->channel, $context->video, $context->request->container_id ?? '');
+            $this->prepare->withPrepared($request, function (PreparedPublicationData $context): void {
+                $this->publish->run($context->channel, $context->video, $context->request->container_id ?? '');
+            });
         } catch (PublicationProcessingException $exception) {
             $this->update->run($request, PublicationStatus::PUBLISHING_CONTAINER, $exception->inbox ? PublicationStatus::INBOX : PublicationStatus::PROCESSING, error: $exception->getMessage());
         } catch (FacebookRateLimitException $exception) {

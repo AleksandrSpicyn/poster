@@ -119,7 +119,7 @@ class ClaimPublication
                 $media = $this->media->episodeExport($source, $mediaId, $checksum);
 
                 if (! $media instanceof Media || ($context?->assembly instanceof SeriesAssembly
-                    && $this->channels->forPublication($request)->type === ChannelType::INSTAGRAM && filesize($media->getPath()) > 300000000)) {
+                    && $this->channels->forPublication($request)->type === ChannelType::INSTAGRAM && ($media->disk === 's3' ? $media->size : filesize($media->getPath())) > 300000000)) {
                     $this->publications->update($request, ['status' => PublicationStatus::FAILED, 'error_message' => 'Файл выпуска недоступен.']);
 
                     return false;
@@ -193,7 +193,8 @@ class ClaimPublication
             return 'Intermediate parts cannot be published.';
         }
 
-        if (isset($request->payload['media_id']) && ! $this->media->episodeExport($assembly, $request->payload['media_id'], $request->payload['sha256'] ?? '') instanceof Media) {
+        if (isset($request->payload['media_id'])
+            && ! $this->media->episodeExport($assembly, $request->payload['media_id'], $request->payload['sha256'] ?? '') instanceof Media) {
             return 'Выбранный файл публикации изменился или недоступен.';
         }
 

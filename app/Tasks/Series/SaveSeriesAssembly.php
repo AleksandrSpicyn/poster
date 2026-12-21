@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Series;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Classes\Story\Snapshot;
 use App\Data\Series\SeriesAssemblyManifestData;
 use App\Enums\AssemblyStatus;
@@ -22,11 +23,25 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 readonly class SaveSeriesAssembly
 {
-    public function __construct(private ProjectRepository $projects, private SeriesRepository $series, private SeriesAssemblyRepository $assemblies) {}
+    public function __construct(private ProjectRepository $projects, private SeriesRepository $series, private SeriesAssemblyRepository $assemblies, private ReadableMediaFile $files) {}
 
     public function run(Series $series): SeriesAssembly
     {
-        return DB::transaction(function () use ($series): SeriesAssembly {
+        $verifiedRemote = [];
+
+        foreach ($this->assemblies->parts($series) as $episode) {
+            $media = $episode->acceptedAssembly?->getFirstMedia(EpisodeAssembly::VIDEO);
+
+            if ($media instanceof Media && $media->disk === 's3') {
+                try {
+                    $verifiedRemote[$media->id] = $this->files->checksum($media);
+                } catch (RuntimeException) {
+                    throw ValidationException::withMessages(['assembly' => 'Видео принятой части недоступно в хранилище.']);
+                }
+            }
+        }
+
+        return DB::transaction(function () use ($series, $verifiedRemote): SeriesAssembly {
             $project = $this->projects->findLockedOrFail($series->project_id);
             $series = $this->series->findLockedOrFail($series->id);
             $parts = $this->assemblies->parts($series);
@@ -43,8 +58,15 @@ readonly class SaveSeriesAssembly
                 $media = $assembly?->getFirstMedia(EpisodeAssembly::VIDEO);
 
                 if ($episode->number !== $index + 1 || $episode->validity !== EpisodeValidity::CURRENT || $assembly?->status !== AssemblyStatus::ACCEPTED
-                    || ! $media instanceof Media || $assembly->duration_ms === null || ! is_file($media->getPath()) || hash_file('sha256', $media->getPath()) !== $media->getCustomProperty('checksum')) {
+                    || ! $media instanceof Media || $assembly->duration_ms === null || ! in_array($media->disk, ['local', 's3'], true)) {
                     throw ValidationException::withMessages(['assembly' => 'Проверьте, что у каждого эпизода есть готовая принятая версия и её видео доступно.']);
+                }
+
+                $checksum = $media->disk === 's3' ? ($verifiedRemote[$media->id] ?? null)
+                    : (is_file($media->getPath()) ? hash_file('sha256', $media->getPath()) : null);
+
+                if (! is_string($checksum) || $checksum !== $media->getCustomProperty('checksum')) {
+                    throw ValidationException::withMessages(['assembly' => 'Видео принятой части недоступно или изменилось.']);
                 }
 
                 $manifest[] = [
@@ -52,7 +74,7 @@ readonly class SaveSeriesAssembly
                     'episode_id' => $episode->id,
                     'assembly_id' => $assembly->id,
                     'media_id' => $media->id,
-                    'checksum' => hash_file('sha256', $media->getPath()) ?: throw new RuntimeException('Missing accepted source'),
+                    'checksum' => $checksum,
                     'duration_ms' => $assembly->duration_ms < 100 ? $assembly->duration_ms : (int) round(intdiv($assembly->duration_ms * 24, 1000) * 1000 / 24),
                 ];
             }

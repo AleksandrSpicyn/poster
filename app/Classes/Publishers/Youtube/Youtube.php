@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Classes\Publishers\Youtube;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Classes\Publishers\AbstractPublisher;
 use App\Classes\Publishers\VerifiablePublisher;
 use App\Data\PublishVideoData;
@@ -38,7 +39,7 @@ class Youtube extends AbstractPublisher implements VerifiablePublisher
 {
     private const int CHUNK_SIZE = 1024 * 1024;
 
-    public function __construct(Channel $channel, Prompt|PublishVideoData $prompt, private readonly Client $client, SavePost $savePost, IsChannelProjectActive $projectActive, private readonly SaveChannelCredentials $saveCredentials)
+    public function __construct(Channel $channel, Prompt|PublishVideoData $prompt, private readonly Client $client, SavePost $savePost, IsChannelProjectActive $projectActive, private readonly SaveChannelCredentials $saveCredentials, private readonly ReadableMediaFile $files)
     {
         parent::__construct($channel, $prompt, $savePost, $projectActive);
     }
@@ -189,8 +190,23 @@ class Youtube extends AbstractPublisher implements VerifiablePublisher
 
     private function upload(MediaFileUpload $media): mixed
     {
-        $videoPath = $this->getPath();
+        $file = $this->prompt instanceof Prompt ? $this->prompt->getFirstMedia() : null;
 
+        if ($file?->disk === 's3') {
+            return $this->files->withPath($file, function (string $path) use ($file, $media): mixed {
+                if (hash_file('sha256', $path) !== $file->getCustomProperty('checksum')) {
+                    throw new RuntimeException('The video no longer matches its checksum.');
+                }
+
+                return $this->uploadPath($media, $path);
+            });
+        }
+
+        return $this->uploadPath($media, $this->getPath());
+    }
+
+    private function uploadPath(MediaFileUpload $media, ?string $videoPath): mixed
+    {
         if (! $videoPath) {
             Log::error('YouTube: No media file found.');
 

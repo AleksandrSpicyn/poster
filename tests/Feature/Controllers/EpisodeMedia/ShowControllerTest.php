@@ -76,3 +76,24 @@ test('выдаёт диапазон байтов архивного матери
         ->get($url, ['Range' => 'bytes=37-68'])
         ->assertNotFound();
 });
+
+test('выдаёт короткую ссылку на приватный S3 объект только владельцу', function (): void {
+    Storage::fake('s3')->buildTemporaryUrlsUsing(function (string $path, DateTimeInterface $expires): string {
+        expect($expires->getTimestamp() - now()->timestamp)->toBeBetween(299, 300);
+
+        return 'https://objects.example.test/' . $path . '?signature=fixture';
+    });
+    $owner = serialOperator();
+    $assembly = EpisodeAssembly::factory()->recycle($owner)->create();
+    $media = $assembly->addMedia(base_path('tests/Fixtures/shot.mp4'))
+        ->preservingOriginal()
+        ->toMediaCollection(EpisodeAssembly::VIDEO, 's3');
+    $route = route('episodes.media.preview', $media);
+
+    get($route)->assertRedirect(route('login'));
+    actingAs(User::factory()->create())->get($route)->assertNotFound();
+    $response = actingAs($owner)->get($route, ['Range' => 'bytes=37-68']);
+    $response->assertRedirect('https://objects.example.test/' . $media->getPathRelativeToRoot() . '?signature=fixture');
+    $response->assertHeader('Referrer-Policy', 'no-referrer');
+    expect($response->headers->hasCacheControlDirective('no-store'))->toBeTrue();
+});

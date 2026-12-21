@@ -58,7 +58,7 @@ readonly class CreateSeriesPublication
             $media = $assembly->getFirstMedia(SeriesAssembly::VIDEO);
 
             if (! $media instanceof Media || $assembly->duration_ms === null || $assembly->duration_ms > 600000
-                || $channels->contains(fn($channel): bool => $channel->type === ChannelType::INSTAGRAM && filesize($media->getPath()) > 300000000)) {
+                || $channels->contains(fn($channel): bool => $channel->type === ChannelType::INSTAGRAM && ($media->disk === 's3' ? $media->size : filesize($media->getPath())) > 300000000)) {
                 throw ValidationException::withMessages(['assembly' => 'The final file exceeds the supported publishing profile (600 seconds; Instagram 300 MB).']);
             }
 

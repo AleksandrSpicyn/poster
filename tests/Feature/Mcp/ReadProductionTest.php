@@ -20,13 +20,20 @@ use Illuminate\Support\Facades\Storage;
 use function Tests\Support\episodeHttpFixture;
 use function Tests\Support\serialReferenceMedia;
 
-test('каталог проекта открывает эпизод, материал, дубль и операцию в пределах сериала', function (): void {
+test('каталог проекта открывает эпизод, материал, дубль и операцию в пределах сериала', function (string $disk): void {
     Storage::fake('local');
     $ctx = episodeHttpFixture();
     $other = episodeHttpFixture();
     $series = $ctx['episode']->series()->firstOrFail();
     $character = $ctx['revision']->characterRevisions()->firstOrFail();
     $portrait = serialReferenceMedia($character);
+
+    if ($disk === 's3') {
+        Storage::fake('s3')->put($portrait->getPathRelativeToRoot(), Storage::disk('local')->get($portrait->getPathRelativeToRoot()) ?? '');
+        Storage::disk('local')->delete($portrait->getPathRelativeToRoot());
+        $portrait->forceFill(['disk' => 's3'])->save();
+    }
+
     $foreign = serialReferenceMedia($other['revision']->characterRevisions()->firstOrFail());
     config(['production.mcp_read_project_id' => $series->project_id, 'services.video.provider' => 'seedance']);
     $args = ['project_id' => $series->project_id, 'series_id' => $series->id];
@@ -53,7 +60,7 @@ test('каталог проекта открывает эпизод, матер�
     PosterServer::tool(GetGeneration::class, $shotArgs)->assertStructuredContentPath('input_hash', $take->input_hash)
         ->assertStructuredContentPath('submission_payload', null);
     Http::assertNothingSent();
-});
+})->with(['local', 's3']);
 
 test('создаёт отдельную редакцию и отклоняет правку устаревшего плана', function (): void {
     $ctx = episodeHttpFixture();

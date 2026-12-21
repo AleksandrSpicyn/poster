@@ -17,8 +17,10 @@ use function Tests\Support\serialReferenceMedia;
 use function Tests\Support\serialReferenceUpload;
 use function Tests\Support\serialVoiceWav;
 
-test('загрузка сохраняет приватный файл с ракурсом и контрольной суммой', function (): void {
+test('загрузка сохраняет приватный файл с ракурсом и контрольной суммой', function (string $disk): void {
     Storage::fake('local');
+    Storage::fake('s3');
+    config(['media-library.disk_name' => $disk]);
     $context = serialCharacterContext();
 
     actingAs(serialOperator())
@@ -26,15 +28,15 @@ test('загрузка сохраняет приватный файл с рак�
         ->assertRedirect();
 
     $media = $context['revision']->getMedia(CharacterRevision::REFERENCES)->firstOrFail();
-    expect($media->disk)->toBe('local');
+    expect($media->disk)->toBe($disk)->and($media->conversions_disk)->toBe($disk);
     expect($media->getCustomProperty('label'))->toBe('Mira front');
     expect($media->getCustomProperty('original_name'))->toBe('front.png');
     expect($media->file_name)->not->toBe('front.png');
     expect($media->getCustomProperty('view'))->toBe('front');
     expect($media->getCustomProperty('checksum'))->toBe(hash_file('sha256', base_path('tests/Fixtures/portrait.png')));
-    expect(is_file($media->getPath()))->toBeTrue();
+    Storage::disk($disk)->assertExists($media->getPathRelativeToRoot());
     expect($context['revision']->refresh()->lock_version)->toBe(1);
-});
+})->with(['local', 's3']);
 
 test('загрузка допускает пустую подпись', function (?string $label): void {
     $disk = Storage::fake('local');

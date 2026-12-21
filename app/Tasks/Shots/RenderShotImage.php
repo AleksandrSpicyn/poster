@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tasks\Shots;
 
 use App\Classes\Generators\ImageGenerator\ImageGenerator;
+use App\Classes\Media\ReadableMediaFile;
 use App\Data\ImageReferenceData;
 use App\Enums\AssetUsageRights;
 use App\Enums\TransitionMode;
@@ -28,6 +29,7 @@ readonly class RenderShotImage
         private ImageGenerator $images,
         private MediaRepository $media,
         private PromptRepository $prompts,
+        private ReadableMediaFile $files,
     ) {}
 
     public function run(GenerationOperation $operation): Media
@@ -42,11 +44,13 @@ readonly class RenderShotImage
         $snapshot = $operation->request_snapshot;
         $sourceId = $snapshot['source_media_id'] ?? null;
         $source = is_int($sourceId) ? $this->media->findOrFail($sourceId) : null;
+
         $workFile = null;
+        $workspace = null;
 
         try {
             if ($source instanceof Media) {
-                if (AssetUsageRights::prohibitsUse($source->getCustomProperty('rights')) || hash_file('sha256', $source->getPath()) !== ($snapshot['source_sha256'] ?? null)) {
+                if (AssetUsageRights::prohibitsUse($source->getCustomProperty('rights')) || ! in_array($source->disk, ['local', 's3'], true)) {
                     throw new RuntimeException('The pinned continuation source changed.');
                 }
 
@@ -56,18 +60,28 @@ readonly class RenderShotImage
                     $frame = $this->media->findOrFail($native['media_id']);
 
                     if ($frame->model_type !== new Prompt()->getMorphClass() || (int) $frame->model_id !== ($snapshot['source_prompt_id'] ?? null)
-                        || AssetUsageRights::prohibitsUse($frame->getCustomProperty('rights')) || $frame->collection_name !== Prompt::SHOT_LAST_FRAME || $frame->disk !== 'local'
-                        || hash_file('sha256', $frame->getPath()) !== ($native['sha256'] ?? null)) {
+                        || AssetUsageRights::prohibitsUse($frame->getCustomProperty('rights')) || $frame->collection_name !== Prompt::SHOT_LAST_FRAME
+                        || ! in_array($frame->disk, ['local', 's3'], true) || $this->files->checksum($source) !== ($snapshot['source_sha256'] ?? null)) {
                         throw new RuntimeException('The pinned native last frame changed.');
                     }
 
                     $workFile = Storage::disk('local')->path('shot-work/' . Str::uuid() . '.' . $frame->extension);
                     File::ensureDirectoryExists(dirname($workFile), 0700);
-                    File::copy($frame->getPath(), $workFile);
+                    $this->files->withPath($frame, function (string $path) use ($workFile, $native): void {
+                        if (hash_file('sha256', $path) !== ($native['sha256'] ?? null) || ! File::copy($path, $workFile)) {
+                            throw new RuntimeException('The pinned native last frame changed.');
+                        }
+                    }, 5 * 1024 * 1024);
                 } else {
                     $workFile = Storage::disk('local')->path('shot-work/' . Str::uuid() . '.png');
                     File::ensureDirectoryExists(dirname($workFile), 0700);
-                    $this->extractFrame($source->getPath(), $workFile, $snapshot['source_time_ms'] ?? null, $snapshot['source_trim_end_ms'] ?? null);
+                    $this->files->withPath($source, function (string $path) use ($workFile, $snapshot): void {
+                        if (hash_file('sha256', $path) !== ($snapshot['source_sha256'] ?? null)) {
+                            throw new RuntimeException('The pinned continuation source changed.');
+                        }
+
+                        $this->extractFrame($path, $workFile, $snapshot['source_time_ms'] ?? null, $snapshot['source_trim_end_ms'] ?? null);
+                    });
                 }
             }
 
@@ -76,7 +90,7 @@ readonly class RenderShotImage
                     throw new RuntimeException('The continued shot has no pinned opening frame.');
                 }
 
-                return $prompt->addMedia($workFile)->toMediaCollection(Prompt::SHOT_IMAGE, 'local');
+                return $this->storeImage($prompt, $workFile);
             }
 
             $preparedReferences = [];
@@ -107,12 +121,18 @@ readonly class RenderShotImage
                         throw new RuntimeException('The pinned media reference is invalid.');
                     }
 
-                    if (hash_file('sha256', $media->getPath()) !== ($reference['sha256'] ?? null)) {
+                    if (AssetUsageRights::prohibitsUse($media->getCustomProperty('rights'))) {
+                        throw new RuntimeException('Использование закреплённого референса ограничено.');
+                    }
+
+                    $path = $this->referencePath($media, $workspace);
+
+                    if (hash_file('sha256', $path) !== ($reference['sha256'] ?? null)) {
                         throw new RuntimeException('An approved reference changed after this take was requested.');
                     }
 
                     $name = is_string($character['name'] ?? null) ? $character['name'] : 'Character ' . $character['character_id'];
-                    $data = new ImageReferenceData($media->getPath(), $name . ', version ' . $character['id'] . ', view ' . ($index + 1));
+                    $data = new ImageReferenceData($path, $name . ', version ' . $character['id'] . ', view ' . ($index + 1));
 
                     $preparedReferences[$media->id] = $data;
                 }
@@ -133,12 +153,18 @@ readonly class RenderShotImage
 
                 $item = $assetMedia->get((int) $id);
 
-                if ($item === null || $item->disk !== 'local' || $item->model_type !== new Series()->getMorphClass() || (int) $item->model_id !== ($snapshot['series_id'] ?? null)
-                    || $item->collection_name !== Series::ASSETS || ! str_starts_with($item->mime_type ?? '', 'image/') || hash_file('sha256', $item->getPath()) !== ($asset['checksum'] ?? null)) {
+                if ($item === null || ! in_array($item->disk, ['local', 's3'], true) || $item->model_type !== new Series()->getMorphClass() || (int) $item->model_id !== ($snapshot['series_id'] ?? null)
+                    || $item->collection_name !== Series::ASSETS || ! str_starts_with($item->mime_type ?? '', 'image/') || AssetUsageRights::prohibitsUse($item->getCustomProperty('rights'))) {
                     throw new RuntimeException('The approved series reference is unavailable or changed.');
                 }
 
-                $preparedReferences[$item->id] = new ImageReferenceData($item->getPath(), $item->name);
+                $path = $this->referencePath($item, $workspace);
+
+                if (hash_file('sha256', $path) !== ($asset['checksum'] ?? null)) {
+                    throw new RuntimeException('The approved series reference is unavailable or changed.');
+                }
+
+                $preparedReferences[$item->id] = new ImageReferenceData($path, $item->name);
             }
 
             $referenceIds = $snapshot['reference_media_ids'] ?? null;
@@ -181,12 +207,42 @@ readonly class RenderShotImage
                 throw new RuntimeException('The image adapter did not return an owned generated image.');
             }
 
-            return $prompt->addMedia($disk->path('generated-images/' . substr($url, strlen($prefix))))->toMediaCollection(Prompt::SHOT_IMAGE, 'local');
+            return $this->storeImage($prompt, $disk->path('generated-images/' . substr($url, strlen($prefix))));
         } finally {
+            if ($workspace !== null) {
+                File::deleteDirectory($workspace);
+            }
+
             if ($workFile !== null && File::isFile($workFile)) {
                 File::delete($workFile);
             }
         }
+    }
+
+    private function storeImage(Prompt $prompt, string $path): Media
+    {
+        $checksum = is_file($path) ? hash_file('sha256', $path) : false;
+
+        if ($checksum === false) {
+            throw new RuntimeException('The generated opening image is unavailable.');
+        }
+
+        return $prompt->addMedia($path)->withCustomProperties(['checksum' => $checksum])
+            ->toMediaCollection(Prompt::SHOT_IMAGE);
+    }
+
+    private function referencePath(Media $media, ?string &$workspace): string
+    {
+        if ($media->disk !== 's3') {
+            return $media->getPath();
+        }
+
+        if ($workspace === null) {
+            $workspace = Storage::disk('local')->path('media-work/' . Str::uuid());
+            File::makeDirectory($workspace, 0700, true);
+        }
+
+        return $this->files->copyTo($media, $workspace, 30_000_000);
     }
 
     private function extractFrame(string $sourcePath, string $workFile, mixed $time, mixed $trimEnd): void

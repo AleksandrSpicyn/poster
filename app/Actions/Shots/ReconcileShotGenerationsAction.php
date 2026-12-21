@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Shots;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
 use App\Jobs\CheckShotGenerationJob;
@@ -12,10 +13,12 @@ use App\Models\GenerationOperation;
 use App\Models\Prompt;
 use App\Tasks\Shots\GetGenerationOperationsForReconciliation;
 use App\Tasks\Shots\UpdateGenerationOperation;
+use RuntimeException;
+use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 readonly class ReconcileShotGenerationsAction
 {
-    public function __construct(private GetGenerationOperationsForReconciliation $operations, private UpdateGenerationOperation $update) {}
+    public function __construct(private GetGenerationOperationsForReconciliation $operations, private UpdateGenerationOperation $update, private ReadableMediaFile $files) {}
 
     public function run(int $limit = 50): int
     {
@@ -26,7 +29,7 @@ readonly class ReconcileShotGenerationsAction
                 $image = $operation->prompt?->getFirstMedia(Prompt::SHOT_IMAGE);
 
                 if ($operation->stage === GenerationOperationStage::IMAGE && $image !== null
-                    && is_file($image->getPath()) && @getimagesize($image->getPath()) !== false) {
+                    && $this->imageIsReadable($image)) {
                     $next = $this->update->run(
                         $operation,
                         GenerationOperationStatus::SUCCEEDED,
@@ -57,5 +60,19 @@ readonly class ReconcileShotGenerationsAction
         }
 
         return $operations->count();
+    }
+
+    private function imageIsReadable(Media $media): bool
+    {
+        try {
+            return $this->files->withPath($media, static function (string $path) use ($media): bool {
+                $checksum = $media->getCustomProperty('checksum');
+
+                return @getimagesize($path) !== false
+                    && ($media->disk !== 's3' || (is_string($checksum) && hash_file('sha256', $path) === $checksum));
+            }, 30_000_000);
+        } catch (RuntimeException) {
+            return false;
+        }
     }
 }

@@ -122,7 +122,8 @@ readonly class SubmitShotGenerationAction
                         }
 
                         $attempt = is_int($previous = $receipt['loopling_attempt'] ?? null) ? $previous + 1 : 1;
-                        $receipt = [...$receipt, 'loopling_binding' => $binding, 'loopling_attempt' => $attempt, 'input_mode' => $request->mode->value];
+                        $receipt = [...$receipt, 'loopling_binding' => $binding, 'loopling_attempt' => $attempt, 'input_mode' => $request->mode->value,
+                            ...($prepared->looplingInputs === [] ? [] : ['loopling_media_inputs' => $prepared->looplingInputs])];
                     }
 
                     $receipt['opening_frame_sha256'] = $prepared->openingSha256;

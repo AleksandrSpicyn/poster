@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Episodes;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Data\Episodes\AssemblyManifestData;
 use App\Enums\AssemblyStatus;
 use App\Enums\RevisionStatus;
@@ -23,6 +24,7 @@ use App\Repositories\SeriesRepository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use LogicException;
+use RuntimeException;
 
 class SaveEpisodeAssembly
 {
@@ -34,6 +36,7 @@ class SaveEpisodeAssembly
         private readonly SeriesRepository $series,
         private readonly PromptRepository $prompts,
         private readonly EpisodeAssemblyRepository $assemblies,
+        private readonly ReadableMediaFile $files,
     ) {}
 
     public function run(EpisodeRevision $revision, AssemblyManifestData $data): EpisodeAssembly
@@ -65,8 +68,8 @@ class SaveEpisodeAssembly
 
             if ($prompt === null || ! $prompt->generated || $prompt->shot_id !== $shot->id
                 || $prompt->project_id !== $series->project_id || $media === null
-                || ! in_array($media->disk, ['local', 'public'], true)
-                || ! is_file($media->getPath()) || $selection->trim_start_ms < 0
+                || ! in_array($media->disk, ['local', 'public', 's3'], true)
+                || $selection->trim_start_ms < 0
                 || $end > $shot->duration_ms || $end - $selection->trim_start_ms < 1
                 || data_get($prompt->input_snapshot, 'context_hash') !== $revision->context_hash
                 || data_get($prompt->input_snapshot, 'specification_version') !== data_get($revision->context_snapshot, 'specification_version')
@@ -74,10 +77,16 @@ class SaveEpisodeAssembly
                 throw ValidationException::withMessages(['shots.' . $position => 'Select a ready, current take in screenplay order and a valid trim of at least 1 ms.']);
             }
 
-            $checksum = hash_file('sha256', $media->getPath());
-
-            if ($checksum === false) {
+            try {
+                $checksum = $this->files->checksum($media);
+            } catch (RuntimeException) {
                 throw ValidationException::withMessages(['shots.' . $position => 'A selected take is unavailable.']);
+            }
+
+            $recorded = $media->getCustomProperty('checksum');
+
+            if ($recorded !== null && $recorded !== $checksum) {
+                throw ValidationException::withMessages(['shots.' . $position => 'A selected take has changed.']);
             }
 
             $pinnedDirection = $prompt->input_snapshot['direction'] ?? null;

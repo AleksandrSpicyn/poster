@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Publications;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Classes\Story\Snapshot;
 use App\Data\Episodes\PublishEpisodeData;
 use App\Data\Tiktok\CreatorSettingsData;
@@ -36,6 +37,7 @@ readonly class RequestTiktokPublicationAction
         private CreateSeriesPublication $series,
         private CreatorSettings $settings,
         private ValidateDirectPost $validate,
+        private ReadableMediaFile $files,
     ) {}
 
     public function run(Channel $channel, User $owner, TiktokPublicationData $data): PublicationRequest
@@ -50,7 +52,13 @@ readonly class RequestTiktokPublicationAction
                 throw ValidationException::withMessages(['mode' => 'Не удалось получить настройки прямой публикации. Повторите проверку аккаунта.']);
             }
 
-            $this->validate->run($data, $settings, $media->getPath());
+            $this->files->withPath($media, function (string $path) use ($data, $settings, $media): void {
+                if ($media->disk === 's3' && hash_file('sha256', $path) !== $media->getCustomProperty('checksum')) {
+                    throw ValidationException::withMessages(['media_id' => 'Файл публикации изменился.']);
+                }
+
+                $this->validate->run($data, $settings, $path);
+            });
         }
 
         return DB::transaction(function () use ($channel, $data, $owner): PublicationRequest {

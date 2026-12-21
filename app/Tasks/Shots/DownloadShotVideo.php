@@ -6,6 +6,7 @@ namespace App\Tasks\Shots;
 
 use App\Classes\Billing\MeteredVideo;
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
+use App\Classes\Media\ReadableMediaFile;
 use App\Enums\VideoProvider;
 use App\Models\GenerationOperation;
 use App\Models\Prompt;
@@ -20,10 +21,11 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
+use Throwable;
 
 class DownloadShotVideo
 {
-    public function __construct(private readonly PromptRepository $prompts, private readonly GenerationReservationRepository $usage, private readonly VideoGeneratorFactory $generators) {}
+    public function __construct(private readonly PromptRepository $prompts, private readonly GenerationReservationRepository $usage, private readonly VideoGeneratorFactory $generators, private readonly ReadableMediaFile $files) {}
 
     public function run(GenerationOperation $operation): Media
     {
@@ -31,7 +33,15 @@ class DownloadShotVideo
         $existing = $prompt->getFirstMedia(Prompt::SHOT_VIDEO);
 
         if ($existing instanceof Media) {
-            MeteredVideo::assertMatchesQuote($existing->getPath(), $this->usage->quotedSeconds($prompt->id), Payload::string(data_get($prompt->input_snapshot, 'video.resolution') ?? '720p', 'resolution'));
+            $this->files->withPath($existing, function (string $path) use ($existing, $prompt): void {
+                $checksum = $existing->getCustomProperty('checksum');
+
+                if ($checksum !== null && hash_file('sha256', $path) !== $checksum) {
+                    throw new RuntimeException('The saved generated video no longer matches its checksum.');
+                }
+
+                MeteredVideo::assertMatchesQuote($path, $this->usage->quotedSeconds($prompt->id), Payload::string(data_get($prompt->input_snapshot, 'video.resolution') ?? '720p', 'resolution'));
+            }, 200_000_000);
 
             return $existing;
         }
@@ -52,18 +62,24 @@ class DownloadShotVideo
 
         $path = Storage::disk('local')->path('shot-work/' . Str::uuid() . '.mp4');
         File::ensureDirectoryExists(dirname($path), 0700);
+        $free = disk_free_space(dirname($path));
+        $budget = is_float($free) ? min(200_000_000, (int) $free - 64 * 1024 * 1024) : 0;
+
+        if ($budget < 1) {
+            throw new RuntimeException('There is not enough scratch space for the generated video.');
+        }
 
         try {
             Http::connectTimeout(10)->timeout(180)->withoutRedirecting()->withOptions([
-                'progress' => static function (int|float $total, int|float $downloaded): void {
-                    if ($total > 200_000_000 || $downloaded > 200_000_000) {
-                        throw new RuntimeException('The generated video exceeds 200 MB.');
+                'progress' => static function (int|float $total, int|float $downloaded) use ($budget): void {
+                    if ($total > $budget || $downloaded > $budget) {
+                        throw new RuntimeException('The generated video exceeds the available download budget.');
                     }
                 },
             ])->sink($path)->get($url)->throw();
 
-            if (! File::isFile($path) || File::size($path) < 1 || File::size($path) > 200_000_000) {
-                throw new RuntimeException('The generated video is empty or exceeds 200 MB.');
+            if (! File::isFile($path) || File::size($path) < 1 || File::size($path) > $budget) {
+                throw new RuntimeException('The generated video is empty or exceeds the available download budget.');
             }
 
             $probe = Process::timeout(30)->run([
@@ -91,9 +107,20 @@ class DownloadShotVideo
 
             MeteredVideo::assertMatchesQuote($path, $this->usage->quotedSeconds($prompt->id), Payload::string(data_get($prompt->input_snapshot, 'video.resolution') ?? '720p', 'resolution'));
 
-            $this->saveLastFrame($prompt, $operation->result_snapshot['last_frame_url'] ?? null, $host);
+            $checksum = hash_file('sha256', $path);
 
-            return $prompt->addMedia($path)->toMediaCollection(Prompt::SHOT_VIDEO, 'local');
+            if ($checksum === false) {
+                throw new RuntimeException('Could not read the generated video checksum.');
+            }
+
+            try {
+                $this->saveLastFrame($prompt, $operation->result_snapshot['last_frame_url'] ?? null, $host);
+
+                return $prompt->addMedia($path)
+                    ->withCustomProperties(['checksum' => $checksum])->toMediaCollection(Prompt::SHOT_VIDEO);
+            } catch (Throwable) {
+                throw new RuntimeException('Could not store the generated shot media.');
+            }
         } finally {
             if (File::isFile($path)) {
                 File::delete($path);
@@ -103,6 +130,18 @@ class DownloadShotVideo
 
     private function saveLastFrame(Prompt $prompt, mixed $url, string $videoHost): void
     {
+        $existing = $prompt->getFirstMedia(Prompt::SHOT_LAST_FRAME);
+
+        if ($existing instanceof Media) {
+            $checksum = $existing->getCustomProperty('checksum');
+
+            if (! is_string($checksum) || $this->files->checksum($existing) !== $checksum) {
+                throw new RuntimeException('The saved native last frame no longer matches its checksum.');
+            }
+
+            return;
+        }
+
         if (! is_string($url) || parse_url($url, PHP_URL_SCHEME) !== 'https'
             || parse_url($url, PHP_URL_HOST) !== $videoHost || parse_url($url, PHP_URL_USER) !== null
             || ! in_array(parse_url($url, PHP_URL_PORT), [443, null], true)) {
@@ -137,7 +176,7 @@ class DownloadShotVideo
         if ($extension !== null) {
             $prompt->addMediaFromString($bytes)->usingFileName('last-frame.' . $extension)
                 ->withCustomProperties(['checksum' => hash('sha256', $bytes)])
-                ->toMediaCollection(Prompt::SHOT_LAST_FRAME, 'local');
+                ->toMediaCollection(Prompt::SHOT_LAST_FRAME);
         }
     }
 }

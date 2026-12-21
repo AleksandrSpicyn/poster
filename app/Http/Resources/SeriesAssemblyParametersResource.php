@@ -30,7 +30,7 @@ class SeriesAssemblyParametersResource extends JsonResource
             $accepted = $episode?->acceptedAssembly;
             $media = $accepted?->getFirstMedia(EpisodeAssembly::VIDEO);
             $ready = $episode?->validity === EpisodeValidity::CURRENT && $accepted?->status === AssemblyStatus::ACCEPTED
-                && $accepted->duration_ms !== null && $media !== null && is_file($media->getPath());
+                && $accepted->duration_ms !== null && $media !== null && ($media->disk === 's3' ? is_string($media->getCustomProperty('checksum')) : is_file($media->getPath()));
             $parts[] = [
                 'id' => $episode?->id,
                 'number' => $number,

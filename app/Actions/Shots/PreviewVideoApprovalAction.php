@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Actions\Shots;
 
 use App\Classes\Billing\LooplingQuote;
+use App\Classes\Media\ReadableMediaFile;
 use App\Classes\Story\Snapshot;
 use App\Enums\AssetUsageRights;
 use App\Enums\GenerationOperationStage;
@@ -14,10 +15,11 @@ use App\Models\Prompt;
 use App\Models\Series;
 use App\Tasks\Shots\CompileShotPreview;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 final readonly class PreviewVideoApprovalAction
 {
-    public function __construct(private CompileShotPreview $compiler) {}
+    public function __construct(private CompileShotPreview $compiler, private ReadableMediaFile $files) {}
 
     /** @return array{input_hash:string,frame_sha256:string,payload_hash:string,payload:array<string,mixed>,frame_media_id:int,estimate:?array{currency:string,rate_e4:int,input_ms:?int,output_seconds:int,billable_seconds:int,estimated_cents:int},warnings:array<string,mixed>,warnings_hash:?string,active_approval:?array{id:string,hash:string,expires_at:int,max_usd_cents:int},previous_expired:bool} */
     public function run(Series $series, Prompt $take, GenerationOperation $operation, ?int $assetId): array
@@ -29,12 +31,16 @@ final readonly class PreviewVideoApprovalAction
 
         $frame = $assetId === null ? $take->getFirstMedia(Prompt::SHOT_IMAGE) : $series->getMedia(Series::ASSETS)->firstWhere('id', $assetId);
 
-        if ($frame === null || $frame->disk !== 'local' || ! str_starts_with($frame->mime_type ?? '', 'image/')
-            || AssetUsageRights::prohibitsUse($frame->getCustomProperty('rights')) || ! is_file($frame->getPath()) || ! is_readable($frame->getPath())) {
+        if ($frame === null || ! in_array($frame->disk, ['local', 's3'], true)
+            || ! str_starts_with($frame->mime_type ?? '', 'image/') || AssetUsageRights::prohibitsUse($frame->getCustomProperty('rights'))) {
             throw ValidationException::withMessages(['frame' => 'Выбранный кадр недоступен.']);
         }
 
-        $hash = hash_file('sha256', $frame->getPath());
+        try {
+            $hash = $this->files->withPath($frame, fn(string $path): string|false => hash_file('sha256', $path), 5 * 1024 * 1024 - 1);
+        } catch (RuntimeException) {
+            $hash = false;
+        }
 
         if ($hash === false) {
             throw ValidationException::withMessages(['frame' => 'Не удалось проверить кадр.']);

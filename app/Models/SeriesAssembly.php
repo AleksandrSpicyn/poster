@@ -80,6 +80,6 @@ class SeriesAssembly extends Model implements HasMedia
 
     public function registerMediaCollections(): void
     {
-        $this->addMediaCollection(self::VIDEO)->useDisk('local')->singleFile();
+        $this->addMediaCollection(self::VIDEO)->singleFile();
     }
 }

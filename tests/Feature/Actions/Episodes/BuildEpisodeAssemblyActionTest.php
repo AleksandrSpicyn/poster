@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Actions\Episodes\BuildEpisodeAssemblyAction;
 use App\Actions\Episodes\RequestEpisodeAssemblyAction;
+use App\Classes\Media\ReadableMediaFile;
 use App\Data\Episodes\AssemblyManifestData;
 use App\Data\Episodes\AssemblyShotData;
 use App\Enums\AssemblyStatus;
@@ -11,6 +12,7 @@ use App\Enums\SeriesAudioMode;
 use App\Jobs\BuildEpisodeAssemblyJob;
 use App\Models\EpisodeAssembly;
 use App\Models\Series;
+use App\Tasks\Shots\InspectTakeMedia;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Queue;
@@ -37,8 +39,10 @@ test('выключение проекта блокирует монтаж уже
     Process::assertNothingRan();
 });
 
-test('реальный FFmpeg собирает видео и финальные референсы один раз', function (): void {
+test('реальный FFmpeg собирает видео и финальные референсы один раз', function (string $outputDisk): void {
     $disk = Storage::fake('local');
+    Storage::fake('s3');
+    config(['media-library.disk_name' => $outputDisk]);
     Queue::fake([BuildEpisodeAssemblyJob::class]);
     ['revision' => $revision, 'prompt' => $prompt] = assemblyFixture();
     $assembly = app(RequestEpisodeAssemblyAction::class)->run($revision, new AssemblyManifestData([new AssemblyShotData($prompt->id, 0, 1000)]));
@@ -57,16 +61,20 @@ test('реальный FFmpeg собирает видео и финальные 
     $tail = $media->where('collection_name', EpisodeAssembly::CONTINUATION_TAIL)->sole();
 
     foreach ([$video, $frame, $tail] as $file) {
-        $disk->assertExists($file->getPathRelativeToRoot());
+        expect($file->disk)->toBe($outputDisk)->and($file->conversions_disk)->toBe($outputDisk);
+        Storage::disk($outputDisk)->assertExists($file->getPathRelativeToRoot());
     }
 
-    expect(getimagesize($frame->getPath()))->toMatchArray([0 => 720, 1 => 1280]);
+    expect(getimagesizefromstring(Storage::disk($outputDisk)->get($frame->getPathRelativeToRoot()) ?? ''))->toMatchArray([0 => 720, 1 => 1280]);
     expect($disk->allDirectories('episode-builds'))->toBe([]);
 
-    $probe = Process::run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type,width,height', '-of', 'json', $video->getPath()]);
+    $probe = app(ReadableMediaFile::class)->withPath($video, fn(string $path) => Process::run([
+        'ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type,width,height', '-of', 'json', $path,
+    ]));
     expect($probe->successful())->toBeTrue();
     expect($probe->output())->toContain('"audio"')->toContain('"width": 720')->toContain('"height": 1280');
-});
+    expect($disk->allFiles('media-work'))->toBe([]);
+})->with(['local', 's3']);
 
 test('ошибка FFmpeg не создает готовое медиа', function (): void {
     $disk = Storage::fake('local');
@@ -255,3 +263,26 @@ test('закреплённая реплика заменяет исходный 
     $expected = $offset < 0 ? 160 : 80;
     expect(abs($crossings - $expected))->toBeLessThan(5);
 })->with([0, 350, -200]);
+
+test('собирает приватный дубль на S3 и не оставляет временный оригинал', function (): void {
+    $scratch = Storage::fake('local');
+    $remote = Storage::fake('s3');
+    Queue::fake([BuildEpisodeAssemblyJob::class]);
+    ['revision' => $revision, 'prompt' => $prompt, 'media' => $media] = assemblyFixture();
+    $path = $media->getPathRelativeToRoot();
+    $remote->put($path, File::get($media->getPath()));
+    $scratch->delete($path);
+    $media->forceFill(['disk' => 's3'])->save();
+
+    $assembly = app(RequestEpisodeAssemblyAction::class)->run($revision, new AssemblyManifestData([new AssemblyShotData($prompt->id, 0, 1000)]));
+
+    $inspected = app(InspectTakeMedia::class)->run($prompt->fresh());
+    app(BuildEpisodeAssemblyAction::class)->run($assembly);
+
+    expect($inspected['media_sha256'])->toBe(hash_file('sha256', base_path('tests/Fixtures/shot.mp4')));
+    expect($assembly->refresh()->status)->toBe(AssemblyStatus::READY);
+    $remote->assertExists($path);
+    $scratch->assertMissing($path);
+    expect($scratch->allFiles('media-work'))->toBe([]);
+    expect($scratch->allDirectories('episode-builds'))->toBe([]);
+});

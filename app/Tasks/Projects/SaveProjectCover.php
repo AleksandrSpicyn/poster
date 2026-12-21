@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Projects;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Data\Projects\ProjectCoverData;
 use App\Models\Project;
 use Illuminate\Http\UploadedFile;
@@ -13,6 +14,8 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 class SaveProjectCover
 {
+    public function __construct(private readonly ReadableMediaFile $files) {}
+
     public function run(Project $project, ProjectCoverData $data): void
     {
         $current = $project->coverImage();
@@ -33,8 +36,16 @@ class SaveProjectCover
             return;
         }
 
-        $image = $data->file ?? $current->getPath();
-        $project->addMedia($image)->preservingOriginal()->withCustomProperties($focus)->toMediaCollection(Project::COVER);
+        $store = static function (UploadedFile|string $file) use ($project, $focus): void {
+            $project->addMedia($file)->preservingOriginal()->withCustomProperties($focus)
+                ->toMediaCollection(Project::COVER);
+        };
+
+        if ($data->file instanceof UploadedFile) {
+            $store($data->file);
+        } elseif ($current instanceof Media) {
+            $this->files->withPath($current, $store, 10 * 1024 * 1024);
+        }
 
         if ($current?->collection_name === Project::COVER) {
             DB::afterCommit(static fn() => $current->delete());

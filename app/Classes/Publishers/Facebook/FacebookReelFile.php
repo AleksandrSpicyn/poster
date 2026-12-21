@@ -4,22 +4,33 @@ declare(strict_types=1);
 
 namespace App\Classes\Publishers\Facebook;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Models\EpisodeAssembly;
 use App\Models\VideoUpscaleOperation;
 use App\Repositories\MediaRepository;
 use Illuminate\Support\Facades\Process;
+use RuntimeException;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 final readonly class FacebookReelFile
 {
-    public function __construct(private MediaRepository $media) {}
+    public function __construct(private MediaRepository $media, private ReadableMediaFile $reader) {}
 
     public function exportError(EpisodeAssembly $assembly, ?VideoUpscaleOperation $export): ?string
     {
         $file = $export?->result_media_id === null || $export->result_sha256 === null ? null
             : $this->media->episodeExport($assembly, $export->result_media_id, $export->result_sha256);
 
-        return $file instanceof Media ? self::error($file->getPath()) : 'Подготовьте экспорт Full HD для проверки Facebook Reels.';
+        if (! $file instanceof Media) {
+            return 'Подготовьте экспорт Full HD для проверки Facebook Reels.';
+        }
+
+        try {
+            return $this->reader->withPath($file, fn(string $path): ?string => hash_file('sha256', $path) === $export->result_sha256
+                ? self::error($path) : 'Файл выпуска изменился.');
+        } catch (RuntimeException) {
+            return 'Не удалось прочитать файл выпуска.';
+        }
     }
 
     public static function error(string $path): ?string

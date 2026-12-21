@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Upscale;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Data\Episodes\BuiltEpisodeVideoData;
 use App\Enums\UpscaleExport;
 use App\Models\EpisodeAssembly;
@@ -20,17 +21,26 @@ use Illuminate\Support\Str;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
+use Throwable;
 
 final readonly class UpscaleMedia
 {
     private const int MAX_BYTES = 500_000_000;
 
-    public function __construct(private MediaRepository $files) {}
+    public function __construct(private MediaRepository $files, private ReadableMediaFile $reader) {}
 
     public function verifiedFile(EpisodeAssembly|SeriesAssembly|Prompt $source, VideoUpscaleOperation $operation, string $collection): ?Media
     {
         foreach ($this->files->upscaleFiles($source, $operation->id, $collection) as $file) {
             $checksum = $file->getCustomProperty('checksum');
+
+            if ($file->disk === 's3') {
+                if (! is_string($checksum) || $this->reader->checksum($file) !== $checksum) {
+                    throw new RuntimeException('The stored upscale result or input changed.');
+                }
+
+                return $file;
+            }
 
             if (is_string($checksum) && is_file($file->getPath()) && hash_file('sha256', $file->getPath()) === $checksum) {
                 return $file;
@@ -53,28 +63,66 @@ final readonly class UpscaleMedia
     {
         $file = $assembly->getFirstMedia($assembly instanceof Prompt ? 'default' : $assembly::VIDEO);
 
-        if (! $file instanceof Media || ! is_file($file->getPath()) || ($checksum = hash_file('sha256', $file->getPath())) === false) {
+        if (! $file instanceof Media) {
             throw new RuntimeException('Accepted video is unavailable.');
         }
 
-        $stream = $this->stream($file->getPath(), 'v:0');
+        if ($assembly instanceof SeriesAssembly && $file->disk === 's3') {
+            // A release may plan its upscale under a DB lock. Verify bytes and duration later,
+            // in renderedInput, before contacting the provider.
+            $checksum = $file->getCustomProperty('checksum');
+            $duration = $file->getCustomProperty('video_duration_ms');
 
-        return ['media_id' => $file->id, 'checksum' => $checksum, 'duration_ms' => (int) round($stream['duration'] * 1000)];
+            if (! is_string($checksum) || ! preg_match('/^[a-f0-9]{64}$/D', $checksum) || ! is_int($duration) || $duration < 1) {
+                throw new RuntimeException('Remote final assembly is missing its verified video metadata.');
+            }
+
+            return ['media_id' => $file->id, 'checksum' => $checksum, 'duration_ms' => $duration];
+        }
+
+        return $this->reader->withPath($file, function (string $path) use ($file): array {
+            $checksum = hash_file('sha256', $path);
+            $pinned = $file->getCustomProperty('checksum');
+
+            if ($checksum === false || ($pinned !== null && $pinned !== $checksum)) {
+                throw new RuntimeException('Accepted video is unavailable or its checksum changed.');
+            }
+
+            $stream = $this->stream($path, 'v:0');
+
+            return ['media_id' => $file->id, 'checksum' => $checksum, 'duration_ms' => (int) round($stream['duration'] * 1000)];
+        });
     }
 
     public function renderedInput(EpisodeAssembly|SeriesAssembly|Prompt $assembly, VideoUpscaleOperation $operation): BuiltEpisodeVideoData
     {
         $file = $assembly->getFirstMedia($assembly instanceof Prompt ? 'default' : $assembly::VIDEO);
 
-        if (! $file instanceof Media || $file->id !== $operation->source_snapshot['media_id']
-            || hash_file('sha256', $file->getPath()) !== $operation->source_snapshot['checksum']) {
+        if (! $file instanceof Media || $file->id !== $operation->source_snapshot['media_id']) {
             throw new RuntimeException('Accepted video changed.');
         }
 
         $workspace = $this->directory($operation) . '/' . Str::uuid();
         File::makeDirectory($workspace, 0700);
 
-        return new BuiltEpisodeVideoData($file->getPath(), $operation->durationMs(), $workspace);
+        try {
+            $path = $file->disk === 's3' ? $this->reader->copyTo($file, $workspace) : $file->getPath();
+
+            if (! is_file($path) || hash_file('sha256', $path) !== $operation->source_snapshot['checksum']) {
+                throw new RuntimeException('Accepted video changed.');
+            }
+
+            if ($assembly instanceof SeriesAssembly && $file->disk === 's3'
+                && (int) round($this->stream($path, 'v:0')['duration'] * 1000) !== $file->getCustomProperty('video_duration_ms')) {
+                throw new RuntimeException('Accepted video no longer matches its verified duration.');
+            }
+
+            return new BuiltEpisodeVideoData($path, $operation->durationMs(), $workspace);
+        } catch (Throwable $exception) {
+            File::deleteDirectory($workspace);
+
+            throw $exception;
+        }
     }
 
     public function input(EpisodeAssembly|SeriesAssembly|Prompt $assembly, VideoUpscaleOperation $operation, BuiltEpisodeVideoData $built): Media
@@ -114,13 +162,20 @@ final readonly class UpscaleMedia
             foreach ($parts as $index => $part) {
                 $file = $files->get($part->result_media_id);
 
-                if ($file === null || ! is_file($file->getPath()) || hash_file('sha256', $file->getPath()) !== $part->result_sha256) {
+                if ($file === null) {
                     throw new RuntimeException('Upscaled part is unavailable.');
                 }
 
-                $name = "part-$index.mp4";
+                $remote = $file->disk === 's3';
+                $path = $remote ? $this->reader->copyTo($file, $built->workspace) : $file->getPath();
 
-                if (! link($file->getPath(), $built->workspace . '/' . $name)) {
+                if (! is_file($path) || hash_file('sha256', $path) !== $part->result_sha256) {
+                    throw new RuntimeException('Upscaled part is unavailable.');
+                }
+
+                $name = $remote ? basename($path) : "part-$index.mp4";
+
+                if (! $remote && ! link($path, $built->workspace . '/' . $name)) {
                     throw new RuntimeException('Could not stage the upscaled part.');
                 }
 
@@ -190,7 +245,7 @@ final readonly class UpscaleMedia
 
         return $assembly->addMedia($file)->withCustomProperties([
             'upscale_operation_id' => $operation->id, 'checksum' => $checksum,
-        ])->toMediaCollection($collection, 'local');
+        ])->toMediaCollection($collection);
     }
 
     /** @param list<string> $args */

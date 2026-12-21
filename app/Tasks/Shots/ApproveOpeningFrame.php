@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tasks\Shots;
 
 use App\Classes\Billing\PilotShotQuote;
+use App\Classes\Media\ReadableMediaFile;
 use App\Classes\Story\Snapshot;
 use App\Enums\AssetUsageRights;
 use App\Enums\GenerationOperationStage;
@@ -17,10 +18,11 @@ use App\Repositories\GenerationReservationRepository;
 use App\Repositories\PromptRepository;
 use Illuminate\Support\Facades\File;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 readonly class ApproveOpeningFrame
 {
-    public function __construct(private PromptRepository $prompts, private GenerationOperationRepository $operations, private GenerationReservationRepository $usage) {}
+    public function __construct(private PromptRepository $prompts, private GenerationOperationRepository $operations, private GenerationReservationRepository $usage, private ReadableMediaFile $files) {}
 
     public function run(Series $series, Prompt $take, int $operationId, ?int $assetId, bool $deferSubmit = false): ?GenerationOperation
     {
@@ -47,11 +49,16 @@ readonly class ApproveOpeningFrame
             throw ValidationException::withMessages(['rights' => 'Использование первого кадра ограничено.']);
         }
 
-        if ($image === null || $image->disk !== 'local' || ! is_file($image->getPath()) || ! str_starts_with($image->mime_type ?? '', 'image/') || File::size($image->getPath()) >= 5 * 1024 * 1024) {
+        if ($image === null || ! in_array($image->disk, ['local', 's3'], true)
+            || ! str_starts_with($image->mime_type ?? '', 'image/')) {
             throw ValidationException::withMessages(['frame' => 'Для первого кадра нужно изображение этого сериала до 5 МБ.']);
         }
 
-        $bytes = File::get($image->getPath());
+        try {
+            $bytes = $this->files->withPath($image, File::get(...), 5 * 1024 * 1024 - 1);
+        } catch (RuntimeException) {
+            throw ValidationException::withMessages(['frame' => 'Для первого кадра нужно доступное изображение этого сериала до 5 МБ.']);
+        }
 
         if ($this->usage->quotedSeconds($take->id) !== null) {
             PilotShotQuote::assertVerticalFrame($bytes);

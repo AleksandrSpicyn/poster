@@ -7,6 +7,7 @@ use App\Http\Controllers\Shots\ApproveFrameController;
 use App\Http\Controllers\Shots\ExportFragmentController;
 use App\Http\Controllers\Shots\InspectTakeController;
 use App\Http\Controllers\Shots\IssueApprovalController;
+use App\Http\Controllers\Shots\LooplingInputController;
 use App\Http\Controllers\Shots\PreviewApprovalController;
 use App\Http\Controllers\Shots\QualityWorkspaceController;
 use App\Http\Controllers\Shots\RecordReviewController;
@@ -16,6 +17,10 @@ use App\Http\Controllers\Shots\SaveDirectionController;
 use App\Http\Controllers\Shots\TakeRequestController;
 use App\Http\Middleware\VerifyWorkspaceOwner;
 use Illuminate\Support\Facades\Route;
+
+Route::get('generation-objects/{operation}/{binding}', LooplingInputController::class)
+    ->whereNumber('operation')->where('binding', '[a-f0-9]{64}')
+    ->middleware(['signed', 'throttle:90,1'])->name('loopling.generation-input');
 
 Route::prefix('series/{series}/episodes/{episode}/revisions/{revision}/scenes/{scene}/shots/{shot}')
     ->whereNumber(['series', 'episode', 'revision', 'scene', 'shot', 'prompt'])

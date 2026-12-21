@@ -27,6 +27,6 @@ class ExportController extends Controller
      */
     public function __invoke(SeriesAssembly $assembly, Media $media, GetSeriesExportAction $action, Request $request): BinaryFileResponse
     {
-        return $this->privateFile($action->run($assembly, $media, checksum: $request->has('checksum') ? $request->string('checksum')->toString() : null));
+        return $this->privateDownload($action->run($assembly, $media, checksum: $request->has('checksum') ? $request->string('checksum')->toString() : null));
     }
 }

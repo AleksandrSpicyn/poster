@@ -14,8 +14,10 @@ use function Pest\Laravel\get;
 use function Tests\Support\serialOperator;
 use function Tests\Support\serialVoiceWav;
 
-test('сохраняет материал и возвращает формат галерее', function (string $kind, string $extension, string $format): void {
+test('сохраняет материал и возвращает формат галерее', function (string $kind, string $extension, string $format, string $disk): void {
     Storage::fake('local');
+    Storage::fake('s3');
+    config(['media-library.disk_name' => $disk]);
     $user = serialOperator();
     $series = Series::factory()->recycle($user)->create();
     $contents = match ($extension) {
@@ -35,14 +37,15 @@ test('сохраняет материал и возвращает формат �
         ->assertRedirect();
 
     $media = $series->getMedia(Series::ASSETS)->sole();
-    Storage::disk('local')->assertExists($media->getPathRelativeToRoot());
+    expect($media->disk)->toBe($disk)->and($media->conversions_disk)->toBe($disk);
+    Storage::disk($disk)->assertExists($media->getPathRelativeToRoot());
     get(route('series.show', ['project' => $series->project_id, 'series' => $series, 'section' => 'materials']))
         ->assertInertia(fn(Assert $page): Assert => $page
             ->where('series.assets.0.format', $format)
             ->where('series.assets.0.kind', $kind)
             ->where('series.assets.0.extension', $extension)
             ->where('series.assets.0.size', $media->size));
-})->with([['insert', 'mp4', 'video'], ['insert', 'webm', 'video'], ['insert', 'png', 'image'], ['sound', 'wav', 'audio'], ['season', 'json', 'json']]);
+})->with([['insert', 'mp4', 'video'], ['insert', 'webm', 'video'], ['insert', 'png', 'image'], ['sound', 'wav', 'audio'], ['season', 'json', 'json']])->with(['local', 's3']);
 
 test('отклоняет несовместимый материал', function (string $kind, string $filename, string $source): void {
     Storage::fake('local');

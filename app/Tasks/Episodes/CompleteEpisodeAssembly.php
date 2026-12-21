@@ -23,6 +23,7 @@ class CompleteEpisodeAssembly
     {
         /** @var list<Media> $created */
         $created = [];
+
         $expectedVersion = $assembly->lock_version;
 
         try {

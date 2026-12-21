@@ -96,8 +96,8 @@ readonly class EpisodeRepository extends EloquentRepository
             ->where('generated', true)
             ->whereRelation('shot.scene.episodeRevision', 'episode_id', $episode->id)
             ->whereRelation('shot.scene', 'episode_revision_id', '!=', $episode->current_revision_id)
-            ->whereHas('media', fn($media) => $media->where('collection_name', Prompt::SHOT_VIDEO)->where('disk', 'local'))
-            ->with(['shot.scene.episodeRevision', 'media' => fn($media) => $media->where('collection_name', Prompt::SHOT_VIDEO)->where('disk', 'local')])
+            ->whereHas('media', fn($media) => $media->where('collection_name', Prompt::SHOT_VIDEO)->whereIn('disk', ['local', 's3']))
+            ->with(['shot.scene.episodeRevision', 'media' => fn($media) => $media->where('collection_name', Prompt::SHOT_VIDEO)->whereIn('disk', ['local', 's3'])])
             ->latest('id')->simplePaginate(20, ['id', 'shot_id', 'take_number'], 'takes_page');
     }
 

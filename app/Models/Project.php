@@ -64,7 +64,7 @@ class Project extends Model implements HasMedia
 
     public function registerMediaCollections(): void
     {
-        $this->addMediaCollection(self::COVER)->useDisk('local')->acceptsMimeTypes([
+        $this->addMediaCollection(self::COVER)->acceptsMimeTypes([
             'image/jpeg',
             'image/png',
             'image/webp',

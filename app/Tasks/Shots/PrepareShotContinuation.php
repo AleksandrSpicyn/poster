@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Data\Shots\PinnedReferenceData;
 use App\Data\Shots\ShotContinuationData;
 use App\Enums\AssemblyStatus;
@@ -22,7 +23,7 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 readonly class PrepareShotContinuation
 {
-    public function __construct(private PromptRepository $prompts, private EpisodeAssemblyRepository $assemblies) {}
+    public function __construct(private PromptRepository $prompts, private EpisodeAssemblyRepository $assemblies, private ReadableMediaFile $files) {}
 
     public function run(Shot $shot, ?int $sourcePromptId): ShotContinuationData
     {
@@ -107,7 +108,7 @@ readonly class PrepareShotContinuation
                         throw ValidationException::withMessages(['rights' => 'Использование исходного кадра ограничено.']);
                     }
 
-                    if ($native->disk !== 'local' || ! is_string($checksum) || ! is_file($native->getPath()) || hash_file('sha256', $native->getPath()) !== $checksum) {
+                    if (! is_string($checksum) || $this->checksum($native) !== $checksum) {
                         throw ValidationException::withMessages(['source' => 'Финальный кадр исходного дубля изменился.']);
                     }
 
@@ -139,8 +140,7 @@ readonly class PrepareShotContinuation
                 }
 
                 $sourceMediaId = $media->id;
-                $path = $media->getPath();
-                $sourceChecksum = $media->disk === 'local' && is_file($path) && is_readable($path) ? hash_file('sha256', $path) : false;
+                $sourceChecksum = $this->checksum($media);
 
                 $recorded = $media->getCustomProperty('checksum');
 
@@ -155,6 +155,19 @@ readonly class PrepareShotContinuation
         }
 
         return new ShotContinuationData($sourceMediaId, $sourceChecksum, $sourcePromptId, $sourceAssemblyId, $lastFrame, $trimEndMs, $sourceMediaId === null ? null : $locationWarning);
+    }
+
+    private function checksum(Media $media): string|false
+    {
+        if (! in_array($media->disk, ['local', 's3'], true)) {
+            return false;
+        }
+
+        try {
+            return $this->files->checksum($media);
+        } catch (RuntimeException) {
+            return false;
+        }
     }
 
     private function locationWarning(Scene $scene, Shot $previous, Shot $current): ?string

@@ -7,6 +7,7 @@ namespace App\Tasks\Shots;
 use App\Classes\Generators\VideoGenerator\Seedance\Enums\Model;
 use App\Classes\Generators\VideoGenerator\Seedance\ReferenceImage;
 use App\Classes\Generators\VoiceSample;
+use App\Classes\Media\ReadableMediaFile;
 use App\Data\Episodes\DialogueLineData;
 use App\Data\Episodes\IntermediateFrameData;
 use App\Data\Episodes\ShotCueData;
@@ -30,10 +31,11 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use RuntimeException;
+use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 readonly class PrepareShotGenerationInput
 {
-    public function __construct(private MediaRepository $media, private GenerationOperationRepository $operations) {}
+    public function __construct(private MediaRepository $media, private GenerationOperationRepository $operations, private ReadableMediaFile $files) {}
 
     /**
      * @param list<PinnedCharacterData> $characters
@@ -87,7 +89,7 @@ readonly class PrepareShotGenerationInput
                         ->first(function (PinnedReferenceData $ref) use ($candidates): bool {
                             $media = $candidates->get($ref->media_id);
 
-                            return $media !== null && $media->disk === 'local' && ReferenceImage::supportedMime($media->getPath()) !== null;
+                            return $media !== null && in_array($media->disk, ['local', 's3'], true) && $this->supportedMime($media) !== null;
                         });
 
                     if ($portrait === null) {
@@ -127,7 +129,7 @@ readonly class PrepareShotGenerationInput
 
                 $checksum = $asset->getCustomProperty('checksum');
 
-                if (! is_string($checksum) || ! is_file($asset->getPath()) || hash_file('sha256', $asset->getPath()) !== $checksum) {
+                if (! is_string($checksum) || ! $this->matchesChecksum($asset, $checksum)) {
                     throw ValidationException::withMessages(['references' => 'Файл материала изменился.']);
                 }
 
@@ -162,14 +164,16 @@ readonly class PrepareShotGenerationInput
                 foreach ($videoIds as $id) {
                     $record = $records->get($id);
 
-                    if ($record === null || $record->disk !== 'local') {
+                    if ($record === null || ! in_array($record->disk, ['local', 's3'], true)) {
                         throw ValidationException::withMessages(['references' => 'Изображение недоступно.']);
                     }
 
                     try {
-                        ReferenceImage::mime($record->getPath());
+                        $this->files->withPath($record, ReferenceImage::mime(...), 30_000_000);
                     } catch (InvalidArgumentException $exception) {
                         throw ValidationException::withMessages(['references' => $exception->getMessage()]);
+                    } catch (RuntimeException) {
+                        throw ValidationException::withMessages(['references' => 'Изображение недоступно.']);
                     }
 
                     $pin = $pins[$id] ?? ['media_id' => $id, 'sha256' => $assets[$id]['checksum'], 'label' => $assets[$id]['label']];
@@ -296,9 +300,11 @@ readonly class PrepareShotGenerationInput
             }
 
             try {
-                $recordedMs = VoiceSample::fromUpload(File::get($record->getPath()), 'audio/wav', 10)->durationMs;
+                $recordedMs = $this->files->withPath($record, fn(string $path): int => VoiceSample::fromUpload(File::get($path), 'audio/wav', 10)->durationMs, 30_000_000);
             } catch (ValidationException $exception) {
                 throw ValidationException::withMessages(['dialogue_track_asset_id' => $exception->validator->errors()->first()]);
+            } catch (RuntimeException) {
+                throw ValidationException::withMessages(['dialogue_track_asset_id' => 'Запись реплик недоступна.']);
             }
 
             if ($recordedMs > $shot->duration_ms || $recordedMs < max([0, ...array_column($shot->dialogue, 'end_ms')])) {
@@ -552,7 +558,8 @@ TEXT;
 
             if (! $settings->capabilities->allowsLastFrame($settings->resolution) || $videoReferences !== [] || $voiceDirections !== []
                 || ! isset($assets[$id]) || $record === null || $record->size >= 5 * 1024 * 1024
-                || ReferenceImage::supportedMime($record->getPath()) === null) {
+                || ! in_array($record->disk, ['local', 's3'], true)
+                || $this->supportedMime($record) === null) {
                 throw ValidationException::withMessages(['last_frame_asset_id' => 'Для конечного кадра выберите изображение этого сериала и совместимый режим первого и последнего кадров.']);
             }
             $lastFrame = ['media_id' => $id, 'sha256' => $assets[$id]['checksum']];
@@ -609,6 +616,24 @@ TEXT;
             'video_prompt' => $videoPrompt,
             'video' => $voiceDirections === [] && $videoReferences === [] ? $settings->videoSnapshot() : [...$settings->videoSnapshot(), 'aspect_ratio' => '9:16'],
         ];
+    }
+
+    private function supportedMime(Media $media): ?string
+    {
+        try {
+            return $this->files->withPath($media, ReferenceImage::supportedMime(...), 30_000_000);
+        } catch (RuntimeException) {
+            return null;
+        }
+    }
+
+    private function matchesChecksum(Media $media, string $checksum): bool
+    {
+        try {
+            return $this->files->withPath($media, fn(string $path): bool => hash_file('sha256', $path) === $checksum, 30_000_000);
+        } catch (RuntimeException) {
+            return false;
+        }
     }
 
     /** Keep quoted words in an acting note from doubling as additional dialogue in the model prompt. */

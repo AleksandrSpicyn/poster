@@ -12,6 +12,6 @@ final class ShowMcpAssetController extends Controller
 {
     public function __invoke(int $project, int $series, int $id, string $sha256, GetMcpAssetAction $action): BinaryFileResponse
     {
-        return $this->privateFile($action->run($project, $series, $id, $sha256))->setContentDisposition('attachment');
+        return $this->privateDownload($action->run($project, $series, $id, $sha256))->setContentDisposition('attachment');
     }
 }

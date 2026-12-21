@@ -28,9 +28,10 @@ class ExportController extends Controller
      * @response 200
      * @response 403
      * @response 404
+     * @response 503
      */
     public function __invoke(EpisodeAssembly $assembly, Media $media, GetEpisodeExportAction $action, Request $request): BinaryFileResponse
     {
-        return $this->privateFile($action->run($assembly, $media, $request->has('checksum') ? $request->string('checksum')->toString() : null));
+        return $this->privateDownload($action->run($assembly, $media, $request->has('checksum') ? $request->string('checksum')->toString() : null));
     }
 }

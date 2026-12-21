@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Data\Episodes\ShotReferenceRequirementData;
 use App\Data\Shots\PinnedCharacterData;
 use App\Data\Shots\PinnedReferenceData;
@@ -18,6 +19,8 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 readonly class PrepareShotCharacters
 {
+    public function __construct(private ReadableMediaFile $files) {}
+
     /** @return list<PinnedCharacterData> */
     public function run(Shot $shot): array
     {
@@ -63,8 +66,7 @@ readonly class PrepareShotCharacters
                 return true;
             });
             $references = $candidates->map(function (Media $media): PinnedReferenceData {
-                $path = $media->getPath();
-                $checksum = is_file($path) && is_readable($path) ? hash_file('sha256', $path) : false;
+                $checksum = $this->checksum($media);
                 $expected = $media->getCustomProperty('checksum');
 
                 if ($checksum === false || ($expected !== null && $checksum !== $expected)) {
@@ -87,7 +89,7 @@ readonly class PrepareShotCharacters
                     $checksum = $media->getCustomProperty('checksum');
                     $duration = $media->getCustomProperty('duration_ms');
 
-                    if (! is_int($duration) || ! is_string($checksum) || ! is_file($media->getPath()) || hash_file('sha256', $media->getPath()) !== $checksum) {
+                    if (! is_int($duration) || ! is_string($checksum) || $this->checksum($media) !== $checksum) {
                         throw ValidationException::withMessages(['voice' => 'Утверждённый образец голоса недоступен или изменён.']);
                     }
 
@@ -103,5 +105,14 @@ readonly class PrepareShotCharacters
         }
 
         return array_values($characters);
+    }
+
+    private function checksum(Media $media): string|false
+    {
+        try {
+            return $this->files->withPath($media, fn(string $path): string|false => hash_file('sha256', $path), 30_000_000);
+        } catch (RuntimeException) {
+            return false;
+        }
     }
 }

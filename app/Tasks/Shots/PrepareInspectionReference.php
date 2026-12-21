@@ -4,17 +4,19 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Enums\AssetUsageRights;
 use App\Models\Prompt;
 use App\Models\Series;
 use App\Repositories\MediaRepository;
 use Illuminate\Support\Facades\Process;
 use Laravel\Ai\Files\Image;
+use RuntimeException;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 final readonly class PrepareInspectionReference
 {
-    public function __construct(private MediaRepository $media) {}
+    public function __construct(private MediaRepository $media, private ReadableMediaFile $files) {}
 
     public function run(Prompt $take, Series $series, string $workspace): ?Image
     {
@@ -28,7 +30,7 @@ final readonly class PrepareInspectionReference
 
         $pin = collect($pins)->first(static fn(mixed $pin): bool => data_get($pin, 'media_id') === $id);
         $hash = data_get($pin, 'sha256');
-        $media = $this->media->seriesCatalog($take->project_id, $series->id, id: $id)->first();
+        $media = $this->media->seriesCatalog($take->project_id, $series->id, id: $id, includeRemote: true)->first();
 
         if (! is_string($hash) || $media === null || ! str_starts_with((string) $media->mime_type, 'image/')) {
             return null;
@@ -55,7 +57,7 @@ final readonly class PrepareInspectionReference
         $asset = $receipt['approved_frame_id'] ?? null;
         $media = $asset === null ? $take->getFirstMedia(Prompt::SHOT_IMAGE) : $series->getMedia(Series::ASSETS)->firstWhere('id', $asset);
 
-        if ($media === null || $media->disk !== 'local' || AssetUsageRights::prohibitsUse($media->getCustomProperty('rights'))) {
+        if ($media === null || ! in_array($media->disk, ['local', 's3'], true) || AssetUsageRights::prohibitsUse($media->getCustomProperty('rights'))) {
             return null;
         }
 
@@ -64,9 +66,21 @@ final readonly class PrepareInspectionReference
 
     private function image(Media $media, string $hash, string $copy, string $label): ?Image
     {
-        $source = $media->getPath();
+        if ($media->disk === 's3') {
+            try {
+                $copy = $this->files->copyTo($media, dirname($copy), 30_000_000);
+            } catch (RuntimeException) {
+                return null;
+            }
+        } else {
+            $source = $media->getPath();
 
-        if (! is_file($source) || ! is_readable($source) || ! copy($source, $copy) || hash_file('sha256', $copy) !== $hash) {
+            if (! is_file($source) || ! is_readable($source) || ! copy($source, $copy)) {
+                return null;
+            }
+        }
+
+        if (hash_file('sha256', $copy) !== $hash) {
             return null;
         }
 

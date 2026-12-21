@@ -14,6 +14,6 @@ class TiktokPreviewController extends Controller
 {
     public function __invoke(Channel $channel, Media $media, GetTiktokPreviewAction $action): BinaryFileResponse
     {
-        return $this->privateFile($action->run($channel, $media));
+        return $this->privateDownload($action->run($channel, $media));
     }
 }

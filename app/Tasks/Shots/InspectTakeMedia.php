@@ -4,22 +4,36 @@ declare(strict_types=1);
 
 namespace App\Tasks\Shots;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Models\Prompt;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 final class InspectTakeMedia
 {
+    public function __construct(private readonly ReadableMediaFile $files) {}
+
     /** @return array{media_id:int,media_sha256:string,duration_ms:int} */
     public function run(Prompt $take): array
     {
         $media = $take->getFirstMedia(Prompt::SHOT_VIDEO);
 
-        if (! $media instanceof Media || $media->disk !== 'local' || ! is_file($path = $media->getPath()) || ! is_readable($path)) {
+        if (! $media instanceof Media || ! in_array($media->disk, ['local', 's3'], true)) {
             throw ValidationException::withMessages(['media' => 'Исходный файл дубля недоступен.']);
         }
 
+        try {
+            return $this->files->withPath($media, fn(string $path): array => $this->probe($media, $path));
+        } catch (RuntimeException) {
+            throw ValidationException::withMessages(['media' => 'Исходный файл дубля недоступен.']);
+        }
+    }
+
+    /** @return array{media_id:int,media_sha256:string,duration_ms:int} */
+    public function probe(Media $media, string $path): array
+    {
         $probe = Process::timeout(20)->run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-f', 'mov',
             '-select_streams', 'v:0', '-show_entries', 'stream=duration', '-of', 'csv=p=0', $path]);
         $seconds = trim($probe->output());

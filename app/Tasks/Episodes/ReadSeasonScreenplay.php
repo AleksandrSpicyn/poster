@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tasks\Episodes;
 
 use App\Classes\Generators\VideoGenerator\VideoGeneratorFactory;
+use App\Classes\Media\ReadableMediaFile;
 use App\Data\Episodes\EpisodeScriptData;
 use App\Enums\VideoModel;
 use App\Models\CharacterRevision;
@@ -13,20 +14,25 @@ use App\Models\Series;
 use App\Repositories\CharacterRevisionRepository;
 use Illuminate\Support\Facades\File;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 readonly class ReadSeasonScreenplay
 {
-    public function __construct(private CharacterRevisionRepository $revisions, private VideoGeneratorFactory $generators) {}
+    public function __construct(private CharacterRevisionRepository $revisions, private VideoGeneratorFactory $generators, private ReadableMediaFile $files) {}
 
     public function run(Episode $episode, Media $asset): EpisodeScriptData
     {
         if ($asset->model_type !== new Series()->getMorphClass() || (int) $asset->model_id !== $episode->series_id
-            || $asset->collection_name !== Series::ASSETS || $asset->disk !== 'local' || $asset->getCustomProperty('kind') !== 'season') {
+            || $asset->collection_name !== Series::ASSETS || ! in_array($asset->disk, ['local', 's3'], true) || $asset->getCustomProperty('kind') !== 'season') {
             throw ValidationException::withMessages(['season' => 'Выберите план этого сериала.']);
         }
 
-        $bytes = File::get($asset->getPath());
+        try {
+            $bytes = $this->files->withPath($asset, File::get(...), 10 * 1024 * 1024);
+        } catch (RuntimeException) {
+            throw ValidationException::withMessages(['season' => 'Сохранённый план недоступен.']);
+        }
 
         if (hash('sha256', $bytes) !== $asset->getCustomProperty('checksum')) {
             throw ValidationException::withMessages(['season' => 'Сохранённый план изменился.']);

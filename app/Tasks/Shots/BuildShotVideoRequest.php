@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Tasks\Shots;
 
 use App\Classes\Billing\PilotShotQuote;
+use App\Classes\Generators\VideoGenerator\Loopling\LooplingInputLinks;
 use App\Classes\Generators\VideoGenerator\Seedance\ReferenceImage;
 use App\Classes\Generators\VoiceSample;
+use App\Classes\Media\ReadableMediaFile;
 use App\Data\AudioReferenceData;
 use App\Data\Shots\PreparedShotVideoRequestData;
 use App\Data\VideoCapabilitiesData;
@@ -23,7 +25,6 @@ use App\Repositories\MediaRepository;
 use App\Repositories\PromptRepository;
 use App\Support\Integrations\Payload;
 use DomainException;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -31,7 +32,7 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 class BuildShotVideoRequest
 {
-    public function __construct(private readonly PromptRepository $prompts, private readonly GenerationReservationRepository $usage, private readonly MediaRepository $media, private readonly GenerationOperationRepository $operations) {}
+    public function __construct(private readonly PromptRepository $prompts, private readonly GenerationReservationRepository $usage, private readonly MediaRepository $media, private readonly GenerationOperationRepository $operations, private readonly ReadableMediaFile $files) {}
 
     public function run(GenerationOperation $operation, VideoCapabilitiesData $capabilities): PreparedShotVideoRequestData
     {
@@ -43,7 +44,7 @@ class BuildShotVideoRequest
             $image = $this->media->findOrFail($replacement);
 
             if ($image->model_type !== new Series()->getMorphClass() || (int) $image->model_id !== ($operation->request_snapshot['series_id'] ?? null)
-                || $image->disk !== 'local' || $image->collection_name !== Series::ASSETS || ! str_starts_with($image->mime_type ?? '', 'image/')) {
+                || ! in_array($image->disk, ['local', 's3'], true) || $image->collection_name !== Series::ASSETS || ! str_starts_with($image->mime_type ?? '', 'image/')) {
                 throw new RuntimeException('The approved opening frame changed.');
             }
         }
@@ -58,19 +59,17 @@ class BuildShotVideoRequest
             throw new RuntimeException('Права на закреплённый материал изменились. Подготовьте новый запрос.');
         }
 
-        $size = File::size($image->getPath());
-
-        if ($size < 1 || $size >= 5 * 1024 * 1024) {
-            throw new RuntimeException('The private opening frame must be smaller than 5 MB for the configured adapters.');
-        }
-
         $configuration = $operation->request_snapshot['video'] ?? null;
 
         if (! is_array($configuration) || ! is_int($configuration['duration'] ?? null)) {
             throw new RuntimeException('The pinned video configuration is invalid.');
         }
 
-        $frame = File::get($image->getPath());
+        $loopling = ($configuration['provider'] ?? null) === VideoProvider::LOOPLING->value;
+        $seedance = ($configuration['provider'] ?? null) === VideoProvider::SEEDANCE->value;
+        $links = $loopling ? new LooplingInputLinks($operation) : null;
+        $this->assertInputDisk($image);
+        [$frame, $mime] = $this->image($image, $seedance, 5 * 1024 * 1024 - 1);
         $frameHash = hash('sha256', $frame);
         $seriesId = $operation->request_snapshot['series_id'] ?? null;
         $rejected = is_int($seriesId) ? $this->operations->rejectedImageHashes($seriesId, Payload::string($configuration['model'] ?? null, 'model')) : [];
@@ -85,23 +84,19 @@ class BuildShotVideoRequest
             throw new RuntimeException('The approved opening frame changed.');
         }
 
-        $loopling = ($configuration['provider'] ?? null) === VideoProvider::LOOPLING->value;
-
         if (! $loopling && $this->usage->quotedSeconds($prompt->id) !== null) {
             PilotShotQuote::assertVerticalFrame($frame);
         }
 
-        [$audio, $audioInputs] = $this->audioReferences($operation, $capabilities, $loopling);
-        $mime = ($configuration['provider'] ?? null) === VideoProvider::SEEDANCE->value
-            ? ReferenceImage::mime($image->getPath()) : ($image->mime_type ?? 'image/png');
-        $imageUrl = $loopling ? $this->signedUrl($operation, $image) : 'data:' . $mime . ';base64,' . base64_encode($frame);
+        [$audio, $audioInputs] = $this->audioReferences($operation, $capabilities, $links);
+        $imageUrl = $links !== null ? $links->url($image, $frameHash) : 'data:' . $mime . ';base64,' . base64_encode($frame);
 
-        $images = $this->visualReferences($operation, $loopling);
+        $images = $this->visualReferences($operation, $links);
         $videos = [];
         $pin = $operation->request_snapshot['animatic'] ?? null;
 
         if ($pin !== null) {
-            if (! $loopling || ! is_array($pin) || ! is_int($pin['media_id'] ?? null)) {
+            if ($links === null || ! is_array($pin) || ! is_int($pin['media_id'] ?? null) || ! is_string($pin['sha256'] ?? null)) {
                 throw new RuntimeException('Некорректная ссылка на аниматик.');
             }
 
@@ -114,12 +109,13 @@ class BuildShotVideoRequest
             $media = $this->media->findOrFail($pin['media_id']);
 
             if ($media->model_type !== new Series()->getMorphClass() || (int) $media->model_id !== $seriesId
-                || $media->disk !== 'local' || AssetUsageRights::prohibitsUse($media->getCustomProperty('rights')) || $media->collection_name !== Series::ASSETS || $media->mime_type !== 'video/mp4'
-                || hash_file('sha256', $media->getPath()) !== ($pin['sha256'] ?? null)) {
+                || ! in_array($media->disk, ['local', 's3'], true) || AssetUsageRights::prohibitsUse($media->getCustomProperty('rights'))
+                || $media->collection_name !== Series::ASSETS || $media->mime_type !== 'video/mp4'
+                || ! $this->files->withPath($media, fn(string $path): bool => hash_file('sha256', $path) === $pin['sha256'])) {
                 throw new RuntimeException('Закреплённый аниматик изменился.');
             }
 
-            $videos[] = $this->signedUrl($operation, $media);
+            $videos[] = $links->url($media, $pin['sha256']);
         }
 
         $lastUrl = null;
@@ -128,36 +124,47 @@ class BuildShotVideoRequest
         if ($last !== null) {
             $media = is_array($last) && is_int($last['media_id'] ?? null) ? $this->media->findOrFail($last['media_id']) : null;
 
-            if (! $media instanceof Model || $media->model_type !== new Series()->getMorphClass() || (int) $media->model_id !== $seriesId
-                || $media->collection_name !== Series::ASSETS || $media->disk !== 'local' || AssetUsageRights::prohibitsUse($media->getCustomProperty('rights'))) {
+            if (! $media instanceof Media || $media->model_type !== new Series()->getMorphClass() || (int) $media->model_id !== $seriesId
+                || $media->collection_name !== Series::ASSETS || AssetUsageRights::prohibitsUse($media->getCustomProperty('rights'))) {
                 throw new RuntimeException('Закреплённый конечный кадр недоступен.');
             }
-            $bytes = File::get($media->getPath());
+            $this->assertInputDisk($media);
+            [$bytes, $lastMime] = $this->image($media, ! $loopling, 5 * 1024 * 1024 - 1);
 
-            if (strlen($bytes) >= 5 * 1024 * 1024 || hash('sha256', $bytes) !== ($last['sha256'] ?? null)) {
+            if (hash('sha256', $bytes) !== ($last['sha256'] ?? null)) {
                 throw new RuntimeException('Закреплённый конечный кадр изменился.');
             }
-            $lastUrl = $loopling ? $this->signedUrl($operation, $media) : 'data:' . ReferenceImage::mime($media->getPath()) . ';base64,' . base64_encode($bytes);
+            $lastUrl = $links !== null ? $links->url($media, hash('sha256', $bytes)) : 'data:' . $lastMime . ';base64,' . base64_encode($bytes);
         }
 
         $request = VideoGenerationRequestData::forShot($operation->request_snapshot, $imageUrl, $images, $audio, $videos, $loopling ? $operation->idempotency_key : null, $lastUrl);
 
-        return new PreparedShotVideoRequestData($request, $frameHash, $audioInputs);
+        return new PreparedShotVideoRequestData($request, $frameHash, $audioInputs, $links?->pins() ?? []);
     }
 
-    private function signedUrl(GenerationOperation $operation, Media $media, ?string $path = null): string
+    private function assertInputDisk(Media $media): void
     {
-        $expires = ($operation->started_at ?? now())->copy()->addHours(6);
-
-        if ($expires->isPast()) {
-            throw new RuntimeException('Истёк срок выдачи материалов для первоначальной попытки Loopling.');
+        if (! in_array($media->disk, ['local', 's3'], true)) {
+            throw new RuntimeException('The pinned input is unavailable on a disk supported by this provider.');
         }
+    }
 
-        return Storage::disk('loopling-inputs')->temporaryUrl($path ?? $media->getPathRelativeToRoot(), $expires);
+    /** @return array{string, string} */
+    private function image(Media $media, bool $detectMime, int $maxBytes): array
+    {
+        return $this->files->withPath($media, function (string $path) use ($media, $detectMime): array {
+            $bytes = File::get($path);
+
+            if ($bytes === '') {
+                throw new RuntimeException('The pinned image is empty.');
+            }
+
+            return [$bytes, $detectMime ? ReferenceImage::mime($path) : ($media->mime_type ?? 'image/png')];
+        }, $maxBytes);
     }
 
     /** @return list<string> */
-    private function visualReferences(GenerationOperation $operation, bool $loopling): array
+    private function visualReferences(GenerationOperation $operation, ?LooplingInputLinks $links): array
     {
         $pins = $operation->request_snapshot['video_references'] ?? [];
 
@@ -185,29 +192,27 @@ class BuildShotVideoRequest
             $character = isset($pin['revision_id']);
             $owner = $character ? $pin['revision_id'] : $operation->request_snapshot['series_id'];
 
-            if ($record === null || $record->disk !== 'local' || AssetUsageRights::prohibitsUse($record->getCustomProperty('rights')) || (int) $record->model_id !== $owner
+            if ($record === null || AssetUsageRights::prohibitsUse($record->getCustomProperty('rights')) || (int) $record->model_id !== $owner
                 || $record->model_type !== ($character ? new CharacterRevision()->getMorphClass() : new Series()->getMorphClass())
                 || $record->collection_name !== ($character ? CharacterRevision::REFERENCES : Series::ASSETS)) {
                 throw new RuntimeException('The pinned video reference is unavailable.');
             }
 
-            $path = $record->getPath();
-
-            $mime = ReferenceImage::mime($path);
-            $bytes = File::get($path);
+            $this->assertInputDisk($record);
+            [$bytes, $mime] = $this->image($record, true, 29_999_999);
 
             if (hash('sha256', $bytes) !== $pin['sha256']) {
                 throw new RuntimeException('The pinned video reference changed.');
             }
 
-            $images[] = $loopling ? $this->signedUrl($operation, $record) : 'data:' . $mime . ';base64,' . base64_encode($bytes);
+            $images[] = $links !== null ? $links->url($record, $pin['sha256']) : 'data:' . $mime . ';base64,' . base64_encode($bytes);
         }
 
         return $images;
     }
 
     /** @return array{list<AudioReferenceData>,list<array{media_id:int,sha256:string,duration_ms:int}>} */
-    private function audioReferences(GenerationOperation $operation, VideoCapabilitiesData $capabilities, bool $loopling): array
+    private function audioReferences(GenerationOperation $operation, VideoCapabilitiesData $capabilities, ?LooplingInputLinks $links): array
     {
         $characters = $operation->request_snapshot['characters'] ?? [];
 
@@ -236,12 +241,13 @@ class BuildShotVideoRequest
 
             $record = $this->media->findOrFail($sample['media_id']);
 
-            if ($record->disk !== 'local' || AssetUsageRights::prohibitsUse($record->getCustomProperty('rights')) || ! in_array($record->collection_name, [CharacterRevision::VOICE_SAMPLE, CharacterRevision::PREVIOUS_VOICE_SAMPLES], true)
+            if (AssetUsageRights::prohibitsUse($record->getCustomProperty('rights')) || ! in_array($record->collection_name, [CharacterRevision::VOICE_SAMPLE, CharacterRevision::PREVIOUS_VOICE_SAMPLES], true)
                 || $record->model_type !== new CharacterRevision()->getMorphClass() || (int) $record->model_id !== $character['id']) {
                 throw new RuntimeException('The pinned voice sample is unavailable.');
             }
 
-            $bytes = File::get($record->getPath());
+            $this->assertInputDisk($record);
+            $bytes = $this->files->withPath($record, File::get(...), VoiceSample::MAX_PCM_BYTES + 44);
 
             $hash = hash('sha256', $bytes);
 
@@ -259,14 +265,17 @@ class BuildShotVideoRequest
         foreach ($capabilities->audioExcerptDurations($durations) as $index => $duration) {
             [$bytes, $record, $hash] = $samples[$index];
             $relativePath = $record->getPathRelativeToRoot();
+            $sourceHash = $hash;
+            $excerptMs = null;
 
             if ($duration < $durations[$index]) {
+                $excerptMs = $duration;
                 $excerpt = VoiceSample::excerpt($bytes, $duration);
                 $bytes = $excerpt->wav;
                 $duration = $excerpt->durationMs;
                 $hash = hash('sha256', $bytes);
 
-                if ($loopling) {
+                if ($links !== null && $record->disk === 'local') {
                     $relativePath = dirname($relativePath) . '/excerpt-' . $hash . '.wav';
 
                     if (! Storage::disk('local')->put($relativePath, $bytes)) {
@@ -275,7 +284,7 @@ class BuildShotVideoRequest
                 }
             }
 
-            $url = $loopling ? $this->signedUrl($operation, $record, $relativePath) : 'data:audio/wav;base64,' . base64_encode($bytes);
+            $url = $links !== null ? $links->url($record, $sourceHash, $relativePath, $excerptMs, $excerptMs === null ? null : $hash) : 'data:audio/wav;base64,' . base64_encode($bytes);
             $references[] = new AudioReferenceData($url, $duration);
             $inputs[] = ['media_id' => $record->id, 'sha256' => $hash, 'duration_ms' => $duration];
         }

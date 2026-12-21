@@ -9,6 +9,7 @@ use App\Models\Prompt;
 use App\Models\Series;
 use App\Repositories\EpisodeAssemblyRepository;
 use App\Repositories\PromptRepository;
+use Illuminate\Support\Facades\Storage;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 class GetEpisodeMedia
@@ -32,7 +33,11 @@ class GetEpisodeMedia
             new Series()->getMorphClass() => $media->collection_name === Series::ASSETS,
             default => false,
         };
-        abort_unless($allowed && $media->disk === 'local', 404);
+        abort_unless($allowed && in_array($media->disk, ['local', 's3'], true), 404);
+
+        if ($media->disk === 's3') {
+            return Storage::disk('s3')->temporaryUrl($media->getPathRelativeToRoot(), now()->addMinutes(5));
+        }
         $path = $media->getPath();
         abort_unless(is_file($path), 404);
 

@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Classes\Media\ReadableMediaFile;
+use App\Enums\AssetUsageRights;
 use App\Models\CharacterRevision;
+use App\Repositories\MediaRepository;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Facades\URL;
@@ -14,12 +17,18 @@ use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
+use RuntimeException;
 
 #[Name('poster_get_asset')]
 #[Description('Метаданные материала и путь просмотра в авторизованном кабинете Poster.')]
 #[IsReadOnly]
 final class GetAsset extends ListAssets
 {
+    public function __construct(MediaRepository $media, private readonly ReadableMediaFile $files)
+    {
+        parent::__construct($media);
+    }
+
     protected function forProject(Request $request, int $project): Response|ResponseFactory
     {
         $series = $request->get('series_id');
@@ -29,7 +38,7 @@ final class GetAsset extends ListAssets
             return Response::error('invalid_arguments');
         }
 
-        $asset = $this->media->seriesCatalog($project, $series, id: $id)->first();
+        $asset = $this->media->seriesCatalog($project, $series, id: $id, includeRemote: true)->first();
 
         if ($asset === null) {
             return Response::error('asset_not_found');
@@ -41,9 +50,15 @@ final class GetAsset extends ListAssets
             : route('episodes.media.preview', [$asset->id], false);
 
         $expected = $asset->getCustomProperty('checksum');
-        $file = $asset->getPath();
-        $checksum = $asset->size <= 10 * 1024 * 1024 && is_file($file) && is_readable($file) && filesize($file) <= 10 * 1024 * 1024
-            ? hash_file('sha256', $file) : false;
+        $checksum = false;
+
+        if ($asset->size <= 10 * 1024 * 1024 && ! AssetUsageRights::prohibitsUse($asset->getCustomProperty('rights'))) {
+            try {
+                $checksum = $this->files->withPath($asset, fn(string $path): string|false => hash_file('sha256', $path), 10 * 1024 * 1024);
+            } catch (RuntimeException) {
+                // Metadata is still available when the object cannot be read.
+            }
+        }
         $expires = now()->addMinutes(5);
         $download = is_string($checksum) && ($expected === null || $expected === $checksum)
             ? URL::temporarySignedRoute('mcp.asset', $expires, ['project' => $project, 'series' => $series, 'id' => $id, 'sha256' => $checksum]) : null;

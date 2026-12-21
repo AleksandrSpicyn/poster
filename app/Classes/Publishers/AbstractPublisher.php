@@ -52,10 +52,13 @@ abstract class AbstractPublisher implements Publisher
 
         $media = $this->prompt->getFirstMedia();
 
+        $checksum = $media?->disk === 's3' ? $media->getCustomProperty('checksum') : null;
+
         return $media instanceof Media ? URL::temporarySignedRoute('prompts.export', now()->addHours(2), [
             'prompt' => $this->prompt->id,
             'media' => $media->id,
             'owner' => $this->channel->owner_id,
+            ...(is_string($checksum) ? ['checksum' => $checksum] : []),
         ]) : '';
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Production;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Classes\Story\EpisodeOutcomeSchema;
 use App\Classes\Story\InspectionFrames;
 use App\Data\Production\EpisodeOutcomeData;
@@ -28,6 +29,7 @@ readonly class InspectEpisodeOutcome
         #[Config('services.codex.timeout')] private int $timeout,
         #[Config('production.frame_count')] private int $frameCount,
         private EpisodeAssemblyRepository $assemblies,
+        private ReadableMediaFile $files,
     ) {}
 
     public function run(EpisodeAssembly $assembly): EpisodeOutcomeData
@@ -37,7 +39,7 @@ readonly class InspectEpisodeOutcome
         $duration = $assembly->duration_ms;
 
         if (! $media instanceof Media || $duration === null || $duration < 100 || $duration > 600000
-            || ! is_file($media->getPath()) || hash_file('sha256', $media->getPath()) !== $media->getCustomProperty('checksum')) {
+            || ! in_array($media->disk, ['local', 's3'], true)) {
             throw new RuntimeException('The finished montage is unavailable or changed before story inspection.');
         }
 
@@ -45,7 +47,13 @@ readonly class InspectEpisodeOutcome
         File::makeDirectory($workspace, 0700, true);
 
         try {
-            $samples = InspectionFrames::sample($media->getPath(), $duration, $workspace, $this->frameCount);
+            $samples = $this->files->withPath($media, function (string $path) use ($media, $duration, $workspace): array {
+                if (hash_file('sha256', $path) !== $media->getCustomProperty('checksum')) {
+                    throw new RuntimeException('The finished montage is unavailable or changed before story inspection.');
+                }
+
+                return InspectionFrames::sample($path, $duration, $workspace, $this->frameCount);
+            });
             $sampleTimes = array_keys($samples);
             $frames = array_values($samples);
 

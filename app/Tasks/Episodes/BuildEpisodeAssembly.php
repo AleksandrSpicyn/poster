@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Episodes;
 
+use App\Classes\Media\ReadableMediaFile;
 use App\Data\Episodes\AssemblyClipData;
 use App\Data\Episodes\BuiltEpisodeVideoData;
 use App\Data\Episodes\EpisodeAssemblyPlanData;
@@ -27,6 +28,7 @@ readonly class BuildEpisodeAssembly
     public function __construct(
         #[Storage('local')] private FilesystemAdapter $disk,
         private MediaRepository $media,
+        private ReadableMediaFile $files,
     ) {}
 
     public function run(EpisodeAssembly $assembly, int $width = 720, int $height = 1280): BuiltEpisodeVideoData
@@ -104,14 +106,22 @@ readonly class BuildEpisodeAssembly
             throw new RuntimeException('A selected take is unavailable.');
         }
 
-        $path = $media->getPath();
-
         if ($media->model_type !== new Prompt()->getMorphClass() || $media->model_id !== $shot->promptId
-            || ! in_array($media->disk, ['local', 'public'], true) || ! is_file($path)
-            || filesize($path) > 500000000 || hash_file('sha256', $path) !== $shot->checksum) {
+            || ! in_array($media->disk, ['local', 'public', 's3'], true)) {
             throw new RuntimeException('A selected take is unavailable or its contents changed.');
         }
 
+        $this->files->withPath($media, function (string $path) use ($shot, $output, $deadline, $width, $height): void {
+            if (filesize($path) > 500000000 || hash_file('sha256', $path) !== $shot->checksum) {
+                throw new RuntimeException('A selected take is unavailable or its contents changed.');
+            }
+
+            $this->encodeClip($shot, $path, $output, $deadline, $width, $height);
+        });
+    }
+
+    private function encodeClip(AssemblyClipData $shot, string $path, string $output, float $deadline, int $width, int $height): void
+    {
         $probe = $this->probe($path);
 
         if ($shot->trimEndMs > $probe->durationMs + 50) {
@@ -241,15 +251,20 @@ readonly class BuildEpisodeAssembly
 
             $asset = $this->media->findOrFail($cue->asset_id);
 
-            if ($asset->model_type !== new Series()->getMorphClass() || (int) $asset->model_id !== $shot->seriesId || $asset->disk !== 'local'
+            if ($asset->model_type !== new Series()->getMorphClass() || (int) $asset->model_id !== $shot->seriesId || ! in_array($asset->disk, ['local', 's3'], true)
                 || $asset->collection_name !== Series::ASSETS || $asset->getCustomProperty('kind') !== $cue->kind->value
-                || ($cue->kind === ShotCueKind::INSERT && ! str_starts_with($asset->mime_type ?? '', 'image/'))
-                || hash_file('sha256', $asset->getPath()) !== data_get($shot->assets, $cue->asset_id . '.checksum')) {
+                || ($cue->kind === ShotCueKind::INSERT && ! str_starts_with($asset->mime_type ?? '', 'image/'))) {
+                throw new RuntimeException('The pinned timed asset is unavailable or changed.');
+            }
+
+            $assetPath = $asset->disk === 's3' ? $this->files->copyTo($asset, $workspace) : $asset->getPath();
+
+            if (! is_file($assetPath) || hash_file('sha256', $assetPath) !== data_get($shot->assets, $cue->asset_id . '.checksum')) {
                 throw new RuntimeException('The pinned timed asset is unavailable or changed.');
             }
 
             $inputs[] = '-i';
-            $inputs[] = $asset->getPath();
+            $inputs[] = $assetPath;
             $inputIndex++;
 
             if ($cue->kind === ShotCueKind::INSERT) {
