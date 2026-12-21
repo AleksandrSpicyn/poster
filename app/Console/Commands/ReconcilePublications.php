@@ -15,6 +15,6 @@ class ReconcilePublications extends ReconcileCommand
 
     public function handle(ReconcilePublicationsAction $action): int
     {
-        return $this->runBatch($action->run(...), 'Queued requests');
+        return $this->runBatch($action->run(...), 'Pending requests checked');
     }
 }
