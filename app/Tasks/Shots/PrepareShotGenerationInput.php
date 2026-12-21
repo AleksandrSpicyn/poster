@@ -244,7 +244,7 @@ readonly class PrepareShotGenerationInput
             : 'This is an intermediate shot. Perform only its scripted action; do not skip forward to the scene resolution.';
         $language = $brief['language'] ?? 'en';
         $spokenLanguage = is_string($language) && trim($language) !== '' ? $language : 'en';
-        $compactPrompt = in_array($settings->capabilities->model, [Model::V2_5->value, Model::V2_5_FLASH->value, VideoModel::LOOPLING_SEEDANCE_2->value, VideoModel::LOOPLING_FLASH->value, VideoModel::LOOPLING_MAGI->value], true);
+        $compactPrompt = in_array($settings->capabilities->model, [Model::V2_5->value, Model::V2_5_FLASH->value, VideoModel::LOOPLING_SEEDANCE_2->value, VideoModel::LOOPLING_FLASH->value, VideoModel::LOOPLING_MAGI->value, VideoModel::LOOPLING_HAPPYWAN->value], true);
 
         $cast = collect($characters)->keyBy('character_id');
         $scheduledLines = [];

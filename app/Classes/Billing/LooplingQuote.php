@@ -15,6 +15,7 @@ final class LooplingQuote
     public const array RATES = [
         VideoModel::LOOPLING_SEEDANCE_2->value => ['480p' => [590, 362], '720p' => [1270, 780], '1080p' => [3143, 1918]],
         VideoModel::LOOPLING_FLASH->value => ['480p' => [564, 347], '720p' => [1270, 780]],
+        VideoModel::LOOPLING_HAPPYWAN->value => ['480p' => [385, 385], '720p' => [770, 770], '1080p' => [1540, 1540]],
         VideoModel::LOOPLING_MAGI->value => ['1080p' => [616]],
     ];
 
@@ -25,7 +26,8 @@ final class LooplingQuote
         $billable = $seconds;
 
         if ($inputMs !== null) {
-            $billable += max(intdiv($inputMs + 999, 1000), intdiv(2 * $seconds + 2, 3));
+            $inputSeconds = intdiv($inputMs + 999, 1000);
+            $billable += $model === VideoModel::LOOPLING_HAPPYWAN->value ? $inputSeconds : max($inputSeconds, intdiv(2 * $seconds + 2, 3));
         }
 
         return ['currency' => 'USD', 'rate_e4' => $rate, 'input_ms' => $inputMs, 'output_seconds' => $seconds, 'billable_seconds' => $billable, 'estimated_cents' => intdiv($billable * $rate + 99, 100)];

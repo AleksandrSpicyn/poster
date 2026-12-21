@@ -38,6 +38,26 @@ final readonly class Loopling extends AsyncVideoGenerator
             throw new InvalidArgumentException('Модель недоступна через Loopling.');
         }
 
+        if ($model === VideoModel::LOOPLING_HAPPYWAN) {
+            return new VideoCapabilitiesData(
+                model: $model->value,
+                modes: [VideoInputMode::FIRST_FRAME, VideoInputMode::REFERENCES],
+                minDuration: 2,
+                maxDuration: 45,
+                resolutions: array_keys(LooplingQuote::RATES[$model->value]),
+                defaultResolution: '480p',
+                defaultAspectRatio: '9:16',
+                aspectRatios: ['9:16', '16:9', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+                maxReferenceImages: 50,
+                supportsLastFrame: true,
+                supportsAudioGeneration: true,
+                maxAudioReferences: 10,
+                maxReferenceAudioMs: 45000,
+                maxReferenceVideos: 10,
+                maxReferenceVideoSeconds: 45,
+            );
+        }
+
         $seedance = $model !== VideoModel::LOOPLING_MAGI;
         $standard = $model === VideoModel::LOOPLING_SEEDANCE_2;
 
@@ -63,6 +83,15 @@ final readonly class Loopling extends AsyncVideoGenerator
             requiresAudio: ! $seedance,
             maxReferenceVideoSeconds: $seedance ? ($standard ? 15 : 30) : 0,
         );
+    }
+
+    public static function promptLimit(string $model): int
+    {
+        return match ($model) {
+            VideoModel::LOOPLING_HAPPYWAN->value => 25000,
+            VideoModel::LOOPLING_MAGI->value => 15000,
+            default => 4000,
+        };
     }
 
     public function verifyRate(VideoGenerationRequestData $request, int $maximumRate): void
@@ -102,7 +131,7 @@ final readonly class Loopling extends AsyncVideoGenerator
         $this->capabilities($request->model)->assertSupports($request);
         $magi = $request->model === VideoModel::LOOPLING_MAGI->value;
 
-        if (mb_strlen($request->prompt) > ($magi ? 15000 : 4000)) {
+        if (mb_strlen($request->prompt) > self::promptLimit($request->model)) {
             throw new InvalidArgumentException('Текст кадра превышает лимит модели Loopling.');
         }
 

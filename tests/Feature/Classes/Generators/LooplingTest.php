@@ -55,3 +55,24 @@ test('сверяет новый ответ каталога перед кажд�
     expect(fn() => $driver->verifyRate($request, 564))->toThrow(RuntimeException::class);
     Http::assertSentCount(3);
 });
+
+test('собирает дубль HappyWan из стартового кадра и двух портретов', function (): void {
+    $snapshot = ['video' => ['model' => 'happywan', 'resolution' => '480p', 'duration' => 9, 'aspect_ratio' => '9:16', 'generate_audio' => true], 'video_prompt' => 'Jump through the hoop.'];
+    $opening = 'https://poster.example/opening.png';
+    $portraits = ['https://poster.example/kitten.png', 'https://poster.example/raccoon.png'];
+    $request = VideoGenerationRequestData::forShot($snapshot, $opening, $portraits, [], []);
+
+    $payload = app(Loopling::class)->payload($request);
+
+    expect($payload)->toBe([
+        'model' => 'happywan', 'prompt' => 'Jump through the hoop.', 'duration' => 9,
+        'aspect_ratio' => '9:16', 'resolution' => '480p', 'generate_audio' => true,
+        'reference_image_urls' => [$opening, ...$portraits],
+    ]);
+});
+
+test('считает HappyWan по секундам результата и входного видео', function (?int $inputMs, int $cents): void {
+    $quote = LooplingQuote::forClip('happywan', '480p', 9, $inputMs);
+
+    expect($quote['estimated_cents'])->toBe($cents);
+})->with([[null, 35], [2000, 43]]);

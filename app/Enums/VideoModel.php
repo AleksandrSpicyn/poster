@@ -16,6 +16,7 @@ enum VideoModel: string
     case HAILUO_02 = 'MiniMax-Hailuo-02';
     case LOOPLING_SEEDANCE_2 = 'seedance-2.0';
     case LOOPLING_FLASH = 'seedance-2.5-flash';
+    case LOOPLING_HAPPYWAN = 'happywan';
     case LOOPLING_MAGI = 'magi-2';
     case V2_5_FLASH = SeedanceModel::V2_5_FLASH->value;
     case V2_5 = SeedanceModel::V2_5->value;
@@ -36,7 +37,7 @@ enum VideoModel: string
         return match ($this) {
             self::RUNWAY_GEN4_TURBO => VideoProvider::RUNWAY,
             self::HAILUO_02 => VideoProvider::HAILUO,
-            self::LOOPLING_SEEDANCE_2, self::LOOPLING_FLASH, self::LOOPLING_MAGI => VideoProvider::LOOPLING,
+            self::LOOPLING_SEEDANCE_2, self::LOOPLING_FLASH, self::LOOPLING_MAGI, self::LOOPLING_HAPPYWAN => VideoProvider::LOOPLING,
             default => VideoProvider::SEEDANCE,
         };
     }
@@ -48,6 +49,7 @@ enum VideoModel: string
             self::HAILUO_02 => 'MiniMax · Hailuo-02',
             self::LOOPLING_SEEDANCE_2 => 'Loopling · Seedance 2.0',
             self::LOOPLING_FLASH => 'Loopling · Seedance 2.5 Flash',
+            self::LOOPLING_HAPPYWAN => 'Loopling · HappyWan',
             self::LOOPLING_MAGI => 'Loopling · MAGI-2',
             default => SeedanceModel::from($this->value)->label(),
         };
@@ -60,7 +62,7 @@ enum VideoModel: string
         return match ($this) {
             self::RUNWAY_GEN4_TURBO => $resolution === VideoResolution::HD,
             self::HAILUO_02 => in_array($resolution, [VideoResolution::HAILUO_512, VideoResolution::HAILUO_768, VideoResolution::HAILUO_1080], true),
-            self::LOOPLING_SEEDANCE_2 => in_array($resolution, [VideoResolution::SD, VideoResolution::HD, VideoResolution::FULL_HD], true),
+            self::LOOPLING_SEEDANCE_2, self::LOOPLING_HAPPYWAN => in_array($resolution, [VideoResolution::SD, VideoResolution::HD, VideoResolution::FULL_HD], true),
             self::LOOPLING_MAGI => $resolution === VideoResolution::FULL_HD,
             self::LOOPLING_FLASH => in_array($resolution, [VideoResolution::SD, VideoResolution::HD], true),
             default => ($native = Resolution::tryFrom($resolution->value)) !== null && SeedanceModel::from($this->value)->supports($native),

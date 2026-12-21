@@ -65,7 +65,7 @@ const estimate = computed(() => {
         (Math.ceil((billable * rate) / 100) / 100).toLocaleString('ru-RU', { style: 'currency', currency: 'USD' });
     if (!form.animatic_id) return price(seconds, rates[0]);
     const duration = selectedAnimatic.value?.duration_ms;
-    const floor = Math.ceil((seconds * 2) / 3);
+    const floor = model.value === 'happywan' ? 2 : Math.ceil((seconds * 2) / 3);
     if (!duration) return price(seconds + floor, rates[1]) + ' – ' + price(seconds + maxAnimaticSeconds.value, rates[1]);
     return price(seconds + Math.max(floor, Math.ceil(duration / 1000)), rates[1]);
 });

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Actions\Shots;
 
 use App\Classes\Billing\LooplingQuote;
-use App\Enums\VideoModel;
+use App\Classes\Generators\VideoGenerator\Loopling\Loopling;
 use App\Enums\VideoProvider;
 use App\Models\Shot;
 use App\Models\User;
@@ -69,7 +69,7 @@ readonly class PrepareShotGenerationInputSubAction
         if ($video->provider === VideoProvider::LOOPLING) {
             $snapshot['loopling_quote'] = LooplingQuote::forClip($video->capabilities->model, $video->resolution, $video->duration, $inputMs);
 
-            if (mb_strlen(Payload::string($snapshot['video_prompt'], 'video_prompt')) > ($video->capabilities->model === VideoModel::LOOPLING_MAGI->value ? 15000 : 4000)) {
+            if (mb_strlen(Payload::string($snapshot['video_prompt'], 'video_prompt')) > Loopling::promptLimit($video->capabilities->model)) {
                 throw ValidationException::withMessages(['video' => 'Сократите текст кадра до лимита видеомодели Loopling.']);
             }
         }
