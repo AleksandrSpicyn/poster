@@ -7,6 +7,7 @@ namespace App\Console\Commands;
 use App\Classes\Story\Snapshot;
 use App\Models\SeriesAssembly;
 use Illuminate\Console\Command;
+use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -21,7 +22,7 @@ use Throwable;
  */
 final class CutoverMediaToS3 extends Command
 {
-    protected $signature = 'media:s3-cutover {batch : Private journal name} {--id=* : Exact Media Library IDs} {--max-bytes=134217728 : Maximum S3 bytes for the batch} {--apply : Rebind verified records} {--rollback : Restore records from the named journal}';
+    protected $signature = 'media:s3-cutover {batch : Private journal name} {--id=* : Exact Media Library IDs} {--max-bytes=134217728 : Maximum S3 bytes for the batch} {--receipt= : Verify a private reconciliation receipt using S3 metadata only} {--apply : Rebind verified records} {--rollback : Restore records from the named journal}';
 
     protected $description = 'Verify an exact media batch before switching its storage pointers, or restore the original pointers';
 
@@ -39,7 +40,7 @@ final class CutoverMediaToS3 extends Command
 
         try {
             if ($this->option('rollback')) {
-                if ($this->option('id') !== []) {
+                if ($this->option('id') !== [] || $this->option('receipt') !== null) {
                     throw new RuntimeException('Rollback takes the exact IDs from the journal.');
                 }
 
@@ -80,17 +81,24 @@ final class CutoverMediaToS3 extends Command
                 throw new RuntimeException('Invalid S3 read limit.');
             }
 
+            $receipt = $this->option('receipt');
+            $proof = is_string($receipt) ? $this->loadReceipt($receipt) : null;
             $changes = [];
 
             foreach (array_keys($ids) as $id) {
-                $changes[$id] = $this->verifyLocal(Media::query()->findOrFail($id));
+                $changes[$id] = $this->verifyLocal(Media::query()->findOrFail($id), $proof === null ? null :
+                    ($proof[$id] ?? throw new RuntimeException('Media row absent from reconciliation receipt.')));
             }
 
-            $this->verifyRemote($changes, $limit);
+            if ($proof === null) {
+                $this->verifyRemote($changes, $limit);
+            } else {
+                $this->verifyRemoteMetadata($changes, $proof);
+            }
 
             if ($this->option('apply')) {
                 $this->writeJournal($journal, ['batch' => $batch, 'changes' => $changes]);
-                $this->rebind($changes);
+                $this->rebind($changes, proof: $proof);
             }
 
             $this->info(($this->option('apply') ? 'Rebound' : 'Verified (dry run)') . ' media rows: ' . count($changes) . '. No files deleted.');
@@ -103,8 +111,11 @@ final class CutoverMediaToS3 extends Command
         }
     }
 
-    /** @return array{before:array<string,mixed>,after:array<string,mixed>,files:array<string,array{size:int,sha256:string}>} */
-    private function verifyLocal(Media $media): array
+    /**
+     * @param array<string,mixed>|null $proof
+     * @return array{before:array<string,mixed>,after:array<string,mixed>,files:array<string,array{size:int,sha256:string}>}
+     */
+    private function verifyLocal(Media $media, ?array $proof = null): array
     {
         $local = Storage::disk('local');
         $path = $media->getPathRelativeToRoot();
@@ -115,10 +126,10 @@ final class CutoverMediaToS3 extends Command
             throw new RuntimeException('Unsupported media layout.');
         }
 
-        $keys = [$path, ...$local->allFiles($directory . '/conversions'), ...$local->allFiles($directory . '/responsive-images')];
+        $keys = $this->localKeys($media, $local);
 
-        if (count($keys) > 1000 || count(array_unique($keys)) !== count($keys)) {
-            throw new RuntimeException('Unsupported derived media layout.');
+        if ($proof !== null && (count($proof) !== count($keys) || array_diff($keys, array_keys($proof)) !== [])) {
+            throw new RuntimeException('Local file set changed since reconciliation.');
         }
 
         $files = [];
@@ -128,7 +139,9 @@ final class CutoverMediaToS3 extends Command
                 throw new RuntimeException('Refusing to migrate a filesystem link.');
             }
 
-            $files[$key] = $this->fingerprint($local, $key);
+            $files[$key] = $proof === null
+                ? $this->fingerprint($local, $key)
+                : $this->verifyLocalReceiptFile($local, $key, $proof[$key]);
         }
 
         $original = $files[$path] ?? throw new RuntimeException('Original is absent.');
@@ -155,6 +168,148 @@ final class CutoverMediaToS3 extends Command
         }
 
         return ['before' => $before, 'after' => array_replace($before, ['disk' => 's3', 'conversions_disk' => 's3', 'custom_properties' => $properties]), 'files' => $files];
+    }
+
+    /** @return list<string> */
+    private function localKeys(Media $media, FilesystemAdapter $local): array
+    {
+        $directory = (string) $media->id;
+        $keys = [$media->getPathRelativeToRoot()];
+
+        foreach (['conversions', 'responsive-images'] as $folder) {
+            $path = $directory . '/' . $folder;
+
+            if (is_link($local->path($path))) {
+                throw new RuntimeException('Refusing a linked media directory.');
+            }
+
+            $keys = array_merge($keys, $local->allFiles($path));
+        }
+
+        if (count($keys) > 1000 || count(array_unique($keys)) !== count($keys)) {
+            throw new RuntimeException('Unsupported derived media layout.');
+        }
+
+        return array_values($keys);
+    }
+
+    /** @return array<int,array<string,mixed>> */
+    private function loadReceipt(string $path): array
+    {
+        $stat = lstat($path);
+
+        if (! is_array($stat) || ! is_file($path) || is_link($path) || ($stat['mode'] & 0077) !== 0
+            || $stat['size'] < 1 || $stat['size'] > 10_000_000) {
+            throw new RuntimeException('Reconciliation receipt must be a private regular file.');
+        }
+
+        $receipt = json_decode(File::get($path), true, flags: JSON_THROW_ON_ERROR);
+
+        if (! is_array($receipt) || ($receipt['proof_version'] ?? null) !== 1 || ! is_array($receipt['media'] ?? null)) {
+            throw new RuntimeException('Unsupported reconciliation receipt.');
+        }
+
+        $media = [];
+
+        foreach ($receipt['media'] as $id => $row) {
+            if (! is_int($id) || $id < 1 || ! is_array($row)) {
+                throw new RuntimeException('Invalid receipt media row.');
+            }
+
+            $media[$id] = [];
+
+            foreach ($row as $key => $record) {
+                if (! is_string($key)) {
+                    throw new RuntimeException('Invalid receipt media path.');
+                }
+
+                $media[$id][$key] = $record;
+            }
+        }
+
+        return $media;
+    }
+
+    /** @return array{size:int,sha256:string} */
+    private function verifyLocalReceiptFile(FilesystemAdapter $local, string $key, mixed $proof): array
+    {
+        if (! is_array($proof) || ! is_string($proof['sha256'] ?? null) || ! preg_match('/^[0-9a-f]{64}$/D', $proof['sha256'])
+            || ! is_string($proof['etag'] ?? null) || ! preg_match('/^[0-9a-f]{32}$/D', $proof['etag'])) {
+            throw new RuntimeException('Invalid receipt hash.');
+        }
+
+        $path = $local->path($key);
+        $this->verifySourceStat($path, $proof);
+        $file = $this->fingerprint($local, $key);
+        $md5 = md5_file($path);
+        $this->verifySourceStat($path, $proof);
+
+        if ($file['size'] !== $proof['size'] || $file['sha256'] !== $proof['sha256'] || $md5 !== $proof['etag']) {
+            throw new RuntimeException('Local media does not match the reconciliation receipt.');
+        }
+
+        return $file;
+    }
+
+    /** @param array<array-key,mixed> $proof */
+    private function verifySourceStat(string $path, array $proof): void
+    {
+        $recorded = $proof['stat'] ?? null;
+
+        if (! is_array($recorded) || ! array_is_list($recorded) || count($recorded) !== 5
+            || ! is_int($recorded[3]) || ! is_int($recorded[4])) {
+            throw new RuntimeException('Invalid reconciliation source stat.');
+        }
+
+        clearstatcache(true, $path);
+        $stat = lstat($path);
+
+        // PHP exposes whole seconds. The local SHA-256 and MD5 are checked separately.
+        if (! is_array($stat) || ($stat['mode'] & 0170000) !== 0100000
+            || [$stat['dev'], $stat['ino'], $stat['size'], $stat['mtime'], $stat['ctime']]
+                !== [$recorded[0], $recorded[1], $recorded[2], intdiv($recorded[3], 1_000_000_000), intdiv($recorded[4], 1_000_000_000)]) {
+            throw new RuntimeException('Local file identity changed since reconciliation.');
+        }
+    }
+
+    /**
+     * @param array<int,array{before:array<string,mixed>,after:array<string,mixed>,files:array<string,array{size:int,sha256:string}>}> $changes
+     * @param array<int,array<string,mixed>> $proof
+     */
+    private function verifyRemoteMetadata(array $changes, array $proof): void
+    {
+        $disk = Storage::disk('s3');
+        $config = config()->array('filesystems.disks.s3');
+        $root = $config['root'] ?? null;
+        $bucket = $config['bucket'] ?? null;
+
+        if (! $disk instanceof AwsS3V3Adapter || ! is_string($root) || trim($root, '/') === '' || ! is_string($bucket) || $bucket === ''
+            || array_sum(array_map(static fn(array $entry): int => count($entry['files']), $changes)) > 200) {
+            throw new RuntimeException('Receipt mode requires a rooted S3 disk and at most 200 object checks per batch.');
+        }
+
+        $client = $disk->getClient();
+
+        foreach ($changes as $id => $entry) {
+            foreach ($entry['files'] as $key => $fingerprint) {
+                $record = $proof[$id][$key];
+                $object = trim($root, '/') . '/' . $key;
+
+                if (! is_array($record) || ($record['object'] ?? null) !== $object
+                    || ! is_string($record['version'] ?? null) || $record['version'] === '' || $record['version'] === 'null'
+                    || ! is_string($record['etag'] ?? null)) {
+                    throw new RuntimeException('Invalid reconciliation object identity.');
+                }
+
+                // Omit VersionId in the request: the *current* object must match, not just a historical version.
+                $head = $client->headObject(['Bucket' => $bucket, 'Key' => $object, '@http' => ['connect_timeout' => 5, 'timeout' => 10]]);
+
+                if ($head->get('ContentLength') !== $fingerprint['size'] || $head->get('VersionId') !== $record['version']
+                    || $head->get('ETag') !== '"' . $record['etag'] . '"') {
+                    throw new RuntimeException('The current S3 object differs from the reconciliation receipt.');
+                }
+            }
+        }
     }
 
     /** @param array<int,array{before:array<string,mixed>,after:array<string,mixed>,files:array<string,array{size:int,sha256:string}>}> $changes */
@@ -274,11 +429,14 @@ final class CutoverMediaToS3 extends Command
         }
     }
 
-    /** @param array<array-key,mixed> $changes */
-    private function rebind(array $changes, bool $reverse = false): void
+    /**
+     * @param array<array-key,mixed> $changes
+     * @param array<int,array<string,mixed>>|null $proof
+     */
+    private function rebind(array $changes, bool $reverse = false, ?array $proof = null): void
     {
         ksort($changes);
-        DB::transaction(function () use ($changes, $reverse): void {
+        DB::transaction(function () use ($changes, $reverse, $proof): void {
             foreach ($changes as $id => $entry) {
                 if (! is_array($entry)) {
                     throw new RuntimeException('Invalid media row in journal.');
@@ -294,9 +452,34 @@ final class CutoverMediaToS3 extends Command
                     throw new RuntimeException('The media record changed during verification.');
                 }
 
+                if ($proof !== null) {
+                    $local = Storage::disk('local');
+                    $this->verifyReceiptFilesUnderLock($media, $local, $proof[$id]);
+                }
+
                 $media->forceFill(['disk' => $to['disk'], 'conversions_disk' => $to['conversions_disk'],
                     'custom_properties' => $to['custom_properties']])->saveQuietly();
             }
         });
+    }
+
+    /** @param array<string,mixed> $proof */
+    private function verifyReceiptFilesUnderLock(Media $media, FilesystemAdapter $local, array $proof): void
+    {
+        $keys = $this->localKeys($media, $local);
+
+        if (count($keys) !== count($proof) || array_diff($keys, array_keys($proof)) !== []) {
+            throw new RuntimeException('The local file set changed before rebind.');
+        }
+
+        foreach ($keys as $key) {
+            $record = $proof[$key];
+
+            if (! is_array($record) || ! $this->isDirectLocalFile($local, $key)) {
+                throw new RuntimeException('The local file path changed before rebind.');
+            }
+
+            $this->verifySourceStat($local->path($key), $record);
+        }
     }
 }
