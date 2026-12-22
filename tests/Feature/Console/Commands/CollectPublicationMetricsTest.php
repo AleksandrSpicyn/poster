@@ -48,8 +48,8 @@ test('объединяет собственный ролик и импорт п�
             'status' => ['privacyStatus' => 'public'],
         ]]]),
         '*/youtube/v3/videos*' => Http::response(['items' => [
-            ['id' => 'abcdefghijk', 'snippet' => ['channelId' => 'UC-studio'], 'statistics' => ['viewCount' => '77', 'likeCount' => '0']],
-            ['id' => 'other012345', 'snippet' => ['channelId' => 'another'], 'statistics' => ['viewCount' => '50']],
+            ['id' => 'abcdefghijk', 'snippet' => ['channelId' => 'UC-studio'], 'status' => ['uploadStatus' => 'processed'], 'statistics' => ['viewCount' => '77', 'likeCount' => '0']],
+            ['id' => 'other012345', 'snippet' => ['channelId' => 'another'], 'status' => ['uploadStatus' => 'processed'], 'statistics' => ['viewCount' => '50']],
         ]])]);
 
     consoleCommand('publications:metrics')->assertSuccessful();
@@ -277,8 +277,8 @@ test('восстанавливает список загрузок после с
                 ['snippet' => ['videoOwnerChannelId' => 'studio', 'resourceId' => ['videoId' => 'secret12345']], 'status' => ['privacyStatus' => 'private']],
             ]]),
         '*/youtube/v3/videos*' => Http::response(['items' => [
-            ['id' => 'abcdefghijk', 'snippet' => ['channelId' => 'studio'], 'statistics' => ['viewCount' => '77']],
-            ['id' => 'second12345', 'snippet' => ['channelId' => 'studio'], 'statistics' => ['viewCount' => '125']],
+            ['id' => 'abcdefghijk', 'snippet' => ['channelId' => 'studio'], 'status' => ['uploadStatus' => 'processed'], 'statistics' => ['viewCount' => '77']],
+            ['id' => 'second12345', 'snippet' => ['channelId' => 'studio'], 'status' => ['uploadStatus' => 'processed'], 'statistics' => ['viewCount' => '125']],
         ]]),
     ]);
 
@@ -292,4 +292,30 @@ test('восстанавливает список загрузок после с
     assertDatabaseCount('publication_observations', 2);
     assertDatabaseHas('channel_metric_syncs', ['channel_id' => $channel->id, 'status' => 'collected']);
     Http::assertSent(fn(Request $request): bool => ($request['id'] ?? null) === 'abcdefghijk,second12345');
+});
+
+test('не записывает нулевые просмотры незавершённой загрузки YouTube', function (): void {
+    $channel = Channel::factory()
+        ->for(Project::factory())
+        ->create([
+            'type' => ChannelType::YOUTUBE,
+            'credentials' => ['channel_id' => 'studio', 'access_token' => 'fake', 'created' => now()->timestamp, 'expires_in' => 3600],
+        ]);
+    Http::preventStrayRequests();
+    Http::fake([
+        '*/youtube/v3/channels*' => Http::response(['items' => [['id' => 'studio', 'contentDetails' => ['relatedPlaylists' => ['uploads' => 'uploads']]]]]),
+        '*/youtube/v3/playlistItems*' => Http::response(['items' => [[
+            'snippet' => ['videoOwnerChannelId' => 'studio', 'resourceId' => ['videoId' => 'abcdefghijk']],
+            'status' => ['privacyStatus' => 'public'],
+        ]]]),
+        '*/youtube/v3/videos*' => Http::response(['items' => [[
+            'id' => 'abcdefghijk', 'snippet' => ['channelId' => 'studio'], 'status' => ['uploadStatus' => 'uploaded'], 'statistics' => ['viewCount' => '0'],
+        ]]]),
+    ]);
+
+    consoleCommand('publications:metrics')->assertSuccessful();
+
+    assertDatabaseCount('publication_observations', 0);
+    assertDatabaseHas('channel_metric_syncs', ['channel_id' => $channel->id, 'status' => 'partial']);
+    Http::assertSent(fn(Request $request): bool => is_string($fields = $request['fields'] ?? null) && str_contains($fields, 'status/uploadStatus'));
 });

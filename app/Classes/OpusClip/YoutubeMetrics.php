@@ -19,15 +19,16 @@ final readonly class YoutubeMetrics
     {
         foreach (array_chunk($references, 50) as $ids) {
             $response = $http->get(config()->string('services.youtube.api_url') . '/videos', [
-                'part' => 'snippet,statistics',
+                'part' => 'snippet,status,statistics',
                 'id' => implode(',', $ids),
-                'fields' => 'items(id,snippet/channelId,statistics(viewCount,likeCount,commentCount))',
+                'fields' => 'items(id,snippet/channelId,status/uploadStatus,statistics(viewCount,likeCount,commentCount))',
             ])->throw();
 
             foreach ($response->collect('items') as $item) {
                 $id = data_get($item, 'id');
 
-                if (! is_string($id) || ! in_array($id, $ids, true) || data_get($item, 'snippet.channelId') !== $account) {
+                if (! is_string($id) || ! in_array($id, $ids, true) || data_get($item, 'snippet.channelId') !== $account
+                    || data_get($item, 'status.uploadStatus') !== 'processed') {
                     continue;
                 }
 
