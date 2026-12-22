@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tasks\Episodes;
 
+use App\Enums\EpisodeValidity;
 use App\Enums\RevisionStatus;
 use App\Models\EpisodeRevision;
 use App\Models\User;
@@ -41,7 +42,10 @@ class ApproveEpisodeScript
             $episode = $this->episodes->findLockedOrFail($episode->id);
             $revision = $this->episodeRevisions->findLockedOrFail($revision->id);
 
-            if ($revision->status === RevisionStatus::APPROVED) {
+            $approved = $revision->status === RevisionStatus::APPROVED;
+            $needsReview = $episode->validity === EpisodeValidity::REQUIRES_REVIEW && $episode->accepted_assembly_id === null;
+
+            if ($approved && ! $needsReview) {
                 return $revision;
             }
 
@@ -49,10 +53,30 @@ class ApproveEpisodeScript
                 throw ValidationException::withMessages(['predecessor' => 'Accept the preceding episode and reimport this screenplay to pin its continuity.']);
             }
 
-            if ($revision->status !== RevisionStatus::DRAFT || $episode->current_revision_id !== $revision->id
+            if ((! $approved && $revision->status !== RevisionStatus::DRAFT) || $episode->current_revision_id !== $revision->id
                 || $series->archived_at !== null || $revision->base_continuity_version !== $series->continuity_version
                 || data_get($revision->context_snapshot, 'specification_version') !== $series->specification_version) {
                 throw ValidationException::withMessages(['script' => 'Only the current draft with an up-to-date story context can be approved.']);
+            }
+
+            if ($needsReview) {
+                $previous = $episode->predecessor_episode_id === null
+                    ? null
+                    : $this->episodes->forSeries($series->id, $episode->predecessor_episode_id);
+
+                if ($previous?->validity !== EpisodeValidity::CURRENT || $previous->accepted_assembly_id === null
+                    || $previous->accepted_assembly_id !== $revision->source_assembly_id) {
+                    throw ValidationException::withMessages(['predecessor' => 'Reimport the screenplay with the current accepted preceding episode.']);
+                }
+
+                $this->episodes->update($episode, [
+                    'validity' => EpisodeValidity::CURRENT,
+                    'lock_version' => $episode->lock_version + 1,
+                ]);
+            }
+
+            if ($approved) {
+                return $revision;
             }
 
             $episode->setRelation('series', $series);
