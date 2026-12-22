@@ -11,6 +11,7 @@ enum MetricCollectionStatus: string
     use EnumTrait;
 
     case COLLECTED = 'collected';
+    case PARTIAL = 'partial';
     case NO_DATA = 'no_data';
     case NO_PERMISSION = 'no_permission';
     case UNSUPPORTED = 'unsupported';
@@ -21,6 +22,7 @@ enum MetricCollectionStatus: string
     {
         return match ($this) {
             self::COLLECTED => 'Данные получены',
+            self::PARTIAL => 'Получены не все данные',
             self::NO_DATA => 'Нет доступных наблюдений',
             self::NO_PERMISSION => 'Требуется подключение с правами чтения',
             self::UNSUPPORTED => 'Сбор пока недоступен для площадки',

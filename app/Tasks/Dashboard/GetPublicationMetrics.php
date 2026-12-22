@@ -78,6 +78,8 @@ final readonly class GetPublicationMetrics
                         $postUrl,
                         $publication->url,
                         ...array_column($row->clip_publications ?? [], 'url'),
+                        $row instanceof PublicationObservation && $row->post_id === null && $row->opus_clip_id === null
+                            ? VideoReference::channelUrl($platform, $row->media_id) : null,
                     ]);
                 }
 

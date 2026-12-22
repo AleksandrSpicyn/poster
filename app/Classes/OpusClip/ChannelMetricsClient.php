@@ -26,12 +26,8 @@ final readonly class ChannelMetricsClient
             return;
         }
 
+        $account = $this->account($channel);
         $credentials = $channel->credentials ?? [];
-        $account = $channel->type === ChannelType::INSTAGRAM ? ($credentials['account_name'] ?? $credentials['username'] ?? null) : ($credentials['channel_id'] ?? null);
-
-        if (! $channel->is_active || ! is_string($account) || $account === '' || ($channel->external_account !== null && $account !== $channel->external_account)) {
-            throw new RuntimeException('Connect the assigned account in Poster.');
-        }
 
         if ($channel->type === ChannelType::TIKTOK) {
             foreach ($this->tiktok->videos($channel, $references) as $video) {
@@ -88,5 +84,17 @@ final readonly class ChannelMetricsClient
         $insights = $channel->external_account !== null || ! is_array($scopes) || in_array('instagram_business_manage_insights', $scopes, true);
 
         yield from $this->instagram->read(Http::withToken($token), Payload::string($credentials['channel_id'] ?? null, 'channel_id'), $references, $insights, $channel->external_account === null);
+    }
+
+    public function account(Channel $channel): string
+    {
+        $credentials = $channel->credentials ?? [];
+        $account = $channel->type === ChannelType::INSTAGRAM ? ($credentials['account_name'] ?? $credentials['username'] ?? null) : ($credentials['channel_id'] ?? null);
+
+        if (! $channel->is_active || ! is_string($account) || $account === '' || ($channel->external_account !== null && $account !== $channel->external_account)) {
+            throw new RuntimeException('Connect the assigned account in Poster.');
+        }
+
+        return $account;
     }
 }

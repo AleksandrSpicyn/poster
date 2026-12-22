@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Actions\Dashboard;
 
 use App\Classes\OpusClip\ChannelMetricsClient;
+use App\Classes\OpusClip\ChannelVideoCatalog;
 use App\Classes\OpusClip\VideoReference;
 use App\Data\MetricOriginData;
 use App\Data\MetricTargetData;
@@ -18,11 +19,13 @@ use App\Models\User;
 use App\Repositories\PostRepository;
 use App\Repositories\PublicationObservationRepository;
 use Generator;
-use Illuminate\Support\LazyCollection;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
+use RuntimeException;
 
 final readonly class CollectPublicationMetricsAction
 {
-    public function __construct(private PostRepository $posts, private ChannelMetricsClient $client, private PublicationObservationRepository $observations) {}
+    public function __construct(private PostRepository $posts, private ChannelVideoCatalog $catalog, private ChannelMetricsClient $client, private PublicationObservationRepository $observations) {}
 
     public function run(User $owner, Channel $channel): int
     {
@@ -46,34 +49,59 @@ final readonly class CollectPublicationMetricsAction
             return 0;
         }
 
+        $this->client->account($channel);
+        $targets = [];
+
+        foreach ($this->targets($owner, $channel, $account) as $target) {
+            $existing = $targets[$target->mediaId] ?? null;
+            $targets[$target->mediaId] = new MetricTargetData(
+                $target->mediaId,
+                $existing->title ?? $target->title,
+                [...($existing->origins ?? []), ...$target->origins],
+            );
+        }
+
+        $missing = [];
+        $failure = null;
+
+        try {
+            foreach ($this->catalog->videos($channel, $account) as $video) {
+                $targets[$video->mediaId] ??= $video;
+                $missing[$video->mediaId] = true;
+            }
+        } catch (ConnectionException|RequestException|RuntimeException $exception) {
+            $failure = $exception;
+        }
+
         $count = 0;
 
-        foreach (LazyCollection::make(fn(): Generator => $this->targets($owner, $channel, $account))->chunk(100) as $page) {
-            $targets = [];
-
-            foreach ($page as $target) {
-                $existing = $targets[$target->mediaId] ?? null;
-                $targets[$target->mediaId] = new MetricTargetData(
-                    $target->mediaId,
-                    $existing->title ?? $target->title,
-                    [...($existing->origins ?? []), ...$target->origins],
-                );
-            }
-
+        foreach (array_chunk($targets, 100, true) as $batch) {
             $observed = [];
 
             try {
-                foreach ($this->client->read($channel, array_map(strval(...), array_keys($targets))) as $id => $metrics) {
-                    if (isset($targets[$id])) {
+                foreach ($this->client->read($channel, array_map(strval(...), array_keys($batch))) as $id => $metrics) {
+                    if (isset($batch[$id])) {
                         $observed[$id] = $metrics;
+
+                        if (isset($metrics['views'])) {
+                            unset($missing[$id]);
+                        }
                     }
                 }
             } finally {
-                $count += $this->observations->record($channel, $targets, $account, $observed);
+                $count += $this->observations->record($channel, $batch, $account, $observed);
             }
         }
 
-        $this->observations->mark($channel, $count > 0 ? MetricCollectionStatus::COLLECTED : MetricCollectionStatus::NO_DATA);
+        if ($failure !== null) {
+            throw $failure;
+        }
+
+        $this->observations->mark($channel, match (true) {
+            $missing !== [] => MetricCollectionStatus::PARTIAL,
+            $count > 0 => MetricCollectionStatus::COLLECTED,
+            default => MetricCollectionStatus::NO_DATA,
+        });
 
         if ($count > 0) {
             WorkspaceUpdated::dispatch($owner->id, 'PublicationObservation', $channel->id, (int) now()->format('Uu'));

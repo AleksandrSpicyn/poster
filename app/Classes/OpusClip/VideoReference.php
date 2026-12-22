@@ -22,6 +22,18 @@ final class VideoReference
         return null;
     }
 
+    public static function channelUrl(ChannelType $type, string $id): ?string
+    {
+        $encoded = rawurlencode($id);
+
+        return self::publicUrl($type, $id, [match ($type) {
+            ChannelType::FACEBOOK => "https://www.facebook.com/reel/$encoded/",
+            ChannelType::INSTAGRAM => "https://www.instagram.com/reel/$encoded/",
+            ChannelType::YOUTUBE => "https://www.youtube.com/watch?v=$encoded",
+            default => null,
+        }]);
+    }
+
     public static function fromUrl(ChannelType $type, string $url): ?string
     {
         $host = strtolower((string) parse_url($url, PHP_URL_HOST));

@@ -149,7 +149,7 @@ final readonly class PublicationObservationRepository
                 $previous = $existing->get($key);
                 $postId = $previous?->post_id;
                 $clipId = $previous?->opus_clip_id;
-                $linked = false;
+                $linked = $target->origins === [];
 
                 foreach ($target->origins as $origin) {
                     if (! $owned->has($origin->projectId)) {
@@ -194,7 +194,7 @@ final readonly class PublicationObservationRepository
                         'title' => mb_substr($target->title, 0, 255),
                         'post_id' => $postId,
                         'opus_clip_id' => $clipId,
-                        'metrics' => $values,
+                        'metrics' => $values + ($previous->metrics ?? []),
                     ]);
 
                     if ($snapshot->isDirty()) {
@@ -207,7 +207,7 @@ final readonly class PublicationObservationRepository
                 }
             }
 
-            if ($links !== []) {
+            if ($identities !== []) {
                 DB::table('publication_metric_identities')->upsert($identities, ['owner_id', 'publication_key'], ['publication_key']);
                 DB::table('publication_metric_origins')->upsert($links, [
                     'owner_id',
