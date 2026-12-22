@@ -15,5 +15,7 @@ class RequestShotData extends Data
         #[Max(100)] public ?string $request_key = null,
         public bool $new_take = false,
         #[Min(1)] public ?int $animatic_id = null,
+        #[Min(1), Max(2147483647)] public ?int $max_usd_cents = null,
+        public bool $launch_video = false,
     ) {}
 }

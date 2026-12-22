@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useFormApi } from '@/lib/api/useFormApi';
-import VideoApprovalDialog from './VideoApprovalDialog.vue';
+import { shotRequest, usd } from '@/lib/api/shotQuality';
 import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,24 +10,89 @@ import type { SharedData } from '@/types';
 import { useForm, usePage } from '@inertiajs/vue3';
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogTrigger } from '@/components/ui/dialog';
 import { keepShotLocation } from '@/lib/shotTakes';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute } from '@/composables/useRoute';
 
 const props = defineProps<{ take: ShotTake; params: EpisodeRouteParams & { revision: number; scene: number; shot: number } }>();
+const emit = defineEmits<{ replacement: [url?: string] }>();
 const route = useRoute();
 const reviewOpen = ref(false);
-const approvedFrame = computed(() => props.take.operations.find((op) => op.stage === 'video')?.approved_frame_media_id);
+
 const submitForm = useFormApi();
-const page = usePage<SharedData & EpisodeWorkspaceProps>();
+const page = usePage<SharedData & EpisodeWorkspaceProps & { looplingLimits: Record<string, { label: string }> }>();
 const frame = computed(() => props.take.operations.find((op) => op.status === 'frame_review' && !op.cancel_requested_at));
 const references = computed(() => page.props.series.assets?.filter((asset) => asset.format === 'image' && asset.size < 5 * 1024 * 1024) ?? []);
-const approval = useForm({ asset_id: null as number | null });
+interface LaunchQuote {
+    input_hash: string;
+    frame_sha256: string;
+    payload_hash: string;
+    estimate: { estimated_cents: number } | null;
+    warnings_hash: string | null;
+    payload: { model: string; duration: number; resolution: string };
+    warnings: { missing_dialogue_delivery_lines?: number[]; newer_character_revisions?: unknown[] };
+}
+const approval = useForm({
+    asset_id: null as number | null,
+    approval: null as
+        | null
+        | (Pick<LaunchQuote, 'input_hash' | 'frame_sha256' | 'payload_hash'> & {
+              asset_id: number | null;
+              max_usd_cents: number;
+              acknowledged_warnings_hash: string | null;
+          }),
+});
+const quote = ref<LaunchQuote>();
+const previewError = ref('');
+const reload = ref(0);
+watch(
+    [() => frame.value?.id, () => approval.asset_id, reload],
+    async ([operationId, asset], _, cleanup) => {
+        emit('replacement', references.value.find((item) => item.id === asset)?.url);
+        quote.value = undefined;
+        previewError.value = '';
+        approval.clearErrors();
+        if (!operationId || !frame.value?.loopling_video) return;
+        const controller = new AbortController();
+        cleanup(() => controller.abort());
+        try {
+            const result = await shotRequest<LaunchQuote>(
+                route('shots.submit-approval.preview', {
+                    ...props.params,
+                    prompt: props.take.id,
+                    operation: operationId,
+                    ...(asset === null ? {} : { _query: { asset_id: asset } }),
+                }),
+                undefined,
+                controller.signal,
+            );
+            if (controller.signal.aborted) return;
+            if (!result.estimate) previewError.value = 'Не удалось рассчитать стоимость видео.';
+            else quote.value = result;
+        } catch (error) {
+            if (!controller.signal.aborted) previewError.value = (error as Error).message;
+        }
+    },
+    { immediate: true },
+);
 function approveFrame() {
-    if (frame.value && !frame.value.budget_approval)
-        submitForm(approval, ['shots.frame.approve', { ...props.params, prompt: props.take.id, operation: frame.value.id }], {
-            preserveScroll: true,
-            onBeforeUpdate: keepShotLocation(props.params.shot),
-        });
+    const operation = frame.value;
+    const preview = quote.value;
+    if (!operation || approval.processing || (operation.loopling_video && !preview?.estimate)) return;
+    approval.approval = preview?.estimate
+        ? {
+              input_hash: preview.input_hash,
+              frame_sha256: preview.frame_sha256,
+              payload_hash: preview.payload_hash,
+              max_usd_cents: preview.estimate.estimated_cents,
+              acknowledged_warnings_hash: preview.warnings_hash,
+              asset_id: approval.asset_id,
+          }
+        : null;
+    submitForm(approval, ['shots.frame.approve', { ...props.params, prompt: props.take.id, operation: operation.id }], {
+        preserveScroll: true,
+        preserveState: 'errors',
+        onBeforeUpdate: keepShotLocation(props.params.shot),
+    });
 }
 const resolveForm = useForm({ external_id: '', note: '' });
 const retryForm = useForm({});
@@ -70,34 +135,48 @@ function abandon() {
 
 <template>
     <div>
-        <p v-if="take.operations.some((op) => op.approval_used)" role="status">Разрешение уже использовано.</p>
-        <a v-if="approvedFrame" class="underline" :href="route('episodes.media.preview', [approvedFrame])">Открыть утверждённый первый кадр</a>
-        <form v-if="frame" class="grid justify-items-start gap-2" @submit.prevent="approveFrame">
-            <details v-if="references.length" class="text-sm">
-                <summary>Заменить первый кадр</summary>
+        <div v-if="frame" class="grid min-w-0 gap-3">
+            <div v-if="previewError" class="grid gap-2" role="alert">
+                {{ previewError }}<Button variant="outline" @click="reload++">Обновить стоимость</Button>
+            </div>
+            <p v-else-if="frame.loopling_video && !quote" role="status">Рассчитываем стоимость…</p>
+            <template v-else>
+                <p v-if="quote?.warnings.missing_dialogue_delivery_lines?.length">
+                    Подача не указана для реплик №{{ quote.warnings.missing_dialogue_delivery_lines.join(', ') }}.
+                </p>
+                <p v-if="quote?.warnings.newer_character_revisions?.length">Есть обновлённые версии персонажей.</p>
+                <div class="take-launch">
+                    <div v-if="quote?.estimate">
+                        <strong>{{ page.props.looplingLimits[quote.payload.model]?.label || quote.payload.model }}</strong>
+                        <p class="text-muted-foreground text-sm">
+                            {{ quote.payload.duration }} с · {{ quote.payload.resolution }} · до {{ usd(quote.estimate.estimated_cents) }}
+                        </p>
+                    </div>
+                    <Button type="button" :disabled="approval.processing" @click="approveFrame">{{
+                        approval.processing ? 'Запускаем…' : 'Запустить генерацию'
+                    }}</Button>
+                </div>
+            </template>
+            <div v-if="approval.hasErrors" role="alert">
+                <InputError :message="Object.values(approval.errors).join(' ')" />
+                <Button v-if="frame.loopling_video" variant="outline" @click="reload++">Обновить параметры</Button>
+            </div>
+            <details v-if="references.length" class="min-w-0 border-t text-sm">
+                <summary>{{ approval.asset_id ? 'Выбран другой первый кадр' : 'Настройки генерации' }}</summary>
                 <label class="mt-2 grid gap-2"
                     >Первый кадр для видео
-                    <select v-model="approval.asset_id" class="w-full rounded border p-2">
+                    <select v-model="approval.asset_id" :disabled="approval.processing" class="w-full rounded border p-2">
                         <option :value="null">Подготовленный кадр дубля</option>
                         <option v-for="asset in references" :key="asset.id" :value="asset.id">
                             {{ asset.label }}
                         </option>
                     </select></label
                 >
-                <img
-                    v-if="approval.asset_id"
-                    :src="page.props.series.assets?.find((a) => a.id === approval.asset_id)?.url"
-                    alt="Выбранная замена"
-                    class="max-h-48 object-contain"
-                />
             </details>
-            <VideoApprovalDialog :params="{ ...params, prompt: take.id, operation: frame.id }" :asset-id="approval.asset_id" />
-            <Button v-if="!frame.budget_approval" type="submit" variant="outline" :disabled="approval.processing">Утвердить и запустить видео</Button
-            ><InputError :message="Object.values(approval.errors).join(' ')" />
-        </form>
-        <div v-if="unresolved || canRetry || retrying || failedDownload" class="space-y-3">
+        </div>
+        <div v-if="unresolved || canRetry || retrying || failedDownload" class="min-w-0 space-y-3">
             <Dialog v-if="unknown" v-model:open="reviewOpen"
-                ><DialogTrigger as-child><Button>Проверить задачу у провайдера</Button></DialogTrigger
+                ><DialogTrigger as-child><Button>Проверить задачу</Button></DialogTrigger
                 ><DialogContent>
                     <DialogTitle>Проверка задачи у провайдера</DialogTitle>
                     <DialogDescription>

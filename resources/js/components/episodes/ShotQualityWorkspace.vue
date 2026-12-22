@@ -7,9 +7,10 @@ import { useRoute } from '@/composables/useRoute';
 import { shotRequest, usd, type ShotWorkspace } from '@/lib/api/shotQuality';
 import type { SharedData } from '@/types';
 import type { EpisodeWorkspaceProps, ShotSummary, ShotTake } from '@/types/episodes';
+import VideoApprovalDialog from './VideoApprovalDialog.vue';
 import ShotRequestJson from './ShotRequestJson.vue';
 import ShotTakeAssessment from './ShotTakeAssessment.vue';
-import VideoApprovalDialog from './VideoApprovalDialog.vue';
+
 const props = defineProps<{
     shot: ShotSummary;
     take?: ShotTake;
@@ -78,7 +79,8 @@ const sound = computed(() => [
     ...(props.shot.dialogue ?? []).map((line) => line.text),
 ]);
 const frame = computed(() => images.value.find((i) => i.id === frameId.value) ?? images.value[0]);
-const awaiting = computed(() => props.take?.operations.find((op) => op.status === 'frame_review' && !op.cancel_requested_at));
+
+const awaiting = computed(() => props.take?.operations.find((op) => op.status === 'frame_review' && op.loopling_video && !op.cancel_requested_at));
 async function save() {
     if (saving.value) return;
     saving.value = true;
@@ -105,17 +107,19 @@ async function save() {
 }
 </script>
 <template>
-    <div class="grid min-w-0 gap-4">
-        <h2>{{ heading }}</h2>
-        <nav class="flex flex-wrap gap-2" aria-label="Разделы плана">
-            <Button
+    <div class="shot-workspace grid min-w-0 gap-4 wrap-anywhere">
+        <h2 class="text-xl font-semibold">{{ heading }}</h2>
+        <nav class="flex flex-wrap gap-x-5 border-b" aria-label="Разделы плана">
+            <button
                 v-for="(label, key) in tabs"
                 :key="key"
-                :variant="tab === key ? 'default' : 'outline'"
+                type="button"
+                class="text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-foreground border-b-2 border-transparent py-2 text-sm font-medium"
                 :aria-current="tab === key ? 'page' : undefined"
                 @click="tab = key"
-                >{{ label }}</Button
             >
+                {{ label }}
+            </button>
         </nav>
         <p v-if="loadError" role="alert">{{ loadError }} <Button variant="outline" @click="reload++">Повторить</Button></p>
         <div v-if="tab === 'spec'" class="quality-grid">
@@ -198,16 +202,16 @@ async function save() {
                 <p v-if="data?.missing_dialogue_delivery_lines?.length">
                     Добавьте подачу для реплик №{{ data.missing_dialogue_delivery_lines.join(', ') }}.
                 </p>
-                <VideoApprovalDialog
-                    v-if="awaiting && take && !archived"
-                    :params="{ ...params, prompt: take.id, operation: awaiting.id }"
-                    :asset-id="null"
-                />
+                <details v-if="awaiting && take && !archived">
+                    <summary>Внешний запуск через MCP</summary>
+                    <VideoApprovalDialog :params="{ ...params, prompt: take.id, operation: awaiting.id }" :asset-id="null" />
+                </details>
             </aside>
         </div>
-        <div v-if="tab === 'takes'" class="grid min-w-0 gap-4">
-            <div class="quality-grid">
-                <slot /><ShotTakeAssessment
+        <div v-if="tab === 'takes'" class="takes-layout">
+            <section class="studio-panel grid min-w-0 grid-cols-1 gap-4 wrap-anywhere">
+                <slot />
+                <ShotTakeAssessment
                     v-if="take?.generated && !archived"
                     :key="take.id"
                     :params="{ ...params, prompt: take.id }"
@@ -215,7 +219,9 @@ async function save() {
                     :assessment="data?.reviews[take.id]"
                     @saved="reload++"
                 />
-            </div>
+                <slot name="launch" />
+                <slot name="technical" />
+            </section>
             <slot name="history" />
         </div>
         <section v-if="tab === 'lab'" class="studio-panel min-w-0 space-y-4">
@@ -285,6 +291,55 @@ async function save() {
     </div>
 </template>
 <style scoped>
+.shot-workspace {
+    container-type: inline-size;
+}
+.takes-layout {
+    display: grid;
+    gap: 1rem;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr);
+}
+.takes-layout :deep(.grid) {
+    min-width: 0;
+}
+.takes-layout :deep(.grid > *) {
+    min-width: 0;
+}
+.takes-layout :deep(.take-launch) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: center;
+    justify-content: space-between;
+}
+.takes-layout :deep([data-slot='button']),
+.shot-workspace nav :deep(button) {
+    height: auto;
+    white-space: normal;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.takes-layout :deep(summary) {
+    cursor: pointer;
+    padding-block: 0.75rem;
+    color: var(--muted-foreground);
+    font-size: 0.875rem;
+}
+.takes-layout :deep(summary:hover) {
+    color: var(--foreground);
+}
+@container (min-width: 46rem) {
+    .takes-layout {
+        grid-template-columns: minmax(0, 1fr) minmax(14rem, 30%);
+    }
+}
+@container (max-width: 32rem) {
+    .takes-layout :deep(.take-launch > button) {
+        width: 100%;
+    }
+}
+
 .quality-grid {
     display: grid;
     gap: 1rem;

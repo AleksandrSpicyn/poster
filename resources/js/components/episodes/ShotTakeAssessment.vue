@@ -11,13 +11,13 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ saved: [] }>();
 const route = useRoute();
-const decision = ref('accepted'),
+const decision = ref<'partial' | 'rejected'>('partial'),
     evidence = ref(''),
     kind = ref('motion'),
     start = ref(0),
     end = ref(props.duration),
     usableStart = ref(0),
-    usableEnd = ref(props.duration),
+    usableEnd = ref(props.duration / 1000),
     certainty = ref(1);
 const kinds = {
     identity: 'Внешность',
@@ -37,11 +37,11 @@ const busy = ref(false),
     requestId = ref(''),
     lastBody = ref('');
 const inspection = ref<TakeInspection>();
-const inspectRange = ref(false);
+const reviewDetails = ref<HTMLDetailsElement>();
 const rangeStart = ref(0);
 const rangeEnd = ref(props.duration);
 const videoDuration = ref<number>();
-watch([inspectRange, rangeStart, rangeEnd], () => {
+watch([rangeStart, rangeEnd], () => {
     inspection.value = undefined;
 });
 const orderLabels = {
@@ -50,17 +50,17 @@ const orderLabels = {
     insufficient_evidence: 'По выбранным кадрам порядок действий определить не удалось.',
 };
 const version = computed(() => Math.max(localVersion.value ?? 0, props.assessment?.version ?? 0));
-async function save() {
-    if (busy.value) return;
-    const partial = decision.value === 'partial';
+async function save(choice: 'accepted' | 'partial' | 'rejected') {
+    if (busy.value || !props.assessment) return;
+    const partial = choice === 'partial';
     const body = {
         expected_version: version.value,
-        decision: decision.value,
+        decision: choice,
         defects:
-            decision.value === 'accepted'
+            choice === 'accepted'
                 ? []
                 : [{ start_ms: start.value, end_ms: end.value, kind: kind.value, evidence: evidence.value, confidence: certainty.value }],
-        usable_intervals: partial ? [{ start_ms: usableStart.value, end_ms: usableEnd.value }] : [],
+        usable_intervals: partial ? [{ start_ms: Math.round(usableStart.value * 1000), end_ms: Math.round(usableEnd.value * 1000) }] : [],
     };
     if (lastBody.value !== JSON.stringify(body)) {
         lastBody.value = JSON.stringify(body);
@@ -72,6 +72,7 @@ async function save() {
     try {
         const result = await shotRequest<{ version: number }>(route('shots.reviews.store', props.params), { ...body, request_id: requestId.value });
         localVersion.value = result.version;
+        if (reviewDetails.value) reviewDetails.value.open = false;
         message.value = 'Оценка сохранена.';
         emit('saved');
     } catch (e) {
@@ -96,13 +97,13 @@ async function exportClip(index: number) {
         busy.value = false;
     }
 }
-async function inspect() {
+async function inspect(interval: boolean) {
     if (busy.value) return;
     busy.value = true;
     message.value = '';
     inspection.value = undefined;
     try {
-        const body = inspectRange.value ? { inspection_window: { start_ms: rangeStart.value, end_ms: rangeEnd.value } } : {};
+        const body = interval ? { inspection_window: { start_ms: rangeStart.value, end_ms: rangeEnd.value } } : {};
         inspection.value = await shotRequest<TakeInspection>(route('shots.inspection', props.params), body);
         videoDuration.value = inspection.value.duration_ms;
     } catch (e) {
@@ -113,54 +114,76 @@ async function inspect() {
 }
 </script>
 <template>
-    <section class="studio-panel min-w-0 space-y-4">
-        <h2>Оценка дубля</h2>
-        <p v-if="assessment?.decision">Решение владельца · {{ decisions[assessment.decision] }}</p>
-        <p v-for="d in assessment?.observations?.defects" :key="d.start_ms + '-' + d.evidence">
-            {{ d.start_ms }}–{{ d.end_ms }} мс · {{ d.evidence }}
-        </p>
-        <form class="grid gap-3" @submit.prevent="save">
-            <label
-                >Решение<select v-model="decision" class="w-full rounded-lg border">
-                    <option value="accepted">Принять полностью</option>
-                    <option value="partial">Частично принять</option>
-                    <option value="rejected">Отклонить</option>
-                </select></label
+    <section aria-label="Оценка дубля" class="grid min-w-0 gap-3 text-sm wrap-anywhere">
+        <p v-if="assessment?.decision" class="font-medium">{{ decisions[assessment.decision] }}</p>
+        <div class="flex flex-wrap gap-2">
+            <Button
+                type="button"
+                class="max-sm:w-full"
+                variant="outline"
+                :disabled="busy || !assessment || assessment.decision === 'accepted'"
+                @click="save('accepted')"
+                >Принять дубль</Button
             >
-            <template v-if="decision !== 'accepted'"
-                ><label
-                    >Дефект<select v-model="kind" class="w-full rounded-lg border">
+            <Button type="button" class="max-sm:w-full" variant="outline" :disabled="busy" @click="inspect(false)">Проверить дубль</Button>
+        </div>
+        <details ref="reviewDetails" class="min-w-0 border-t">
+            <summary class="text-muted-foreground min-h-11 cursor-pointer py-3">Выбрать фрагмент или отклонить</summary>
+            <p v-for="d in assessment?.observations?.defects" :key="d.start_ms + '-' + d.evidence" class="mb-3">
+                {{ d.start_ms }}–{{ d.end_ms }} мс · {{ d.evidence }}
+            </p>
+            <form class="grid min-w-0 gap-3" @submit.prevent="save(decision)">
+                <label class="grid min-w-0 gap-1"
+                    >Решение<select v-model="decision" class="w-full rounded-lg border">
+                        <option value="partial">Использовать фрагмент</option>
+                        <option value="rejected">Отклонить</option>
+                    </select></label
+                >
+                <div v-if="decision === 'partial'" class="grid grid-cols-2 gap-3">
+                    <label class="min-w-0">От, с<Input v-model.number="usableStart" type="number" min="0" step="0.001" required /></label>
+                    <label class="min-w-0"
+                        >До, с<Input
+                            v-model.number="usableEnd"
+                            type="number"
+                            :min="(Math.round(usableStart * 1000) + 1) / 1000"
+                            step="0.001"
+                            required
+                    /></label>
+                </div>
+                <label class="grid min-w-0 gap-1"
+                    >Причина<select v-model="kind" class="w-full rounded-lg border">
                         <option v-for="(label, key) in kinds" :key="key" :value="key">{{ label }}</option>
                     </select></label
-                ><label>Что видно или слышно<Input v-model="evidence" required maxlength="1000" /></label>
-                <div class="grid grid-cols-2 gap-2">
-                    <label>Начало дефекта, мс<Input v-model.number="start" type="number" min="0" required /></label
-                    ><label>Конец дефекта, мс<Input v-model.number="end" type="number" :min="start + 1" required /></label>
-                </div>
-                <label>Уверенность<Input v-model.number="certainty" type="number" min="0" max="1" step="0.01" required /></label
-            ></template>
-            <div v-if="decision === 'partial'" class="grid grid-cols-2 gap-2">
-                <label>Годен с, мс<Input v-model.number="usableStart" type="number" min="0" required /></label
-                ><label>Годен до, мс<Input v-model.number="usableEnd" type="number" :min="usableStart + 1" required /></label>
-            </div>
-            <Button type="submit" :disabled="busy || !assessment">Сохранить оценку</Button>
-        </form>
+                >
+                <label class="min-w-0">Что видно или слышно<Input v-model="evidence" required maxlength="1000" /></label>
+                <details class="min-w-0">
+                    <summary class="text-muted-foreground min-h-11 cursor-pointer py-3">Время дефекта и уверенность</summary>
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <label class="min-w-0">Начало дефекта, мс<Input v-model.number="start" type="number" min="0" required /></label>
+                        <label class="min-w-0">Конец дефекта, мс<Input v-model.number="end" type="number" :min="Number(start) + 1" required /></label>
+                        <label class="min-w-0"
+                            >Уверенность<Input v-model.number="certainty" type="number" min="0" max="1" step="0.01" required
+                        /></label>
+                    </div>
+                </details>
+                <Button type="submit" variant="outline" :disabled="busy || !assessment">Сохранить оценку</Button>
+            </form>
+        </details>
         <Button
             v-for="(span, index) in assessment?.observations?.usable_intervals"
             :key="index"
+            type="button"
+            class="h-auto max-w-full whitespace-normal"
             variant="outline"
             :disabled="busy"
             @click="exportClip(index)"
             >Сохранить фрагмент {{ span.start_ms }}–{{ span.end_ms }} мс</Button
         >
         <a v-if="fragment" class="block underline" :href="fragment">Открыть сохранённый фрагмент</a>
-        <form class="grid gap-3" @submit.prevent="inspect">
-            <label class="flex min-h-11 items-center gap-2">
-                <input v-model="inspectRange" type="checkbox" class="m-0 size-4 shrink-0" :disabled="busy" />
-                <span>Проверить интервал</span>
-            </label>
-            <template v-if="inspectRange">
-                <label
+        <details class="min-w-0 border-t">
+            <summary class="text-muted-foreground min-h-11 cursor-pointer py-3">Проверить интервал</summary>
+            <form class="grid grid-cols-2 gap-3" @submit.prevent="inspect(true)">
+                <label class="min-w-0"
                     >Начало, мс<Input
                         v-model.number="rangeStart"
                         type="number"
@@ -170,7 +193,7 @@ async function inspect() {
                         :disabled="busy"
                         required
                 /></label>
-                <label
+                <label class="min-w-0"
                     >Конец, мс<Input
                         v-model.number="rangeEnd"
                         type="number"
@@ -180,10 +203,10 @@ async function inspect() {
                         :disabled="busy"
                         required
                 /></label>
-            </template>
-            <Button class="justify-self-start" type="submit" variant="outline" :disabled="busy">Проверить дубль</Button>
-        </form>
-        <div aria-live="polite" class="space-y-2 wrap-anywhere">
+                <Button class="col-span-2 h-auto whitespace-normal" type="submit" variant="outline" :disabled="busy">Проверить интервал</Button>
+            </form>
+        </details>
+        <div aria-live="polite" class="space-y-2 wrap-anywhere empty:hidden">
             <template v-if="inspection">
                 <p v-if="!inspection.findings.length && !inspection.action_order">Инспектор не отметил дефектов на выбранных кадрах.</p>
                 <ul v-if="inspection.findings.length">
@@ -231,6 +254,6 @@ async function inspect() {
                 </p>
             </template>
         </div>
-        <p role="status" aria-live="polite">{{ message }}</p>
+        <p role="status" class="empty:hidden">{{ busy ? 'Обработка…' : message }}</p>
     </section>
 </template>

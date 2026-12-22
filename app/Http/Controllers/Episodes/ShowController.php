@@ -78,7 +78,7 @@ class ShowController
             'looplingLimits' => collect(array_keys(LooplingQuote::RATES))->mapWithKeys(static function (string $model) use ($generators): array {
                 $caps = $generators->seriesCapabilities(VideoModel::from($model));
 
-                return [$model => ['default_resolution' => $caps->defaultResolution, 'max_reference_video_seconds' => $caps->maxReferenceVideoSeconds]];
+                return [$model => ['label' => VideoModel::from($model)->label(), 'default_resolution' => $caps->defaultResolution, 'max_reference_video_seconds' => $caps->maxReferenceVideoSeconds]];
             })->all(),
             'looplingRates' => LooplingQuote::RATES,
             'requestKey' => (string) Str::uuid(),

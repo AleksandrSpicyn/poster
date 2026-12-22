@@ -17,7 +17,7 @@ use Inertia\Testing\AssertableInertia;
 use function Pest\Laravel\actingAs;
 use function Tests\Support\episodeHttpFixture;
 
-test('выбранный кадр из кабинета проходит общую политику бюджета', function (bool $enabled, int $budget, bool $allowed): void {
+test('выбранный кадр из кабинета проходит общую политику бюджета', function (bool $enabled, int $budget, bool $allowed, ?string $scenario = null): void {
     Storage::fake('local');
     Bus::fake();
     $ctx = episodeHttpFixture();
@@ -53,18 +53,54 @@ test('выбранный кадр из кабинета проходит общ�
     actingAs($ctx['user'])
         ->get(route('episodes.show', ['series' => $series, 'episode' => $ctx['episode']]))
         ->assertInertia(fn(AssertableInertia $page) => $page
+            ->where('episode.current_revision.scenes.0.shots.0.takes.0.operations.0.loopling_video', true)
             ->where('episode.current_revision.scenes.0.shots.0.takes.0.operations.0.budget_approval', ! $enabled));
-    $response = actingAs($ctx['user'])->postJson($url, ['asset_id' => $asset->id]);
+    $payload = ['asset_id' => $asset->id];
+    $error = 'approval';
+
+    if ($scenario !== null) {
+        /** @var array{input_hash:string,payload_hash:string,frame_sha256:string,estimate:array{estimated_cents:int},warnings_hash:?string} $preview */
+        $preview = actingAs($ctx['user'])
+            ->getJson(route('shots.submit-approval.preview', [...$ctx['params'], 'prompt' => $take, 'operation' => $operation, 'asset_id' => $asset->id]))
+            ->assertOk()
+            ->json();
+        $payload['approval'] = [
+            'asset_id' => $scenario === 'asset' ? null : $asset->id,
+            'input_hash' => $preview['input_hash'],
+            'payload_hash' => $scenario === 'snapshot' ? str_repeat('a', 64) : $preview['payload_hash'],
+            'frame_sha256' => $preview['frame_sha256'],
+            'max_usd_cents' => $scenario === 'budget' ? 1 : $preview['estimate']['estimated_cents'],
+            'acknowledged_warnings_hash' => $preview['warnings_hash'],
+        ];
+        $error = in_array($scenario, ['budget', 'snapshot'], true) ? $scenario : 'approval';
+    }
+
+    if ($scenario === 'paused') {
+        $series->update(['cycle_paused_at' => now()]);
+    }
+
+    $response = actingAs($ctx['user'])->postJson($url, $payload);
 
     if ($allowed) {
         $response->assertRedirect();
-        actingAs($ctx['user'])->postJson($url, ['asset_id' => $asset->id])->assertRedirect();
+        actingAs($ctx['user'])
+            ->postJson($url, $payload)
+            ->assertRedirect();
+
+        if (isset($payload['approval'])) {
+            $payload['approval']['max_usd_cents']++;
+            actingAs($ctx['user'])
+                ->postJson($url, $payload)
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('approval');
+        }
         expect($operation->refresh()->status)->toBe(GenerationOperationStatus::PLANNED)
             ->and(data_get($operation->result_snapshot, 'approved_frame_id'))->toBe($asset->id)
-            ->and(data_get($operation->result_snapshot, 'submit_approval.development'))->toBeTrue();
+            ->and(data_get($operation->result_snapshot, 'submit_approval.development', false))->toBe($enabled)
+            ->and(data_get($operation->result_snapshot, 'submit_approval.consumed_at'))->toBeInt();
         Bus::assertDispatchedTimes(SubmitShotGenerationJob::class, 1);
     } else {
-        $response->assertUnprocessable()->assertJsonValidationErrors('approval');
+        $response->assertUnprocessable()->assertJsonValidationErrors($error);
         expect($operation->refresh()->status)->toBe(GenerationOperationStatus::FRAME_REVIEW)
             ->and(data_get($operation->result_snapshot, 'submit_approval'))->toBeNull();
         Bus::assertNothingDispatched();
@@ -75,4 +111,13 @@ test('выбранный кадр из кабинета проходит общ�
     'заранее разрешён' => [true, 100, true],
     'бюджет исчерпан' => [true, 1, false],
     'режим отключён' => [false, 100, false],
+    'одно нажатие владельца' => [false, 100, true, 'launch'],
+    'одно нажатие в разработке' => [true, 100, true, 'launch'],
+    'исчерпан общий лимит' => [true, 1, false, 'launch'],
+    'изменён запрос' => [false, 100, false, 'snapshot'],
+    'изменён запрос в разработке' => [true, 100, false, 'snapshot'],
+    'откат при остановке сериала' => [false, 100, false, 'paused'],
+    'заменён кадр' => [false, 100, false, 'asset'],
+    'цена выше показанной' => [false, 100, false, 'budget'],
+    'цена выше показанной в разработке' => [true, 100, false, 'budget'],
 ]);

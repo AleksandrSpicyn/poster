@@ -13,7 +13,7 @@ export function takeStatus(take?: ShotTake) {
     if (ops.some((op) => op.retrying_download)) return 'Загрузка ролика';
     if (ops.some((op) => op.can_retry_download || (op.stage === 'download' && op.status === 'failed'))) return 'Ошибка загрузки';
     if (activeTake(take) && ops.some((op) => op.cancel_requested_at)) return 'Запрошена остановка';
-    if (ops.some((op) => op.status === 'frame_review')) return 'Согласование первого кадра';
+    if (ops.some((op) => op.status === 'frame_review')) return 'Готов первый кадр';
     return (
         ops.find((op) => ['running', 'submitting', 'submitted', 'failed'].includes(op.status))?.status_label ??
         ops.at(-1)?.status_label ??
@@ -26,7 +26,7 @@ export function keepShotLocation(shotId: number) {
     return (page: { url: string }) => {
         const incoming = new URL(page.url, location.href);
         if (incoming.pathname === location.pathname && location.hash.startsWith('#shots')) {
-            page.url = incoming.pathname + incoming.search + '#shots/' + shotId;
+            page.url = incoming.pathname + incoming.search + '#shots/' + shotId + '/review';
         }
     };
 }

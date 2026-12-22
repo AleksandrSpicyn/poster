@@ -21,7 +21,8 @@ class GenerationOperationResource extends JsonResource
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
     {
-        $requiresBudgetApproval = $this->stage === GenerationOperationStage::VIDEO && data_get($this->request_snapshot, 'video.provider') === VideoProvider::LOOPLING->value;
+        $looplingVideo = $this->stage === GenerationOperationStage::VIDEO && data_get($this->request_snapshot, 'video.provider') === VideoProvider::LOOPLING->value;
+        $requiresBudgetApproval = $looplingVideo;
         $series = $request->route('series');
         $owner = $request->user();
 
@@ -42,6 +43,7 @@ class GenerationOperationResource extends JsonResource
             'retrying_download' => $this->stage === GenerationOperationStage::DOWNLOAD
                 && in_array($this->status, [GenerationOperationStatus::PLANNED, GenerationOperationStatus::RUNNING], true)
                 && isset($this->result_snapshot['retry_requested_at']),
+            'loopling_video' => $looplingVideo,
             'budget_approval' => $requiresBudgetApproval,
             'approval_used' => data_get($this->result_snapshot, 'submit_approval.consumed_at') !== null,
             'approved_frame_media_id' => isset($this->result_snapshot['frame_approved_at']) ? ($this->result_snapshot['approved_frame_id'] ?? $this->result_snapshot['image_media_id'] ?? null) : null,

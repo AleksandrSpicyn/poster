@@ -256,3 +256,28 @@ test('ручной запуск одного плана учитывает ра�
     'исчерпанный бюджет' => [true, 1, false],
     'другой сериал' => [false, 1000, false],
 ]);
+
+test('новый дубль не превышает показанную стоимость видео', function (?int $limit, bool $allowed): void {
+    Storage::fake('local');
+    $context = episodeHttpFixture(specification: ['video_model' => 'seedance-2.5-flash', 'video_resolution' => '480p']);
+    $context['shot']->update(['duration_ms' => 7000, 'camera' => ['direction' => ['review_frame' => true]]]);
+    serialReferenceMedia($context['revision']->characterRevisions()->firstOrFail());
+    Bus::fake();
+
+    $response = actingAs($context['user'])
+        ->postJson(route('shots.generate', $context['params']), ['request_key' => 'quoted-take', 'launch_video' => true, 'max_usd_cents' => $limit]);
+
+    if ($allowed) {
+        $response->assertRedirect();
+        $take = $context['shot']->prompts()->sole();
+        expect(data_get($take->input_snapshot, 'direction.review_frame'))->toBeFalse()
+            ->and(data_get($context['shot']->refresh()->camera, 'direction.review_frame'))->toBeTrue();
+        Bus::assertDispatched(SubmitShotGenerationJob::class);
+    } else {
+        $response->assertUnprocessable()
+            ->assertJsonValidationErrors('max_usd_cents');
+        Bus::assertNothingDispatched();
+    }
+    expect($context['shot']->prompts()->count())->toBe($allowed ? 1 : 0);
+    Http::assertNothingSent();
+})->with([[null, false], [39, false], [40, true], [41, true]]);

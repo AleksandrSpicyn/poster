@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="ru">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+        http-equiv="Content-Security-Policy"
+        content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'"
+    />
+    <title>Дубли · Poster</title>
+    <style>
+        :root {
+            color-scheme: dark;
+            --bg: #17191a;
+            --panel: #202324;
+            --text: #f6f4ed;
+            --sub: #b1b8b4;
+            --line: #3b403e;
+            --accent: #d3ed90;
+            --ink: #20241c;
+        }
+        * {
+            box-sizing: border-box;
+            min-width: 0;
+        }
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--text);
+            font:
+                16px/1.5 system-ui,
+                sans-serif;
+            overflow-wrap: anywhere;
+        }
+        main,
+        header > div {
+            width: min(1050px, 92%);
+            margin: auto;
+        }
+        header {
+            border-bottom: 1px solid var(--line);
+        }
+        header > div,
+        .row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        header > div {
+            padding: 14px 0;
+        }
+        header strong {
+            font-size: 21px;
+        }
+        main {
+            padding: 28px 0;
+        }
+        h1 {
+            font-size: clamp(24px, 4vw, 32px);
+            margin: 4px 0 20px;
+        }
+        h2 {
+            font-size: 20px;
+            margin: 0;
+        }
+        p {
+            margin: 0;
+        }
+        small,
+        summary,
+        label,
+        .muted,
+        nav {
+            color: var(--sub);
+            font-size: 14px;
+        }
+        nav {
+            display: flex;
+            gap: 8px 22px;
+            flex-wrap: wrap;
+            margin-bottom: 18px;
+            border-bottom: 1px solid var(--line);
+        }
+        nav span {
+            padding: 8px 0;
+        }
+        nav strong {
+            padding: 8px 0;
+            border-bottom: 2px solid var(--accent);
+            color: var(--accent);
+        }
+        .layout {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(255px, 30%);
+            gap: 18px;
+            align-items: start;
+        }
+        article,
+        aside {
+            border-radius: 14px;
+            background: var(--panel);
+            border: 1px solid var(--line);
+            padding: 20px;
+            display: grid;
+            gap: 16px;
+        }
+        .stage {
+            background: #101213;
+            border-radius: 10px;
+            display: grid;
+            place-items: center;
+            overflow: hidden;
+        }
+        .stage img,
+        video {
+            width: 100%;
+            height: clamp(250px, 47vh, 480px);
+            object-fit: contain;
+            display: block;
+        }
+        button,
+        input,
+        select {
+            font: inherit;
+            color: inherit;
+            min-height: 44px;
+            max-width: 100%;
+            border: 1px solid #737b76;
+            border-radius: 10px;
+            background: transparent;
+            padding: 8px 14px;
+        }
+        button,
+        summary {
+            cursor: pointer;
+        }
+        button:hover,
+        summary:hover {
+            color: var(--accent);
+        }
+        button:focus-visible,
+        summary:focus-visible,
+        input:focus-visible,
+        select:focus-visible,
+        a:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 3px;
+        }
+        .primary,
+        .primary:hover {
+            background: var(--accent);
+            color: var(--ink);
+            border-color: transparent;
+            font-weight: 650;
+        }
+        label {
+            display: grid;
+            gap: 6px;
+        }
+        input,
+        select {
+            width: 100%;
+            min-height: 48px;
+            font-size: 16px;
+            color: var(--text);
+            background: var(--bg);
+        }
+        select {
+            appearance: none;
+            padding-right: 40px;
+            background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+            background-position:
+                right 20px center,
+                right 14px center;
+            background-size: 6px 6px;
+            background-repeat: no-repeat;
+        }
+        details {
+            border-top: 1px solid var(--line);
+            padding-top: 6px;
+        }
+        summary {
+            padding: 10px 0;
+        }
+        .stack {
+            display: grid;
+            gap: 12px;
+        }
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        aside button {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            text-align: left;
+            border: 1px solid transparent;
+            padding: 10px;
+            width: 100%;
+        }
+        aside button[aria-pressed='true'] {
+            background: #2c3327;
+            border-color: #64774e;
+        }
+        aside img {
+            width: 42px;
+            height: 60px;
+            object-fit: cover;
+            border-radius: 5px;
+        }
+        aside small {
+            display: block;
+        }
+        aside .stack {
+            gap: 4px;
+        }
+        .ok {
+            color: var(--accent);
+        }
+        pre {
+            white-space: pre-wrap;
+            font-size: 13px;
+        }
+        footer {
+            margin-top: 34px;
+            display: flex;
+            gap: 10px 18px;
+            flex-wrap: wrap;
+        }
+        a {
+            color: var(--sub);
+            font-size: 14px;
+        }
+        [hidden] {
+            display: none;
+        }
+        @media (max-width: 780px) {
+            .layout {
+                grid-template-columns: 1fr;
+            }
+            article,
+            aside {
+                padding: 14px;
+            }
+            .actions button,
+            .row .primary {
+                flex: 1 1 100%;
+            }
+            nav {
+                gap: 0 16px;
+            }
+            main {
+                padding-top: 18px;
+            }
+            .stage img,
+            video {
+                height: clamp(240px, 42vh, 375px);
+            }
+        }
+    </style>
+    <header>
+        <div><strong>Poster</strong><small>Макет · тестовые данные</small></div>
+    </header>
+    <main>
+        <small>За рулём / Эпизод 1</small>
+        <h1>План 1 · Перед стартом</h1>
+        <nav aria-label="Разделы плана">
+            <span>Постановка</span><span>Кадры и материалы</span><span>Проверка запроса</span><strong>Дубли</strong><span>Сравнение моделей</span>
+        </nav>
+        <div class="layout">
+            <article>
+                <div class="row">
+                    <h2 id="title"></h2>
+                    <small id="state" role="status"></small>
+                </div>
+                <div class="stage" id="stage">
+                    <img id="still" src="poster-shot-prototype-frame.webp" alt="Первый кадр" /><video
+                        id="clip"
+                        src="../../tests/Fixtures/shot.mp4"
+                        controls
+                        preload="metadata"
+                        aria-label="Тестовый дубль"
+                    ></video>
+                </div>
+                <p id="notice" role="status"></p>
+                <div id="review" class="stack">
+                    <div class="actions"><button id="accept">Принять дубль</button><button id="inspect">Проверить дубль</button></div>
+                    <details>
+                        <summary>Выбрать фрагмент или отклонить</summary>
+                        <div class="stack">
+                            <label
+                                >Решение<select id="decision">
+                                    <option>Использовать фрагмент</option>
+                                    <option>Отклонить</option>
+                                </select></label
+                            >
+                            <div id="span" class="row">
+                                <label>От, с<input type="number" value="0" min="0" step=".1" /></label
+                                ><label>До, с<input type="number" value="0.8" min="0" step=".1" /></label>
+                            </div>
+                            <label>Причина<input placeholder="Что видно или слышно" /></label><button id="save">Сохранить оценку</button>
+                        </div>
+                    </details>
+                </div>
+                <div id="launch" class="stack">
+                    <div class="row">
+                        <div>
+                            <strong id="model">Loopling Flash</strong>
+                            <p class="muted">10 с · 1080p · до 0,57 $</p>
+                        </div>
+                        <button class="primary" id="start">Запустить генерацию</button>
+                    </div>
+                    <details>
+                        <summary>Настройки генерации</summary>
+                        <div class="stack">
+                            <label
+                                >Первый кадр<select id="source">
+                                    <option>Из сценария</option>
+                                    <option>Стартовая решётка · общий план с трибуны · финальная версия для вертикального видео</option>
+                                </select></label
+                            >
+                            <label
+                                >Аниматик<select>
+                                    <option>Без аниматика</option>
+                                </select></label
+                            >
+                        </div>
+                    </details>
+                </div>
+                <button id="retry" hidden>Повторить загрузку</button>
+                <details id="technical">
+                    <summary>Технические подробности</summary>
+                    <p class="muted">Запрос видео · тестовый пример</p>
+                    <pre id="json"></pre>
+                </details>
+            </article>
+            <aside>
+                <h2>История дублей</h2>
+                <p class="muted" id="emptyHistory">Здесь появятся готовые дубли.</p>
+                <div class="stack" id="history"></div>
+            </aside>
+        </div>
+        <footer aria-label="Примеры для проверки макета">
+            <small>Примеры макета</small><a href="#empty">Первый запуск</a><a href="#frame">Готов кадр</a><a href="#ready">Готово видео</a
+            ><a href="#long">Длинные данные</a><a href="#failed">Ошибка загрузки</a><a href="#unknown">Неизвестный результат</a>
+        </footer>
+    </main>
+    <script>
+        const el = (id) => document.getElementById(id);
+        const labels = {
+            empty: '',
+            frame: 'Готов первый кадр',
+            running: 'В работе',
+            ready: 'Готов',
+            long: 'Готов',
+            failed: 'Ошибка загрузки',
+            unknown: 'Статус уточняется',
+        };
+        let timer, current, selected, historyRows;
+        function show(mode, number) {
+            current = mode;
+            selected = number;
+            const ready = mode === 'ready' || mode === 'long';
+            el('clip').pause();
+            document.querySelectorAll('details').forEach((item) => (item.open = false));
+            el('title').textContent = mode === 'empty' ? 'Первый дубль' : 'Дубль ' + number;
+            el('state').textContent = labels[mode];
+            el('still').hidden = ready;
+            el('clip').hidden = !ready;
+            el('stage').hidden = mode === 'empty';
+            el('review').hidden = !ready;
+            el('launch').hidden =
+                !['frame', 'empty', 'ready', 'long'].includes(mode) ||
+                historyRows.includes('running') ||
+                historyRows.includes('unknown') ||
+                (historyRows.includes('frame') && mode !== 'frame');
+            el('retry').hidden = mode !== 'failed';
+            el('start').textContent = ready ? 'Запустить новый дубль' : 'Запустить генерацию';
+            el('notice').textContent =
+                {
+                    failed: 'Видео готово. Загрузите его повторно без новой генерации.',
+                    unknown: 'Провайдер мог принять запрос. Проверьте его статус перед новым запуском.',
+                    running: 'Создаём видео. Можно перейти к другим дублям.',
+                    long: 'В отражении расходится движение губ. ' + 'ДлинноеНазваниеФайла'.repeat(9),
+                }[mode] || '';
+            el('notice').hidden = !el('notice').textContent;
+            el('model').textContent = mode === 'long' ? 'Loopling / ' + 'ExtendedModelName'.repeat(6) : 'Loopling Flash';
+            el('json').textContent = JSON.stringify(
+                {
+                    model: 'flash',
+                    duration: 10,
+                    resolution: '1080p',
+                    aspect_ratio: '9:16',
+                    prompt: 'The driver looks up as the lights change.',
+                    images: ['poster-shot-prototype-frame.webp'],
+                },
+                null,
+                2,
+            );
+            el('emptyHistory').hidden = historyRows.length > 0;
+            el('history').replaceChildren();
+            historyRows.forEach((status, index) => {
+                const id = historyRows.length - index;
+                const button = document.createElement('button');
+                button.setAttribute('aria-pressed', String(id === selected));
+                button.innerHTML =
+                    '<img src="poster-shot-prototype-frame.webp" alt=""><span>Дубль ' + id + '<small>' + labels[status] + '</small></span>';
+                button.onclick = () => {
+                    show(status, id);
+                    el('title').tabIndex = -1;
+                    el('title').focus();
+                };
+                el('history').append(button);
+            });
+        }
+        function reset() {
+            clearTimeout(timer);
+            const key = location.hash.slice(1);
+            const mode = Object.hasOwn(labels, key) ? key : 'frame';
+            historyRows = mode === 'empty' ? [] : [mode, 'ready', 'ready'];
+            show(mode, historyRows.length);
+        }
+        el('start').onclick = () => {
+            if (el('launch').hidden) return;
+            if (current === 'frame') historyRows[0] = 'running';
+            else historyRows.unshift('running');
+            show('running', historyRows.length);
+            timer = setTimeout(() => {
+                historyRows[0] = 'ready';
+                show(selected === historyRows.length ? 'ready' : current, selected);
+            }, 3500);
+        };
+        el('retry').onclick = () => {
+            historyRows[0] = 'ready';
+            show('ready', historyRows.length);
+        };
+        el('decision').onchange = (event) => (el('span').hidden = event.target.selectedIndex === 1);
+        el('accept').onclick = () => (el('state').textContent = 'Принят');
+        el('save').onclick = () => (el('state').textContent = el('decision').selectedIndex ? 'Отклонён' : 'Выбран фрагмент');
+        el('inspect').onclick = () => {
+            el('notice').hidden = false;
+            el('notice').textContent = 'На 0,3 с заметен скачок движения руки.';
+        };
+        window.addEventListener('hashchange', reset);
+        reset();
+    </script>
+</html>

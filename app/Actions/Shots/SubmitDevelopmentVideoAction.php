@@ -39,13 +39,13 @@ final readonly class SubmitDevelopmentVideoAction
             && $project === $this->projectId && $series === $this->seriesId && $owner === $this->ownerId;
     }
 
-    public function run(Shot $shot, int $project, int $series, int $operationId, ?int $assetId = null): GenerationOperation
+    public function run(Shot $shot, int $project, int $series, int $operationId, ?int $assetId = null, ?IssueVideoApprovalData $approval = null): GenerationOperation
     {
-        if (! $this->allows($project, $series, $this->ownerId) || $this->operations->forShotProject($operationId, $shot->id, $project) === null) {
+        if (($approval !== null && $approval->asset_id !== $assetId) || ! $this->allows($project, $series, $this->ownerId) || $this->operations->forShotProject($operationId, $shot->id, $project) === null) {
             throw ValidationException::withMessages(['approval' => 'development_approval_unavailable']);
         }
 
-        return DB::transaction(function () use ($shot, $project, $series, $operationId, $assetId): GenerationOperation {
+        return DB::transaction(function () use ($shot, $project, $series, $operationId, $assetId, $approval): GenerationOperation {
             $context = $this->operations->lockClaimContext($operationId, false);
             $operation = $context->operation;
             $snapshot = $operation->request_snapshot;
@@ -79,7 +79,7 @@ final readonly class SubmitDevelopmentVideoAction
                 throw ValidationException::withMessages(['approval' => 'development_budget_exceeded']);
             }
 
-            $grant = $this->issue->run($context->series, $context->prompt, $operation, $this->users->findOrFail($this->ownerId), new IssueVideoApprovalData(
+            $grant = $this->issue->run($context->series, $context->prompt, $operation, $this->users->findOrFail($this->ownerId), $approval ?? new IssueVideoApprovalData(
                 $preview['input_hash'],
                 $preview['frame_sha256'],
                 $preview['payload_hash'],

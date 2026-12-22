@@ -35,6 +35,8 @@ class GenerateController extends EpisodeController
      * @bodyParam source_prompt_id integer Выбранный предыдущий готовый дубль. Example: 1
      * @bodyParam request_key string Ключ дедупликации до 100 символов. Example: shot-request-1
      * @bodyParam animatic_id integer ID необязательного MP4 из материалов сериала для Loopling Flash. Example: 12
+     * @bodyParam launch_video boolean Запустить видео сразу после подготовки первого кадра. Example: true
+     * @bodyParam max_usd_cents integer Максимальная стоимость видео в центах США. Example: 57
      * @bodyParam new_take boolean Создать новый дубль отдельным намерением. Example: false
      * @response 302
      * @response 401 {"message":"Unauthenticated."}
@@ -44,7 +46,7 @@ class GenerateController extends EpisodeController
      */
     public function __invoke(Series $series, Episode $episode, EpisodeRevision $revision, Scene $scene, Shot $shot, RequestShotData $data, #[CurrentUser] User $user, RequestShotGenerationAction $action): RedirectResponse
     {
-        $action->run($shot, $user, $data->source_prompt_id, $data->request_key, $data->new_take, $data->animatic_id);
+        $action->run($shot, $user, $data->source_prompt_id, $data->request_key, $data->new_take, $data->animatic_id, $data->max_usd_cents, $data->launch_video);
 
         return $this->redirectToEpisode($series, $episode)->withFragment('shots');
     }

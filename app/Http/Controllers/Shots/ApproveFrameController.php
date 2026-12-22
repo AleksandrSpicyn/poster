@@ -31,7 +31,7 @@ class ApproveFrameController extends EpisodeController
      */
     public function __invoke(Series $series, Episode $episode, EpisodeRevision $revision, Scene $scene, Shot $shot, Prompt $prompt, GenerationOperation $operation, ApproveOpeningFrameData $data, #[CurrentUser] User $owner, ApproveOpeningFrameAction $action): RedirectResponse
     {
-        $action->run($series, $shot, $prompt, $operation, $owner, $data->asset_id);
+        $action->run($series, $shot, $prompt, $operation, $owner, $data->asset_id, $data->approval);
 
         return $this->redirectToEpisode($series, $episode)->withFragment('shots');
     }

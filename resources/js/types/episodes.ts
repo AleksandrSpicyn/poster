@@ -10,6 +10,7 @@ interface EpisodeMedia {
 }
 interface GenerationOperation {
     stage_label: string;
+    loopling_video?: boolean;
     budget_approval?: boolean;
     approval_used?: boolean;
     approved_frame_media_id?: number | null;
