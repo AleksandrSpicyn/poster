@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { Link, usePage } from '@inertiajs/vue3';
 import { useRoute } from '@/composables/useRoute';
 import Heading from '@/components/Heading.vue';
@@ -8,22 +8,10 @@ import PublicationMetricsFilter from '@/components/PublicationMetricsFilter.vue'
 import PublicationPlatformBreakdown from '@/components/PublicationPlatformBreakdown.vue';
 import PublicationCounters from '@/components/PublicationCounters.vue';
 import PublicationOverviewChart from '@/components/PublicationOverviewChart.vue';
-import PublicationMetricChart from '@/components/PublicationMetricChart.vue';
+import ChannelObservationReport from '@/components/ChannelObservationReport.vue';
+import PublicationReport from '@/components/PublicationReport.vue';
 import { Button } from '@/components/ui/button';
-import {
-    rankedPublications,
-    platformShares,
-    publicationDays,
-    observationLabel,
-    spansMultipleDays,
-    amount,
-    counterNames,
-    dateLabel,
-    metricPeriods,
-    platformNames,
-    rangeLabel,
-    signed,
-} from '@/lib/analytics';
+import { rankedPublications, platformShares, amount, counterNames, metricPeriods, platformNames, rangeLabel, signed } from '@/lib/analytics';
 import type { AnalyticsFilters, Counter, MetricsReport, PublicationTimeline } from '@/types/analytics';
 
 const props = defineProps<{ report: MetricsReport; detail?: boolean }>();
@@ -42,7 +30,6 @@ const selected = computed(() => {
     const key = params.value.get('publication');
     return key ? props.report.publications.find((p) => p.key === key) : props.report.publications[0];
 });
-const selectedProject = computed(() => props.report.projects.find((p) => p.id === selected.value?.projectId) ?? project.value);
 const start = computed(() => Object.keys(props.report.daily)[0] ?? props.report.from);
 const interval = computed(() => rangeLabel(start.value, props.report.to));
 const period = computed(() => (filters.value.from ? undefined : metricPeriods.find((item) => item.days === filters.value.days)));
@@ -60,10 +47,6 @@ const scope = computed(() =>
     ]
         .filter(Boolean)
         .join(' / '),
-);
-const mainTitle = computed(() => (view.value === 'drill' ? 'Публикации по показателю' : props.detail ? 'Аналитика публикаций' : 'Обзор студии'));
-const subtitle = computed(() =>
-    view.value === 'overview' ? scope.value : view.value === 'filters' ? 'Фильтры' : view.value === 'drill' ? names[metric.value] : undefined,
 );
 function url(v: View, patch: Partial<AnalyticsFilters> = {}, item?: PublicationTimeline, detail = props.detail) {
     return route(detail ? 'dashboard.analytics' : 'dashboard', {
@@ -83,31 +66,26 @@ function entry(label: string, key: Counter) {
         href: url('drill', { metric: key }),
     };
 }
-function focusCounter(key: Counter) {
-    void nextTick(() => document.getElementById(`counter-${key}`)?.focus());
-}
 const dashboardCards = computed(() => Object.entries(names).map(([key, label]) => entry(label, key as Counter)));
-const selectedDays = computed(() => publicationDays(Object.keys(props.report.daily), selected.value));
-const observationSummary = computed(() =>
-    selectedDays.value
-        .map(({ date, value }) => dateLabel(date, { day: '2-digit', month: '2-digit' }) + ' — ' + (value === null ? 'пропуск' : amount(value)))
-        .join(' · '),
-);
-const snapshotSeries = computed(() => Object.fromEntries(selectedDays.value.map((d) => [d.date, d.value])));
-const tabs: { name: string; view: View }[] = [
-    { name: 'Обзор', view: 'overview' },
-    { name: 'Отчёт ролика', view: 'publication' },
-    { name: 'Данные графика', view: 'data' },
-    { name: 'Состояние сбора по каналам', view: 'coverage' },
-];
 </script>
 <template>
-    <div class="workspace-page analytics-screen" :data-view="view" :class="{ 'analytics-state': view !== 'overview' }">
+    <ChannelObservationReport v-if="detail && view === 'overview' && report.channelReport" :report="report" :observed="report.channelReport" />
+    <PublicationReport
+        v-else-if="view !== 'overview' && view !== 'filters'"
+        :view="view"
+        :report="report"
+        :selected="selected"
+        :publication-key="params.get('publication')"
+        :detail="detail"
+        :interval="interval"
+        :ranked="list"
+    />
+    <div v-else class="workspace-page analytics-screen" :data-view="view">
         <header class="analytics-header">
-            <Heading :title="mainTitle" :description="subtitle" />
-            <Button v-if="view === 'overview'" as-child
-                ><Link :href="url('filters')">{{ detail ? 'Изменить фильтры' : 'Выбрать период' }}</Link></Button
-            >
+            <Heading :title="detail ? 'Аналитика публикаций' : 'Обзор студии'" :description="view === 'overview' ? scope : undefined" />
+            <Button v-if="view === 'overview'" as-child>
+                <Link :href="url('filters')">{{ detail ? 'Изменить фильтры' : 'Выбрать период' }}</Link>
+            </Button>
         </header>
         <template v-if="view === 'overview'">
             <section class="counter-section" aria-labelledby="dashboard-counters-title">
@@ -138,134 +116,14 @@ const tabs: { name: string; view: View }[] = [
                 </Link>
             </section>
         </template>
-        <template v-else>
-            <nav v-if="['publication', 'data', 'coverage'].includes(view)" class="analytics-tabs" aria-label="Отчёт">
-                <Link
-                    v-for="tab in tabs"
-                    :key="tab.view"
-                    :aria-current="view === tab.view ? 'page' : undefined"
-                    :href="url(tab.view, {}, selected, true)"
-                    >{{ tab.name }}</Link
-                >
-            </nav>
-            <div class="analytics-columns" :class="{ 'tabbed-report': ['publication', 'data', 'coverage'].includes(view) }">
-                <PublicationMetricsFilter v-if="view === 'filters'" :report="report" :detail="detail" @select-project="filterProject = $event" />
-                <section v-else-if="view === 'drill'" class="studio-panel">
-                    <h2>{{ names[metric] }}</h2>
-                    <strong>{{ names[metric] }} · {{ amount(report.totals[metric]) }}</strong>
-                    <div class="analytics-tabs filter-chips">
-                        <span>{{ project?.name ?? 'Все проекты' }}</span><span v-if="filters.platform">{{ platformNames[filters.platform] }}</span
-                        ><span>{{ interval }}</span>
-                    </div>
-                    <Link v-for="p in list" :key="p.key" class="drill-row" :href="url('publication', {}, p, true)"
-                        ><strong>{{ p.title }}</strong
-                        ><small
-                            >{{ amount(p.latest[metric]) }}<template v-if="p.change != null"> · прирост {{ signed(p.change) }}</template></small
-                        ></Link
-                    >
-                    <p v-if="!list.length" class="secondary">За выбранный период нет наблюдений по этому показателю.</p>
-                    <div class="report-row">
-                        <span>Всего по выборке</span><span>{{ amount(report.totals[metric]) }} · Публикаций: {{ list.length }}</span>
-                    </div>
-                    <Link :href="url('overview') + '#counter-' + metric" class="report-link" @success="focusCounter(metric)"
-                        >Вернуться к счётчику</Link
-                    >
-                </section>
-                <section v-else-if="view === 'coverage'" class="studio-panel">
-                    <h2>Состояние сбора по каналам</h2>
-                    <div v-for="c in report.coverage" :key="c.id" class="coverage-row" :data-state="c.state">
-                        <Link :href="route('dashboard.analytics', { ...filters, channel: c.id })" class="font-bold hover:underline"
-                            >{{ c.name }} · {{ platformNames[c.platform] ?? c.platform }}</Link
-                        ><small
-                            >{{ c.status
-                            }}{{
-                                c.last_success_at
-                                    ? ' · ' +
-                                      dateLabel(c.last_success_at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) +
-                                      ' UTC'
-                                    : ''
-                            }}</small
-                        >
-                    </div>
-                    <p v-if="!report.coverage.length">В этой выборке нет каналов.</p>
-                    <div class="report-row">
-                        <span>Период отчёта</span><span>{{ interval }}</span>
-                    </div>
-                </section>
-                <section v-else class="studio-panel">
-                    <h2>{{ view === 'data' ? 'Данные графика' : (selected?.title ?? 'Отчёт ролика') }}</h2>
-                    <template v-if="selected">
-                        <div v-if="view === 'publication'" class="publication-link">
-                            <ProjectArtwork :name="selected.title" :cover="selectedProject?.cover" /><strong>{{
-                                [selected.title, selectedProject?.name].filter(Boolean).join(' · ')
-                            }}</strong>
-                        </div>
-                        <div v-if="view === 'publication'" class="report-row">
-                            <span>Источник</span
-                            ><span>{{ [platformNames[selected.platform], selected.channelName, 'Наблюдения API'].filter(Boolean).join(' · ') }}</span>
-                        </div>
-                        <strong>{{
-                            view === 'data'
-                                ? 'Наблюдения ' + { views: 'просмотров', likes: 'лайков', shares: 'репостов', comments: 'комментариев' }[metric]
-                                : names[metric] + ' на дату'
-                        }}</strong>
-                        <p class="secondary">{{ interval }} · UTC</p>
-                        <PublicationMetricChart snapshots :values="snapshotSeries" :label="names[metric] + ' по наблюдениям'" />
-                        <template v-if="view === 'data'"
-                            ><div
-                                v-for="day in selectedDays"
-                                :key="day.date"
-                                class="report-row"
-                                :class="{ 'coverage-row observation-gap': day.value === null }"
-                            >
-                                <span>{{ dateLabel(day.date) }}</span><span>{{ observationLabel(day) }}</span>
-                            </div></template
-                        >
-                        <template v-else
-                            ><div class="report-row">
-                                <span>Наблюдения</span><span>{{ observationSummary }}</span>
-                            </div>
-                            <div v-for="i in selected.intervals.filter(spansMultipleDays)" :key="i.to" class="report-row">
-                                <span>{{ rangeLabel(i.from, i.to) }}</span><span
-                                    >{{ signed(i.change) }} за интервал · разбивка по дням неизвестна</span
-                                >
-                            </div>
-                            <a v-if="selected.url" class="report-link" :href="selected.url" target="_blank" rel="noopener noreferrer"
-                                >Открыть публикацию на площадке ↗</a
-                            >
-                            <small v-if="selected.url" class="secondary"
-                                >{{ platformNames[selected.platform] }} · {{ selected.title }}</small
-                            ></template
-                        >
-                    </template>
-                    <p v-else>За выбранный период публикация недоступна.</p>
-                </section>
-                <aside class="studio-panel report-card">
-                    <template v-if="view === 'coverage'"
-                        ><h2>Период сбора</h2>
-                        <small>Проект</small>
-                        <p>{{ project?.name ?? 'Все проекты' }}</p>
-                        <small>Время</small>
-                        <p>UTC</p></template
-                    >
-                    <template v-else-if="view === 'filters' || view === 'drill'"
-                        ><ProjectArtwork v-if="project" :name="project.name" :cover="project.cover" />
-                        <h2>{{ project?.name ?? 'Все проекты' }}</h2>
-                        <small v-if="project">{{
-                            project.is_clipping ? 'Клиппинг' : project.content_mode === 'series' ? 'Сериал' : 'Короткие видео'
-                        }}</small></template
-                    >
-                    <template v-else-if="selected"
-                        ><ProjectArtwork :name="selected.title" :cover="selectedProject?.cover" />
-                        <h2>{{ selected.title }}</h2>
-                        <small>Проект</small>
-                        <p>{{ selectedProject?.name ?? '—' }}</p>
-                        <small>Источник отчёта</small>
-                        <p>{{ platformNames[selected.platform] }}</p></template
-                    >
-                </aside>
-            </div></template
-        >
+        <div v-else class="analytics-columns">
+            <PublicationMetricsFilter :report="report" :detail="detail" @select-project="filterProject = $event" />
+            <aside class="studio-panel report-card">
+                <ProjectArtwork v-if="project" :name="project.name" :cover="project.cover" />
+                <h2>{{ project?.name ?? 'Все проекты' }}</h2>
+                <small v-if="project">{{ project.is_clipping ? 'Клиппинг' : project.content_mode === 'series' ? 'Сериал' : 'Короткие видео' }}</small>
+            </aside>
+        </div>
     </div>
 </template>
 <style scoped>
@@ -287,9 +145,7 @@ const tabs: { name: string; view: View }[] = [
 }
 .secondary,
 .publication-link small,
-.report-card small,
-.drill-row small,
-.coverage-row small {
+.report-card small {
     display: block;
     color: var(--muted-foreground);
     font-size: 14px;
@@ -325,6 +181,7 @@ const tabs: { name: string; view: View }[] = [
     margin-bottom: 14px;
 }
 .publication-link {
+    overflow-wrap: anywhere;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -340,12 +197,10 @@ const tabs: { name: string; view: View }[] = [
     border-radius: 8px;
     flex: none;
 }
-.publication-link small,
-.filter-channel small,
-.drill-row small {
+.publication-link small {
     margin-top: 4px;
 }
-.analytics-state {
+.analytics-screen[data-view='filters'] {
     padding-top: 18px;
     gap: 20px;
 }
@@ -354,28 +209,6 @@ const tabs: { name: string; view: View }[] = [
     grid-template-columns: minmax(0, 2.23fr) minmax(0, 1fr);
     gap: 16px;
     align-items: start;
-}
-.analytics-state:has(.tabbed-report) {
-    padding-top: 15px;
-}
-.analytics-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-.analytics-tabs :is(a, span) {
-    padding: 10px 12px;
-    border-radius: 8px;
-    background: var(--muted);
-    font-size: 14px;
-}
-.analytics-tabs a[aria-current='page'] {
-    color: var(--ring);
-    background: color-mix(in srgb, var(--primary) 14%, var(--card));
-}
-.report-row > span:first-child {
-    font-size: 14px;
-    color: var(--muted-foreground);
 }
 .report-card {
     padding: 16px;
@@ -386,93 +219,12 @@ const tabs: { name: string; view: View }[] = [
 .report-card small {
     margin: 10px 0 0;
 }
-.filter-chips {
-    margin: 12px 0;
-}
-.drill-row,
-.report-row {
-    display: grid;
-    gap: 4px;
-    padding: 10px 0;
-    border-bottom: 1px solid var(--border);
-    overflow-wrap: anywhere;
-}
-.report-row {
-    grid-template-columns: minmax(0, 0.6fr) minmax(0, 1fr);
-    font-size: 14px;
-}
-
-.report-link {
-    display: inline-flex;
-    padding: 12px 0;
-    color: var(--ring);
-    font-weight: 700;
-}
-.coverage-row {
-    padding: 10px 12px;
-    margin-bottom: 8px;
-    border-inline-start: 3px solid var(--border);
-    border-radius: 6px;
-    background: var(--muted);
-}
-.observation-gap {
-    display: grid;
-    grid-template-columns: 1fr;
-    margin: 4px 0;
-    padding-inline-start: 38px;
-    position: relative;
-    border-inline-start-color: var(--warning);
-}
-.observation-gap::before {
-    content: '!';
-    position: absolute;
-    inset: 12px auto auto 11px;
-    border: 1px solid currentColor;
-    border-radius: 50%;
-    width: 16px;
-    height: 16px;
-    line-height: 14px;
-    text-align: center;
-    color: var(--warning);
-}
-.observation-gap span:first-child {
-    font-weight: 700;
-}
-.analytics-screen .observation-gap > span:first-child {
-    color: var(--warning);
-}
-@media (min-width: 768px) {
-    .analytics-screen[data-view='publication'] .report-row,
-    .analytics-screen[data-view='data'] .report-row:not(.observation-gap) {
-        min-height: 47px;
-    }
-
-    .analytics-screen[data-view='coverage'] .coverage-row {
-        min-height: 64px;
-    }
-}
 @media (min-width: 1920px) {
     .analytics-panels {
         grid-template-columns: minmax(0, 1.835fr) minmax(0, 1fr);
     }
 }
 
-.coverage-row[data-state='collected'] {
-    border-color: var(--primary);
-}
-.coverage-row[data-state='no_permission'] {
-    border-color: var(--destructive);
-}
-.coverage-row[data-state='temporary_error'],
-.coverage-row[data-state='rate_limited'] {
-    border-color: var(--warning);
-}
-@media (min-width: 1100px) {
-    .analytics-columns.tabbed-report {
-        grid-template-columns: minmax(0, 2.36fr) minmax(0, 1fr);
-        gap: 20px;
-    }
-}
 @media (min-width: 1920px) {
     .analytics-panels,
     .counter-section,
@@ -480,13 +232,6 @@ const tabs: { name: string; view: View }[] = [
     .analytics-columns {
         max-width: 1440px;
         width: 100%;
-    }
-}
-@media (min-width: 1920px) {
-    .analytics-columns.tabbed-report {
-        max-width: 1236px;
-        grid-template-columns: minmax(0, 2.43fr) minmax(0, 1fr);
-        gap: 22px;
     }
 }
 @media (min-width: 768px) and (max-width: 1099px) {
@@ -524,12 +269,6 @@ const tabs: { name: string; view: View }[] = [
     }
     .platforms-panel {
         padding: 16px;
-    }
-    .report-row {
-        grid-template-columns: 1fr;
-    }
-    .analytics-tabs :is(a, span) {
-        font-size: 13px;
     }
     .analytics-screen {
         gap: 18px;

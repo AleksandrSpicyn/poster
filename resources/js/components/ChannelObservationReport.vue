@@ -56,6 +56,8 @@ function changeChannel(event: Event) {
             days: filters.days,
             metric: filters.metric,
             channel: next.id,
+            ...(filters.platform === next.platform ? { platform: filters.platform } : {}),
+            exclude_channels: filters.exclude_channels.filter((id) => id !== next.id),
             ...(filters.project ? { project: filters.project } : {}),
             ...(filters.format ? { format: filters.format } : {}),
             ...(filters.from && filters.to ? { from: filters.from, to: filters.to } : {}),
@@ -77,7 +79,14 @@ function changeChannel(event: Event) {
     <div class="workspace-page channel-report">
         <Heading title="Аналитика публикаций" />
         <PublicationCounters
-            :items="Object.entries(counterNames).map(([key, label]) => ({ label, value: report.totals[key as keyof typeof counterNames] }))"
+            :items="
+                Object.entries(counterNames).map(([key, label]) => ({
+                    id: 'counter-' + key,
+                    label,
+                    value: report.totals[key as keyof typeof counterNames],
+                    href: route('dashboard.analytics', { ...report.filters, view: 'drill', metric: key }),
+                }))
+            "
         />
         <section class="studio-panel channel-panel">
             <h2>Наблюдения по каналу</h2>

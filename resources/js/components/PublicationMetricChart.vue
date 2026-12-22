@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { amount, dateLabel } from '@/lib/analytics';
+import { amount, dateLabel, measuredPoints } from '@/lib/analytics';
 import { computed } from 'vue';
 const props = defineProps<{ values: Record<string, number | null>; label: string; snapshots?: boolean; overview?: boolean }>();
 const chart = computed(() => {
@@ -32,19 +32,14 @@ const chart = computed(() => {
         x: first === last ? 50 : (100 * (Date.parse(date) - first)) / (last - first),
         y: value === null ? null : y(value),
     }));
-    const segments: { x: number; y: number; date: string; value: number | null }[][] = [];
-    let segment: (typeof segments)[number] = [];
-    for (const point of points) {
-        if (point.y === null) {
-            if (segment.length) segments.push(segment);
-            segment = [];
-        } else segment.push({ ...point, y: point.y });
-    }
-    if (segment.length) segments.push(segment);
+    const measured = measuredPoints(points);
+    const line = measured.map((p) => p.x + ',' + p.y).join(' ');
+    const baseline = y(0);
+    const area = measured.length ? [measured[0].x + ',' + baseline, line, measured[measured.length - 1].x + ',' + baseline].join(' ') : '';
     const labelCount = Math.min(points.length, points.length <= 7 ? 7 : 5);
     const labels = Array.from({ length: labelCount }, (_, i) => points[Math.round((i * (points.length - 1)) / Math.max(1, labelCount - 1))]);
-    const markers = props.overview ? segments.filter((part) => part.length === 1).map((part) => part[0]) : points.filter((p) => p.y !== null);
-    return { ticks, points, segments, markers, labels, baseline: y(0), empty: numbers.length === 0 };
+    const markers = props.overview && measured.length > 1 ? [] : measured;
+    return { ticks, points, line, area, markers, labels, empty: measured.length === 0 };
 });
 function shortNumber(v: number) {
     if (props.overview && Math.abs(v) >= 1000 && Math.abs(v) < 1000000) return amount(v / 1000) + 'к';
@@ -60,36 +55,16 @@ function shortNumber(v: number) {
                     <span>{{ snapshots && !overview ? Math.round(tick.value) : shortNumber(tick.value) }}</span>
                 </div>
                 <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                    <g v-for="(segment, index) in chart.segments" :key="index">
-                        <polygon
-                            v-if="overview || !snapshots"
-                            :points="
-                                [[segment[0].x, chart.baseline], ...segment.map((p) => [p.x, p.y]), [segment[segment.length - 1].x, chart.baseline]]
-                                    .map((point) => point.join(','))
-                                    .join(' ')
-                            "
-                            fill="var(--accent)"
-                        />
-                        <polyline
-                            :points="segment.map((p) => p.x + ',' + p.y).join(' ')"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-linejoin="round"
-                            :stroke-width="overview ? 3 : 2"
-                            vector-effect="non-scaling-stroke"
-                        />
-                    </g>
+                    <polygon v-if="overview || !snapshots" :points="chart.area" fill="var(--accent)" />
+                    <polyline
+                        :points="chart.line"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-linejoin="round"
+                        :stroke-width="overview ? 3 : 2"
+                        vector-effect="non-scaling-stroke"
+                    />
                 </svg>
-                <template v-if="snapshots && !overview">
-                    <span
-                        v-for="p in chart.points.filter((p) => p.y === null)"
-                        :key="p.date"
-                        class="chart-missing"
-                        :style="{ left: p.x + '%' }"
-                        :title="dateLabel(p.date) + ' · Нет наблюдения'"
-                        >—</span
-                    >
-                </template>
                 <span
                     v-for="p in chart.markers"
                     :key="p.date"
@@ -158,6 +133,7 @@ function shortNumber(v: number) {
     border-top: 1px solid var(--border);
 }
 .chart-rule span {
+    white-space: nowrap;
     position: absolute;
     right: calc(100% + 8px);
     transform: translateY(-50%);
@@ -171,12 +147,6 @@ function shortNumber(v: number) {
     transform: translate(-50%, -50%);
     border-radius: 100%;
     background: currentColor;
-}
-.chart-missing {
-    position: absolute;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    color: var(--warning);
 }
 .snapshots {
     padding-left: 40px;

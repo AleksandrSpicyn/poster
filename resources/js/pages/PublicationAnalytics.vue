@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import ChannelObservationReport from '@/components/ChannelObservationReport.vue';
 import PublicationMetrics from '@/components/PublicationMetrics.vue';
 import type { MetricsReport } from '@/types/analytics';
 import AppLayout from '@/layouts/AppLayout.vue';
@@ -17,9 +16,8 @@ const page = usePage();
             { title: 'Аналитика публикаций', href: route('dashboard.analytics') },
             ...(page.url.includes('view=') || analytics.channelReport ? [{ title: 'Отчёт', href: page.url }] : []),
         ]"
-        ><Head title="Аналитика публикаций" /><ChannelObservationReport
-            v-if="analytics.channelReport"
-            :report="analytics"
-            :observed="analytics.channelReport" /><PublicationMetrics v-else :report="analytics" detail
-    /></AppLayout>
+    >
+        <Head title="Аналитика публикаций" />
+        <PublicationMetrics :report="analytics" detail />
+    </AppLayout>
 </template>

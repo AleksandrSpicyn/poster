@@ -72,6 +72,10 @@ export function publicationDays(dates: string[], publication?: PublicationTimeli
     return dates.map((date) => ({ date, value: publication?.snapshots[date] ?? null, interval: intervals.get(date) }));
 }
 
+export function measuredPoints<T extends { value: number | null }>(points: T[]) {
+    return points.filter((point) => point.value !== null);
+}
+
 export function observationLabel({ value, interval }: PublicationDay) {
     if (value === null) return 'Нет наблюдения';
     if (!interval) return amount(value) + ' · первое наблюдение';
