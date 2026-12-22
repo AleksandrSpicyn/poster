@@ -56,6 +56,37 @@ final readonly class InstagramOAuth
         ];
     }
 
+    /** @return array{access_token: string, expires_at: string} */
+    public function refresh(Channel $channel): array
+    {
+        $response = Http::withoutRedirecting()->timeout(20)->get(config()->string('services.instagram.graph_url') . '/refresh_access_token', [
+            'grant_type' => 'ig_refresh_token',
+            'access_token' => Payload::string($channel->credentials['access_token'] ?? null, 'access_token'),
+        ]);
+
+        if (! $response->successful()) {
+            $code = $response->json('error.code');
+            Log::warning('Instagram token refresh rejected.', [
+                'channel' => $channel->id,
+                'status' => $response->status(),
+                'provider_code' => is_int($code) ? $code : null,
+            ]);
+
+            throw new RuntimeException('Instagram token refresh rejected.');
+        }
+
+        $seconds = TokenLifetime::seconds($response->json('expires_in'), 0);
+
+        if ($seconds <= 86400 || $seconds > 5184000) {
+            throw new RuntimeException('Unexpected Instagram token lifetime.');
+        }
+
+        return [
+            'access_token' => Payload::string($response->json('access_token'), 'access_token'),
+            'expires_at' => now()->addSeconds($seconds)->toIso8601String(),
+        ];
+    }
+
     private function checkResponse(Channel $channel, string $stage, Response $response): void
     {
         if (! $response->failed()) {

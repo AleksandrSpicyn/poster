@@ -17,6 +17,8 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\LazyCollection;
 use Illuminate\Validation\ValidationException;
 
 /** @extends EloquentRepository<Channel> */
@@ -25,6 +27,30 @@ readonly class ChannelRepository extends EloquentRepository
     protected function model(): string
     {
         return Channel::class;
+    }
+
+    /** @return LazyCollection<int, Channel> */
+    public function connectedInstagramChannels(): LazyCollection
+    {
+        return Channel::query()->where('type', ChannelType::INSTAGRAM)->where('is_active', true)
+            ->whereNotNull('owner_id')->whereNotNull('credentials->access_token')->lazyById();
+    }
+
+    /** @param array{access_token: string, expires_at: string} $renewed */
+    public function saveInstagramToken(Channel $original, array $renewed): bool
+    {
+        return DB::transaction(static function () use ($original, $renewed): bool {
+            $current = Channel::query()->where('owner_id', $original->owner_id)->where('type', ChannelType::INSTAGRAM)
+                ->where('is_active', true)->lockForUpdate()->find($original->id);
+
+            if ($current === null || $current->credentials !== $original->credentials || $current->credentials === null) {
+                return false;
+            }
+
+            $current->credentials = $renewed + $current->credentials;
+
+            return $current->save();
+        });
     }
 
     /** @return LengthAwarePaginator<int, Channel> */

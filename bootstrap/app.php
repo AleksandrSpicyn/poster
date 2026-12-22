@@ -26,6 +26,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $schedule->command('clipping:refresh')->hourly()->withoutOverlapping(60);
         $schedule->command('opus:trends')->dailyAt('06:30')->timezone('Asia/Bangkok')->when($hasClippingWorkspace)->withoutOverlapping(120);
+        $schedule->command('instagram:refresh-tokens')->dailyAt('05:35')->timezone('Asia/Bangkok')->withoutOverlapping(120);
         $schedule->command('publications:metrics')->cron('45 */6 * * *')->timezone('Asia/Bangkok')->withoutOverlapping(120);
         $schedule->command('opus:metrics')->dailyAt('06:15')->timezone('Asia/Bangkok')->when($hasClippingWorkspace)->withoutOverlapping(120);
 
