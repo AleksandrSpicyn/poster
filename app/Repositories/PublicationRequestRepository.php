@@ -98,6 +98,16 @@ readonly class PublicationRequestRepository extends EloquentRepository
         }, 3);
     }
 
+    public function hasOtherReadyOrUnconfirmed(PublicationRequest $request): bool
+    {
+        return PublicationRequest::query()->where('channel_id', $request->channel_id)->whereKeyNot($request->id)
+            ->where(fn(Builder $query) => $query
+                ->whereIn('status', [PublicationStatus::SUBMITTING, PublicationStatus::PROCESSING, PublicationStatus::PUBLISHING_CONTAINER, PublicationStatus::INBOX, PublicationStatus::SUBMISSION_UNKNOWN])
+                ->orWhere(fn(Builder $planned) => $planned->where('status', PublicationStatus::PLANNED)
+                    ->where(fn(Builder $slot) => $slot->whereNull('scheduled_at')->orWhere('scheduled_at', '<=', now()))))
+            ->exists();
+    }
+
     public function transitionClaim(PublicationRequest $request, PublicationStatus $expected, PublicationStatus $status, ?string $containerId, ?string $error): int
     {
         return PublicationRequest::query()->whereKey($request->id)
