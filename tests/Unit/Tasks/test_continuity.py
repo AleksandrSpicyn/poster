@@ -1,0 +1,98 @@
+"""Run with the local motion environment, including OpenCV."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "resources/assets"))
+from inspect_continuity import MotionPair, ObjectTrack, speakers, validated
+from inspect_performance import MODEL_SHA256, digest
+from repair_region import rectangles, restore, transient_boxes
+
+
+class ContinuityTest(unittest.TestCase):
+    def test_speaker_needs_words_and_repeated_agreement_on_the_moving_face(self):
+        row = {"references": [{"character": "A", "kind": "face"}],
+               "samples": [{"frame_ms": ms, "matches": {
+                   "A": {"center": [.3, .4], "reference": 0, "status": "candidate"}
+               }} for ms in (0, 500)],
+               "delivery": {"segments": [{"start_ms": 0, "end_ms": 750, "word_count": 1}]}}
+        frames = [(i*125, [(60, 100, 100, gap), (150, 100, 100, 0)]) for i, gap in enumerate([0, .08, 0, .06, 0, .05])]
+
+        def speaker():
+            return speakers(row, frames, [], 200, 200)[0]["character"]
+
+        self.assertEqual(speaker(), "A")
+        row["delivery"]["segments"][0]["word_count"] = 0
+        self.assertIsNone(speaker())
+        row["delivery"]["segments"][0]["word_count"] = 1
+        row["samples"][1]["matches"]["A"]["center"] = [.75, .4]
+        self.assertIsNone(speaker())
+        row["samples"][1]["matches"]["A"]["center"] = [.3, .4]
+        row["references"][0]["kind"] = "costume"
+        self.assertIsNone(speaker())
+
+    def test_foreign_scope_and_changed_reference_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/"a").mkdir()
+            media = root/"a"/"shot"
+            media.write_bytes(b"shot")
+            ref = root/"a"/"face"
+            ref.write_bytes(b"reference")
+            refs = [{"image": "face", "sha256": digest(ref)}]
+            profiles = {"a": {"root": "a", "references": refs}}
+            row = {"file": "shot", "series": "a", "media_sha256": digest(media),
+                   "references": refs, "model_sha256": MODEL_SHA256}
+            self.assertEqual(validated(root, profiles, row), media)
+            (root/"other").write_bytes(b"shot")
+            with self.assertRaises(ValueError):
+                validated(root, profiles, dict(row, file="../other"))
+            ref.write_bytes(b"different")
+            with self.assertRaises(ValueError):
+                validated(root, profiles, row)
+
+    def test_object_survives_translation_reports_occlusion_and_stops_at_cut(self):
+        track = ObjectTrack({"name": "cup", "box": [.2, .2, .5, .5], "frame_ms": 0})
+        picture = np.random.default_rng(42).integers(0, 255, (100, 100), dtype=np.uint8)
+        track.observe(picture, 0, False)
+        track.observe(np.roll(picture, 5, axis=1), 100, False)
+        track.observe(picture*0, 200, False)
+        track.observe(picture*0, 300, False)
+        track.observe(picture, 400, False)
+        track.observe(picture, 500, True)
+        track.observe(picture, 600, False)
+        self.assertEqual([e["status"] for e in track.events], ["anchor", "lost_or_occluded", "reacquired", "shot_ended"])
+        self.assertEqual(track.last, 400)
+
+    def test_pair_needs_sustained_one_sided_motion(self):
+        objects = [ObjectTrack({"name": name, "box": [0, 0, 1, 1], "frame_ms": 0}) for name in ("A", "B")]
+        pair = MotionPair(*objects)
+        for i, (a, b) in enumerate([(.2, .2), (.2, .01), (None, .2), (.01, .2), (.01, .2)]):
+            pair.last = i*200
+            pair.compare(pair.last+200, a, b)
+        self.assertEqual(pair.events, [{"from_ms": 600, "to_ms": 1000, "more_motion": "B", "pair": ["A", "B"]}])
+
+    def test_only_a_stable_isolated_rectangle_is_repairable(self):
+        base = np.full((100, 100), 140, np.uint8)
+        broken = base.copy()
+        broken[20:30, 40:50] = 0
+        self.assertTrue(transient_boxes(base, broken, base))
+        self.assertEqual(list(rectangles(base, broken, base)), [(40, 20, 10, 10)])
+        self.assertFalse(list(rectangles(base, broken, broken)))
+        broken[18:20, 40:50] = 240
+        self.assertFalse(list(rectangles(base, broken, base)))
+
+    def test_patch_is_limited_to_luma_and_two_chroma_planes_even_for_height_854(self):
+        base = np.full((854*3//2, 480), 100, np.uint8)
+        damaged = base.copy()
+        damaged[452:464, 224:240] = 0
+        damaged[0, 0] = 5
+        for offset in (854*480, 854*480*5//4):
+            damaged.reshape(-1)[offset+226*240+112] = 25
+        fixed = restore(base, damaged, base, (224, 452, 16, 12))
+        base[0, 0] = 5
+        np.testing.assert_array_equal(fixed, base)
+        self.assertEqual(damaged[452, 224], 0)

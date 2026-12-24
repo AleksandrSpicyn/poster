@@ -1,0 +1,176 @@
+"""Replace an isolated blank rectangle from adjacent frames, keeping all other YUV samples intact."""
+
+import argparse
+import hashlib
+import json
+import os
+import tempfile
+from pathlib import Path
+
+import av
+import cv2 as cv
+import numpy as np
+
+from inspect_performance import digest, open_video
+
+
+def transient_boxes(a, b, c):
+    # Sharp localized excursion followed by a return. Motion and flashes are not evidence for repair.
+    changed = (cv.absdiff(a, c) <= 12) & (cv.absdiff(a, b) >= 65) & (cv.absdiff(b, c) >= 65)
+    if not 12 <= changed.sum() <= .035*b.size:
+        return []
+    _, _, components, _ = cv.connectedComponentsWithStats(changed.astype(np.uint8))
+    h, w = b.shape
+    return [[round(x/w, 5), round(y/h, 5), round((x+dx)/w, 5), round((y+dy)/h, 5)]
+            for x, y, dx, dy, size in components[1:]
+            if min(dx, dy) >= 3 and size >= 12 and size >= .7*dx*dy and dx*dy <= .015*b.size]
+
+
+def rectangles(a, b, c):
+    h, w = b.shape
+    # Demand a filled rectangle, matching neighbors, and a stable border.
+    mask = ((b <= 6) | (b >= 249)).astype(np.uint8)
+    _, _, regions, _ = cv.connectedComponentsWithStats(mask)
+    for x, y, dx, dy, area in regions[1:].tolist():
+        if (min(dx, dy) < 6 or area < .98*dx*dy or dx*dy > .015*b.size or any(n % 2 for n in (x, y, dx, dy))
+                or min(x, y, w-x-dx, h-y-dy) < 4):
+            continue
+        inner = np.s_[y:y+dy, x:x+dx]
+        if np.std(b[inner]) > 3 or np.mean(cv.absdiff(a[inner], b[inner])) < 65:
+            continue
+        outer = np.s_[y-4:y+dy+4, x-4:x+dx+4]
+        diff = cv.absdiff(a[outer], c[outer])
+        border = cv.absdiff(a[outer], b[outer])
+        border[4:-4, 4:-4] = 0
+        if diff.mean() <= 4 and np.percentile(diff, 95) <= 12 and np.percentile(border, 99) <= 15:
+            yield (x, y, dx, dy)
+
+
+def find_regions(path):
+    older = previous = None
+    with open_video(path) as source:
+        video = source.streams.video[0]
+        if not video.duration or video.duration*video.time_base > 600 or video.start_time != 0:
+            raise ValueError("Expected a short, zero-based source")
+        for i, frame in enumerate(source.decode(video=0)):
+            scale = min(1, 384/max(frame.width, frame.height))
+            gray = frame.reformat(width=round(frame.width*scale), height=round(frame.height*scale),
+                                  format="gray").to_ndarray()
+            if older is not None and transient_boxes(older[0], previous[0], gray):
+                triple = [v.to_ndarray(format="gray") for v in (older[1], previous[1], frame)]
+                for box in rectangles(*triple):
+                    yield {"frame": i-1, "time_ms": round(previous[1].time*1000), "box_px": box}
+            older, previous = previous, (gray, frame)
+
+
+def restore(a, b, c, box):
+    result = b.copy()
+    x, y, w, h = box
+    height = b.shape[0]*2//3
+    width = b.shape[1]
+    size = height*width
+    for start, length, stride, factor in ((0, size, width, 1), (size, size//4, width//2, 2),
+                                          (size+size//4, size//4, width//2, 2)):
+        def plane(pixels):
+            channel = pixels.reshape(-1)[start:start+length].reshape(-1, stride)
+            return channel[y//factor:(y+h)//factor, x//factor:(x+w)//factor]
+        if np.mean(cv.absdiff(plane(a), plane(c))) > 5:
+            raise ValueError("Unstable patch")
+        plane(result)[:] = cv.addWeighted(plane(a), .5, plane(c), .5, 0)
+    return result
+
+
+def update(signature, frame, pixels):
+    signature.update(str(frame.pts * frame.time_base).encode())
+    signature.update(pixels.tobytes())
+
+
+def encode(path, preview, defect):
+    expected = hashlib.sha256()
+    with open_video(path) as source, av.open(str(preview), "w", format="mp4") as dest:
+        if len(source.streams.video) != 1 or len(source.streams.audio) > 1 or len(source.streams) != 1+len(source.streams.audio):
+            raise ValueError("Unsupported tracks")
+        video = source.streams.video[0]
+        ctx = video.codec_context
+        if (ctx.pix_fmt != "yuv420p" or ctx.height % 2 or not video.average_rate
+                or video.sample_aspect_ratio not in (None, 1)):
+            raise ValueError("Expected square-pixel YUV420p with even height")
+        out = dest.add_stream("libx264", rate=video.average_rate, options={"crf": "0", "preset": "veryfast"})
+        encoder = out.codec_context
+        encoder.width, encoder.height, encoder.pix_fmt = ctx.width, ctx.height, ctx.pix_fmt
+        out.time_base = out.codec_context.time_base = video.time_base
+        for key in ("color_range", "color_primaries", "color_trc", "colorspace"):
+            setattr(out.codec_context, key, getattr(ctx, key))
+        if source.streams.audio:
+            audio = dest.add_stream_from_template(source.streams.audio[0])
+        older = previous = None
+        index = 0
+
+        def write(frame, pixels):
+            update(expected, frame, pixels)
+            image = av.VideoFrame.from_ndarray(pixels, format="yuv420p")
+            image.pts, image.time_base = frame.pts, frame.time_base
+            dest.mux(out.encode(image))
+
+        for packet in source.demux():
+            if packet.stream.type == "audio":
+                if packet.size:
+                    packet.stream = audio
+                    dest.mux(packet)
+                continue
+            for frame in packet.decode():
+                if frame.rotation or frame.format.name != "yuv420p":
+                    raise ValueError("Unsupported rotation or pixel format")
+                pixels = frame.to_ndarray()
+                if previous is not None:
+                    image, data = previous
+                    if index-1 == defect["frame"]:
+                        data = restore(older, data, pixels, defect["box_px"])
+                    write(image, data)
+                    older = data
+                previous = (frame, pixels)
+                index += 1
+        write(*previous)
+        dest.mux(out.encode(None))
+    return expected.digest()
+
+
+def audio_signature(path):
+    signature = hashlib.sha256()
+    with open_video(path) as source:
+        if source.streams.audio:
+            for packet in source.demux(audio=0):
+                if packet.size:
+                    signature.update(str(packet.pts*packet.time_base).encode())
+                    signature.update(bytes(packet))
+    return signature.digest()
+
+
+def repair(path, output):
+    if output.exists() or output.suffix != ".mp4":
+        raise ValueError("Expected an unused MP4 destination")
+    original = digest(path)
+    candidates = list(find_regions(path))
+    if len(candidates) != 1:
+        raise ValueError("Expected one isolated blank rectangle")
+    defect = candidates[0]
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        preview = Path(tmp) / "preview.mp4"
+        expected = encode(path, preview, defect)
+        actual = hashlib.sha256()
+        with open_video(preview) as source:
+            for frame in source.decode(video=0):
+                update(actual, frame, frame.to_ndarray())
+        if (actual.digest() != expected or audio_signature(path) != audio_signature(preview)
+                or list(find_regions(preview)) or digest(path) != original):
+            raise ValueError("Verification failed")
+        os.link(preview, output)
+    return {"status": "preview", "source_sha256": original, "media_sha256": digest(output), "repair": defect}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(repair(args.source, args.output)))
