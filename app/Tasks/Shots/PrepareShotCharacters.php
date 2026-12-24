@@ -65,19 +65,27 @@ readonly class PrepareShotCharacters
 
                 return true;
             });
-            $references = $candidates->map(function (Media $media): PinnedReferenceData {
+            $references = $candidates->map(function (Media $media) use ($manual, $direction): ?PinnedReferenceData {
                 $checksum = $this->checksum($media);
                 $expected = $media->getCustomProperty('checksum');
+
+                if ($checksum === false && ! in_array($media->id, $manual, true) && $media->id !== $direction?->intermediate_frame?->media_id) {
+                    return null;
+                }
 
                 if ($checksum === false || ($expected !== null && $checksum !== $expected)) {
                     throw ValidationException::withMessages(['references' => 'Файл утверждённого референса недоступен или изменён.']);
                 }
 
                 return new PinnedReferenceData($media->id, $checksum);
-            })->values()->all();
+            })->filter()->values()->all();
 
             if ($onScreen && $references === []) {
-                throw ValidationException::withMessages(['characters' => $criteria === [] ? 'Upload approved appearance references before generation.' : 'Нет утверждённого референса под выбранные требования.']);
+                if ($candidates->isNotEmpty()) {
+                    throw ValidationException::withMessages(['references' => 'Для персонажа «' . $character->character->name . '» не удалось открыть ни одного подходящего изображения.']);
+                }
+
+                throw ValidationException::withMessages(['characters' => $criteria === [] ? 'Добавьте референс внешности персонажа «' . $character->character->name . '».' : 'Нет утверждённого референса под выбранные требования.']);
             }
 
             $voiceSample = null;

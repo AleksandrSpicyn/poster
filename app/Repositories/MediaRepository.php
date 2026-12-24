@@ -30,6 +30,20 @@ readonly class MediaRepository extends EloquentRepository
         return Media::class;
     }
 
+    /**
+     * @param list<int> $ids
+     * @return Collection<int, Media>
+     */
+    public function inspectionPortraits(int $project, int $series, array $ids): Collection
+    {
+        $revisions = CharacterRevision::query()->select('id')
+            ->whereHas('character.series', fn(Builder $query) => $query->whereKey($series)->where('project_id', $project));
+
+        return Media::query()->whereKey($ids)->whereIn('disk', ['local', 's3'])
+            ->where('model_type', new CharacterRevision()->getMorphClass())->whereIn('model_id', $revisions)
+            ->where('collection_name', CharacterRevision::REFERENCES)->with('model')->get()->keyBy('id');
+    }
+
     /** @return Collection<int, Media> */
     public function seriesCatalog(int $project, int $series, int $after = 0, ?int $id = null, ?int $character = null, ?int $revision = null, ?string $kind = null, bool $includeRemote = false): Collection
     {

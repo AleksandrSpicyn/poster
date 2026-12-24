@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Storage;
 
 use function Pest\Laravel\actingAs;
 use function Tests\Support\episodeHttpFixture;
+use function Tests\Support\serialReferenceMedia;
 
 test('инспектор связывает замечание с кадром дубля и оставляет решение владельцу', function (?int $time, int $count, bool $sampled): void {
     $disk = Storage::fake('local');
@@ -417,6 +418,7 @@ test('проверяет монтаж по указанию автора или 
 
     if ($checked) {
         $response->assertJsonPath('shot_transitions.candidates.0.frame_ms', 500);
+        expect($response->json('frame_times_ms'))->toContain(499, 501);
         actingAs($ctx['user'])->postJson($route)
             ->assertOk()
             ->assertJsonPath('shot_transitions.checked', true)
@@ -432,3 +434,87 @@ test('проверяет монтаж по указанию автора или 
     'наблюдение по отдельному запросу' => [null, 'Hold a close two-shot.', true, true, null],
     'однозначное авторское указание в старом плане' => [null, 'No cuts.', false, true, true],
 ]);
+
+test('инспектор получает только использованный референс персонажа своей серии', function (string $case, bool $attached): void {
+    Storage::fake('local');
+    $home = Storage::fake('codex');
+    $home->put('auth.json', '{}');
+    config(['services.codex.home' => $home->path(''), 'production.frame_count' => $case === 'full' ? 10 : 6]);
+    $ctx = episodeHttpFixture();
+    $series = $ctx['episode']->series()->firstOrFail();
+    $owner = $case === 'foreign' ? episodeHttpFixture() : $ctx;
+    $cast = $owner['revision']->characterRevisions()->firstOrFail();
+    $portrait = serialReferenceMedia($cast);
+    $hash = hash_file('sha256', $portrait->getPath());
+
+    if ($case === 'revoked') {
+        $portrait->setCustomProperty('rights', 'revoked')->save();
+    }
+    $take = Prompt::factory()
+        ->for($ctx['shot'])
+        ->for($series->project()->firstOrFail())
+        ->create(['input_snapshot' => [
+            'series_id' => $series->id,
+            'characters' => [['id' => $cast->id, 'character_id' => $cast->character_id, 'name' => $cast->character?->name,
+                'references' => [['media_id' => $portrait->id, 'sha256' => $case === 'changed' ? hash('sha256', 'different') : $hash]]]],
+            'asset_rights' => [$portrait->id => 'unknown'],
+            'reference_media_ids' => $case === 'unused' || $case === 'video' ? [] : [$portrait->id],
+            'video_references' => $case === 'video' ? [['media_id' => $portrait->id, 'sha256' => $hash]] : [],
+        ]]);
+    $take->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
+    Process::fake(['*codex*' => function (PendingProcess $process) use ($attached, $hash) {
+        $files = File::files($process->path . '/references');
+        $received = array_map(static fn(SplFileInfo $file): string|false => hash_file('sha256', $file->getPathname()), $files);
+        expect(in_array($hash, $received, true))->toBe($attached);
+        File::put($process->path . '/result.json', '{"findings":[],"action_order":null}');
+
+        return Process::result();
+    }]);
+
+    $response = actingAs($ctx['user'])
+        ->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $take]));
+
+    $response->assertOk()
+        ->assertJsonCount($case === 'full' ? 10 : 6, 'frame_times_ms')
+        ->assertJsonPath('identity_reference_ids', $attached ? [$portrait->id] : []);
+    expect(TakeReview::query()->count())->toBe(0);
+})->with([
+    ['opening', true], ['video', true], ['unused', false], ['changed', false],
+    ['revoked', false], ['foreign', false], ['full', false],
+]);
+
+test('тишина в окне реплики требует полного измерения', function (int $samples, bool $quiet): void {
+    Storage::fake('local');
+    $home = Storage::fake('codex');
+    $home->put('auth.json', '{}');
+    config(['services.codex.home' => $home->path('')]);
+    $ctx = episodeHttpFixture();
+    $series = $ctx['episode']->series()->firstOrFail();
+    $take = Prompt::factory()
+        ->for($ctx['shot'])
+        ->for($series->project()->firstOrFail())
+        ->create(['input_snapshot' => ['audio_mode' => 'native', 'dialogue' => [
+            ['start_ms' => 200, 'end_ms' => 650, 'text' => 'Wait.'],
+        ]]]);
+    $take->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
+    Process::fake([
+        '*s16le*' => Process::result(output: str_repeat(chr(0), $samples * 2)),
+        '*codex*' => function (PendingProcess $process) {
+            File::put($process->path . '/result.json', '{"findings":[],"action_order":null}');
+
+            return Process::result();
+        },
+    ]);
+
+    $response = actingAs($ctx['user'])
+        ->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $take]));
+
+    $response->assertOk()
+        ->assertJsonPath('dialogue_acoustics.0.near_silent', $quiet ? true : null)
+        ->assertJsonCount($quiet ? 1 : 0, 'findings');
+
+    if ($quiet) {
+        $response->assertJsonPath('findings.0.kind', 'audio')
+            ->assertJsonPath('findings.0.frame_ms', null);
+    }
+})->with(['окно целиком' => [16000, true], 'запись обрывается' => [8000, false]]);

@@ -1349,6 +1349,69 @@ test('сохраняет код отказа и номер вложения бе
     Http::assertSentCount(1);
 });
 
+test('автоподбор сохраняет требования и явный выбор изображения', function (string $scenario, bool $allowed): void {
+    ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
+    $cast = $shot->scene?->episodeRevision?->characterRevisions()->sole() ?? throw new RuntimeException();
+    $first = $cast->getFirstMedia(CharacterRevision::REFERENCES) ?? throw new RuntimeException();
+    $first->setCustomProperty('view', 'front');
+    $first->setCustomProperty('wardrobe', 'coat');
+    $first->setCustomProperty('checksum', hash_file('sha256', $first->getPath()));
+    $first->save();
+    $backup = $cast->addMedia(base_path('tests/Fixtures/landscape.png'))
+        ->preservingOriginal()
+        ->withCustomProperties([
+            'view' => $scenario === 'profile' ? 'profile' : 'front',
+            'wardrobe' => $scenario === 'wardrobe' ? 'suit' : 'coat',
+            'rights' => $scenario === 'rights' ? 'revoked' : 'owned',
+        ])
+        ->toMediaCollection(CharacterRevision::REFERENCES, 'local');
+    $direction = ['use_video_references' => true,
+        'reference_requirements' => [['character_id' => $cast->character_id, 'view' => 'front', 'wardrobe' => 'coat']]];
+
+    if ($scenario !== 'implicit') {
+        $direction['visible_character_ids'] = [$cast->character_id];
+    }
+
+    if ($scenario === 'manual') {
+        $direction['reference_ids'] = [$first->id];
+    }
+
+    if ($scenario === 'changed') {
+        File::put($first->getPath(), 'replaced');
+    } elseif ($scenario !== 'implicit') {
+        File::delete($first->getPath());
+    }
+    $shot->update(['camera' => ['direction' => $direction]]);
+    Bus::fake();
+    Http::fake();
+
+    $launch = fn(): Prompt => app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'auto-portrait');
+
+    if ($allowed) {
+        $take = $launch();
+        $expected = $scenario === 'implicit' ? $first : $backup;
+
+        expect(data_get($take->input_snapshot, 'reference_media_ids'))->toBe([$expected->id])
+            ->and(data_get($take->input_snapshot, 'video_references.0.media_id'))->toBe($expected->id)
+            ->and(data_get($take->input_snapshot, 'video_references.0.sha256'))->toBe(hash_file('sha256', $expected->getPath()));
+        Bus::assertDispatchedTimes(SubmitShotGenerationJob::class, 1);
+    } else {
+        expect($launch)->toThrow(ValidationException::class);
+        expect($shot->prompts()->exists())->toBeFalse();
+        Bus::assertNothingDispatched();
+    }
+
+    Http::assertNothingSent();
+})->with([
+    'состав унаследован' => ['implicit', true],
+    'файл недоступен' => ['missing', true],
+    'явный выбор недоступен' => ['manual', false],
+    'подмена файла' => ['changed', false],
+    'не тот ракурс' => ['profile', false],
+    'не та одежда' => ['wardrobe', false],
+    'права отозваны' => ['rights', false],
+]);
+
 test('слишком маленький референс останавливает создание дубля до внешних этапов', function (): void {
     ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
     $cast = $shot->scene?->episodeRevision?->characterRevisions()->sole() ?? throw new RuntimeException();

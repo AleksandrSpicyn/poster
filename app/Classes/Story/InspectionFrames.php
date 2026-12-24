@@ -15,7 +15,7 @@ use RuntimeException;
 final class InspectionFrames
 {
     /** @return array<int, LocalImage> Images indexed by source time in milliseconds. */
-    public static function sample(string $source, int $duration, string $workspace, int $count, ?int $plannedTime = null, int $referenceCount = 0, bool $exactTimes = false, ?TakeIntervalData $window = null): array
+    public static function sample(string $source, int $duration, string $workspace, int $count, ?int $plannedTime = null, int $referenceCount = 0, bool $exactTimes = false, ?TakeIntervalData $window = null, ?int $transitionMs = null): array
     {
         $limit = 10 - max(0, min(2, $referenceCount));
         $count = max(2, min($limit, $count));
@@ -57,6 +57,19 @@ final class InspectionFrames
 
             $times = array_unique($times);
             sort($times);
+        }
+
+        if ($window === null && $transitionMs !== null && $transitionMs > 0 && $transitionMs + 1 < $duration) {
+            // Detector times are rounded to milliseconds. Bracket the cut without sacrificing the opening, planned pose or ending.
+            $pair = [$transitionMs - 1, $transitionMs + 1];
+            $missing = array_diff($pair, $times);
+            $replaceable = array_diff(array_slice($times, 1, -1), $pair, [$plannedTime]);
+
+            if (count($replaceable) >= count($missing)) {
+                usort($replaceable, static fn(int $a, int $b): int => abs($a - $transitionMs) <=> abs($b - $transitionMs));
+                $times = [...array_diff($times, array_slice($replaceable, 0, count($missing))), ...$missing];
+                sort($times);
+            }
         }
 
         $frameIndices = $exactTimes || $plannedTime !== null || $window !== null ? self::framesAt($source, $times) : [];

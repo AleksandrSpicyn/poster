@@ -6,6 +6,7 @@ namespace App\Tasks\Shots;
 
 use App\Classes\Media\ReadableMediaFile;
 use App\Enums\AssetUsageRights;
+use App\Models\CharacterRevision;
 use App\Models\Prompt;
 use App\Models\Series;
 use App\Repositories\MediaRepository;
@@ -62,6 +63,65 @@ final readonly class PrepareInspectionReference
         }
 
         return $this->image($media, $hash, $workspace . '/opening-reference', 'Submitted opening composition');
+    }
+
+    /** @return array<int, Image> Indexed by the source media ID, in attachment order. */
+    public function portraits(Prompt $take, Series $series, string $workspace, int $slots): array
+    {
+        $snapshot = $take->input_snapshot;
+        $characters = $snapshot['characters'] ?? null;
+
+        if ($slots < 1 || $series->project_id !== $take->project_id || ($snapshot['series_id'] ?? null) !== $series->id || ! is_array($characters)) {
+            return [];
+        }
+
+        $ids = [...array_column((array) ($snapshot['video_references'] ?? []), 'media_id'), ...(array) ($snapshot['reference_media_ids'] ?? [])];
+        $ids = array_values(array_unique(array_filter($ids, is_int(...))));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $records = $this->media->inspectionPortraits($take->project_id, $series->id, $ids);
+        $images = [];
+
+        foreach ($characters as $person) {
+            if (! is_array($person) || ! is_array($person['references'] ?? null)) {
+                continue;
+            }
+
+            foreach ($ids as $id) {
+                $media = $records->get($id);
+                $revision = $media?->model;
+
+                if ($media === null || ! $revision instanceof CharacterRevision || $revision->id !== ($person['id'] ?? null)
+                    || $revision->character_id !== ($person['character_id'] ?? null)) {
+                    continue;
+                }
+
+                $rights = $media->getCustomProperty('rights', 'unknown');
+                $pin = collect($person['references'])->first(static fn(mixed $pin): bool => data_get($pin, 'media_id') === $id);
+                $hash = data_get($pin, 'sha256');
+
+                if (! is_string($hash) || AssetUsageRights::prohibitsUse($rights) || $rights !== data_get($snapshot, 'asset_rights.' . $id)) {
+                    continue;
+                }
+
+                $image = $this->image($media, $hash, $workspace . '/portrait-' . $id, 'Appearance of ' . (is_string($person['name'] ?? null) ? $person['name'] : 'character ' . $revision->character_id));
+
+                if ($image !== null) {
+                    $images[$id] = $image;
+
+                    if (count($images) >= $slots) {
+                        return $images;
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        return $images;
     }
 
     private function image(Media $media, string $hash, string $copy, string $label): ?Image

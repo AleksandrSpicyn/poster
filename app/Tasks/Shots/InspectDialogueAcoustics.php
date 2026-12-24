@@ -13,11 +13,13 @@ final class InspectDialogueAcoustics
     private const int BIN_MS = 20;
     private const int SEARCH_AFTER_MS = 1000;
     private const int QUIET_MS = 140;
+    private const int MIN_SIGNAL_WINDOW_MS = 200;
+    private const int NEAR_SILENCE_DBFS = -65;
     private const int MAX_ANALYSIS_MS = 31000;
 
     /**
      * @param array<array-key, mixed> $dialogue Saved line order and playback times
-     * @return list<array{line:int,planned_end_ms:int,candidate_end_ms:?int,delta_ms:?int,status:string}>
+     * @return list<array{line:int,planned_end_ms:int,candidate_end_ms:?int,delta_ms:?int,status:string,near_silent:?bool}>
      */
     public function run(string $path, int $durationMs, array $dialogue): array
     {
@@ -54,7 +56,13 @@ final class InspectDialogueAcoustics
                 $candidate === null => DialogueAcousticStatus::INCONCLUSIVE,
                 default => DialogueAcousticStatus::CANDIDATE,
             };
-            $results[] = ['line' => $index + 1, 'planned_end_ms' => $end, 'candidate_end_ms' => $candidate,
+            $firstBin = intdiv($line['start'], self::BIN_MS);
+            $endBin = (int) ceil($end / self::BIN_MS);
+            $complete = $levels !== null && $endBin <= count($levels) && $end - $line['start'] >= self::MIN_SIGNAL_WINDOW_MS;
+            $window = $complete ? array_slice($levels, $firstBin, $endBin - $firstBin) : [];
+            $quiet = $window === [] ? null : max($window) < self::NEAR_SILENCE_DBFS;
+
+            $results[] = ['near_silent' => $quiet, 'line' => $index + 1, 'planned_end_ms' => $end, 'candidate_end_ms' => $candidate,
                 'delta_ms' => $candidate === null ? null : $candidate - $end, 'status' => $status->value];
         }
 

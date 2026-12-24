@@ -43,11 +43,12 @@ final class InspectTakeController
      * @responseField duration_ms integer Длительность видеодорожки.
      * @responseField frame_times_ms integer[] Моменты воспроизведения выбранных кадров.
      * @responseField source string Происхождение автоматической рекомендации.
-     * @responseField findings object[] Замечания по изображению.
+     * @responseField identity_reference_ids integer[] Закреплённые изображения персонажей, переданные для сверки внешности.
+     * @responseField findings object[] Замечания по изображению и звуку.
      * @responseField findings[].kind string Тип дефекта.
      * @responseField findings[].frame_ms integer Момент проверенного кадра.
-     * @responseField findings[].evidence string Видимые признаки дефекта.
-     * @responseField findings[].confidence number Уверенность модели от 0 до 1.
+     * @responseField findings[].evidence string Наблюдаемые признаки дефекта.
+     * @responseField findings[].confidence number Уверенность в наблюдении от 0 до 1.
      * @responseField shot_transitions object Резкие изменения соседних кадров по всей видеодорожке.
      * @responseField shot_transitions.continuous_take boolean true — требуется непрерывный план, false — разрешён монтаж, null — требование не задано.
      * @responseField shot_transitions.checked boolean Выполнен анализ или использовано измерение с тем же хешем этого дубля.
@@ -100,6 +101,7 @@ final class InspectTakeController
      * @responseField dialogue_acoustics[].planned_end_ms integer Запланированный конец реплики.
      * @responseField dialogue_acoustics[].candidate_end_ms integer Возможный конец звуковой активности либо null.
      * @responseField dialogue_acoustics[].delta_ms integer Смещение относительно плана либо null. Положительное значение означает запаздывание.
+     * @responseField dialogue_acoustics[].near_silent boolean Все измеренные отрезки по 20 мс тише −65 dBFS RMS в моно. При неполном окне или реплике короче 200 мс возвращается null. Не подтверждает наличие или отсутствие речи.
      * @responseField dialogue_acoustics[].status string candidate, inconclusive или audio_unavailable.
      * @response 422 {"message":"Интервал проверки должен находиться в пределах видео.","errors":{"inspection_window":["Интервал проверки должен находиться в пределах видео."]}}
      * @response 429 {"message":"Too Many Attempts."}

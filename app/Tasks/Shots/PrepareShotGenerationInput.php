@@ -77,7 +77,7 @@ readonly class PrepareShotGenerationInput
         $selected = $direction->reference_ids ?? [];
         $rejected = $useVideoReferences ? $this->operations->rejectedImageHashes($series->id, $settings->capabilities->model) : [];
 
-        if ($direction?->use_video_references && $visible !== null) {
+        if ($direction?->use_video_references && ($visible !== null || $selected === [])) {
             $successful = $this->operations->successfulReferenceHashes($series->id, $settings->capabilities->model);
             $candidates = $this->media->byIds([...$primaryReferences, ...$secondaryReferences]);
 

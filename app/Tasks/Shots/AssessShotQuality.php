@@ -32,9 +32,10 @@ final readonly class AssessShotQuality
     /**
      * @param array<string,mixed> $intent
      * @param array<int,LocalImage> $samples Indexed by source time in milliseconds
+     * @param array<int,Image> $portraits
      * @return array{findings:list<array{kind:string,evidence:string,confidence:float,frame_ms:int|null}>,action_order:array<string,mixed>|null,opening_framing?:array{near_match:bool,mean_rgb_difference:float,max_tile_rgb_difference:float,peak_rgb_difference:int}}
      */
-    public function inspect(array $intent, array $samples, ?Image $reference = null, ?Image $opening = null): array
+    public function inspect(array $intent, array $samples, ?Image $reference = null, ?Image $opening = null, array $portraits = []): array
     {
         $times = array_keys($samples);
         $instruction = $samples === []
@@ -51,6 +52,11 @@ final readonly class AssessShotQuality
             : ' When reflection or the saved shot text calls for a reflected gesture, compare the source with its image in the same video frame. Check separately whether the corresponding hand/contact is visible and whether reflected and source mouths have matching open/closed shapes. Cite the source pose and the reflected pose at the sampled time for each visible contradiction. Follow any scripted delay or independent double. Occlusion or a narrow surface may hide a feature; distinguish an unobservable gesture from a contradictory pose. Never assign a speaking voice from stills.';
 
         $attachments = array_values($samples);
+
+        if ($portraits !== []) {
+            array_push($attachments, ...array_values($portraits));
+            $instruction .= ' The next ' . count($portraits) . ' attachments after the timed frames are labeled character appearance references, not video frames. Compare visible facial structure, hair, clothing and permanent details with the corresponding character across close-ups, reactions and wider views. Respect scripted changes and differences of expression, angle and lighting. Cite the specific visible mismatch and actual video time. Do not infer a mismatch from a hidden or blurred face.';
+        }
 
         if ($reference instanceof Image) {
             $attachments[] = $reference;

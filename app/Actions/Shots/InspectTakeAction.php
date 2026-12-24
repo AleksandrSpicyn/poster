@@ -10,6 +10,7 @@ use App\Classes\Story\InspectionFrames;
 use App\Data\Shots\TakeIntervalData;
 use App\Data\Shots\TakeTranscriptData;
 use App\Enums\SeriesAudioMode;
+use App\Enums\ShotDefectKind;
 use App\Models\Prompt;
 use App\Models\Series;
 use App\Repositories\GenerationOperationRepository;
@@ -86,7 +87,12 @@ final readonly class InspectTakeAction
             $receipt = $this->operations->videoOperationForPreview($take)->result_snapshot ?? [];
             $mode = CompileShotPreview::openingMode($receipt['submission_payload'] ?? null);
             $opening = $mode !== null ? $this->reference->opening($take, $series, $receipt, $path) : null;
-            $frames = InspectionFrames::sample($sourcePath, $evidence['duration_ms'], $path, $this->frameCount, $plannedTime, (int) ($reference instanceof Image) + (int) ($opening instanceof Image), exactTimes: true, window: $window);
+            $transition = is_array($candidates) ? collect($candidates)->whereStrict('possible_flash', false)->sortByDesc('score')->first() : null;
+            $transitionMs = data_get($transition, 'frame_ms');
+            $frames = InspectionFrames::sample($sourcePath, $evidence['duration_ms'], $path, $this->frameCount, $plannedTime, (int) ($reference instanceof Image) + (int) ($opening instanceof Image), exactTimes: true, window: $window, transitionMs: is_int($transitionMs) ? $transitionMs : null);
+            $slots = 10 - count($frames) - (int) ($reference instanceof Image) - (int) ($opening instanceof Image);
+            $portraits = $this->reference->portraits($take, $series, $path, $slots);
+            $evidence['identity_reference_ids'] = array_keys($portraits);
             $intent = ['video_prompt' => $take->input_snapshot['video_prompt'] ?? null, 'planned_state' => $take->input_snapshot['planned_state'] ?? null];
 
             $intent['continuous_take'] = $continuous;
@@ -105,7 +111,14 @@ final readonly class InspectTakeAction
                 $evidence['intermediate_frame'] = ['time_ms' => $plannedTime, 'sampled' => $sampled, 'reference_attached' => $reference instanceof Image];
             }
 
-            $visual = $this->assess->inspect($intent, $frames, $reference, $opening);
+            $visual = $this->assess->inspect($intent, $frames, $reference, $opening, $portraits);
+
+            foreach ($evidence['dialogue_acoustics'] as $line) {
+                if ($line['near_silent'] === true) {
+                    $visual['findings'][] = ['kind' => ShotDefectKind::AUDIO->value, 'frame_ms' => null, 'confidence' => 1.0,
+                        'evidence' => 'Реплика ' . $line['line'] . '. В запланированном интервале моносигнал почти неслышен. Проверьте звук и время начала речи.'];
+                }
+            }
 
             if ($transcript !== null && $nativeDialogue !== []) {
                 Cache::put($transcriptKey, $transcript->toArray(), now()->addDays(30));
