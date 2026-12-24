@@ -1,10 +1,11 @@
-"""Replace an isolated blank rectangle from adjacent frames, keeping all other YUV samples intact."""
+"""Restore an isolated blank rectangle or a transient local distortion from adjacent frames, keeping all other YUV samples intact."""
 
 import argparse
 import hashlib
 import json
 import os
 import tempfile
+from collections import deque
 from pathlib import Path
 
 import av
@@ -46,8 +47,57 @@ def rectangles(a, b, c):
             yield (x, y, dx, dy)
 
 
-def find_regions(path):
-    older = previous = None
+def distortion_seed(a, b, c):
+    stable = cv.absdiff(a, c) < 12
+    spike = stable & (cv.absdiff(a, b) > 24) & (cv.absdiff(c, b) > 24)
+    return spike.astype(np.uint8)
+
+
+def distortions(a, b, c):
+    """Look for a local feature jumping out and back, with a stable surrounding ring."""
+    seed = distortion_seed(a, b, c)
+    h, w = seed.shape
+    radius = max(5, round(min(h, w)*.02))
+    mask = cv.dilate(seed, cv.getStructuringElement(cv.MORPH_ELLIPSE, (2*radius+1,)*2))
+    _, _, components, _ = cv.connectedComponentsWithStats(mask)
+    for x, y, dx, dy, _ in components[1:].tolist():
+        x, y = x-x%2, y-y%2
+        dx, dy = dx+dx%2+2, dy+dy%2+2
+        if min(x, y, w-x-dx, h-y-dy) < 4 or dx*dy > .04*b.size:
+            continue
+        roi = np.s_[y:y+dy, x:x+dx]
+        if seed[roi].sum() < max(40, dx*dy*.025):
+            continue
+        first, middle, last = a[roi], b[roi], c[roi]
+        reference = cv.addWeighted(first, .5, last, .5, 0)
+        diff = cv.absdiff(reference, middle)
+        border = diff.copy()
+        border[4:-4, 4:-4] = 0
+        if (np.percentile(border, 99) > 10 or cv.absdiff(first, last).mean() > 3
+                or np.percentile(cv.absdiff(first, last), 95) > 10):
+            continue
+        points = cv.goodFeaturesToTrack(reference, 40, .02, 3)
+        if points is None or len(points) < 4:
+            continue
+        kwargs = {"winSize": (11, 11), "maxLevel": 2}
+        moved, valid, _ = cv.calcOpticalFlowPyrLK(reference, middle, points, None, **kwargs)
+        back, ok, _ = cv.calcOpticalFlowPyrLK(middle, reference, moved, None, **kwargs)
+        good = (valid.ravel() > 0) & (ok.ravel() > 0)
+        good &= np.linalg.norm((back-points).reshape(-1, 2), axis=1) < 1.5
+        shifts = np.linalg.norm((moved-points).reshape(-1, 2), axis=1)[good]
+        if sum(shifts >= max(3, radius*.4)) >= 2 and sum(shifts < 1.5) >= 2:
+            yield x, y, dx, dy
+
+
+def isolated(frames, box):
+    x, y, width, height = box
+    crops = [image[y:y+height, x:x+width] for image in frames]
+    before, enter, leave, after = [cv.absdiff(a, b).mean() for a, b in zip(crops, crops[1:])]
+    return min(enter, leave) >= 3*max(1, before, after)
+
+
+def find_regions(path, deformation=False):
+    window = deque(maxlen=5 if deformation else 3)
     with open_video(path) as source:
         video = source.streams.video[0]
         if not video.duration or video.duration*video.time_base > 600 or video.start_time != 0:
@@ -56,11 +106,22 @@ def find_regions(path):
             scale = min(1, 384/max(frame.width, frame.height))
             gray = frame.reformat(width=round(frame.width*scale), height=round(frame.height*scale),
                                   format="gray").to_ndarray()
-            if older is not None and transient_boxes(older[0], previous[0], gray):
-                triple = [v.to_ndarray(format="gray") for v in (older[1], previous[1], frame)]
-                for box in rectangles(*triple):
-                    yield {"frame": i-1, "time_ms": round(previous[1].time*1000), "box_px": box}
-            older, previous = previous, (gray, frame)
+            window.append((gray, frame))
+            if len(window) < window.maxlen:
+                continue
+            mid = len(window)//2
+            triple = [window[k][0] for k in (mid-1, mid, mid+1)]
+            if deformation:
+                seed = distortion_seed(*triple)
+                if seed.sum() < 5 or cv.boxFilter(seed, cv.CV_32F, (9, 9), normalize=False).max() < 5:
+                    continue
+            elif not transient_boxes(*triple):
+                continue
+            images = [v.to_ndarray(format="gray") for _, v in window]
+            find = distortions if deformation else rectangles
+            for box in find(*images[mid-1:mid+2]):
+                if not deformation or isolated(images, box):
+                    yield {"frame": i-mid, "time_ms": round(window[mid][1].time*1000), "box_px": box}
 
 
 def restore(a, b, c, box):
@@ -98,6 +159,8 @@ def encode(path, preview, defect):
         out = dest.add_stream("libx264", rate=video.average_rate, options={"crf": "0", "preset": "veryfast"})
         encoder = out.codec_context
         encoder.width, encoder.height, encoder.pix_fmt = ctx.width, ctx.height, ctx.pix_fmt
+        if video.sample_aspect_ratio:
+            encoder.sample_aspect_ratio = video.sample_aspect_ratio
         out.time_base = out.codec_context.time_base = video.time_base
         for key in ("color_range", "color_primaries", "color_trc", "colorspace"):
             setattr(out.codec_context, key, getattr(ctx, key))
@@ -156,13 +219,13 @@ def audio_signature(path):
     return signature.digest()
 
 
-def repair(path, output):
+def repair(path, output, deformation=False):
     if output.exists() or output.suffix != ".mp4":
         raise ValueError("Expected an unused MP4 destination")
     original = digest(path)
-    candidates = list(find_regions(path))
+    candidates = list(find_regions(path, deformation))
     if len(candidates) != 1:
-        raise ValueError("Expected one isolated blank rectangle")
+        raise ValueError("Expected one isolated repair candidate")
     defect = candidates[0]
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         preview = Path(tmp) / "preview.mp4"
@@ -175,7 +238,7 @@ def repair(path, output):
             for frame in source.decode(video=0):
                 update(actual, frame, frame.to_ndarray())
         if (actual.digest() != expected or audio_signature(path) != audio_signature(preview)
-                or list(find_regions(preview)) or digest(path) != original):
+                or list(find_regions(preview, deformation)) or digest(path) != original):
             raise ValueError("Verification failed")
         os.link(preview, output)
     return {"status": "preview", "source_sha256": original, "media_sha256": digest(output), "repair": defect}
@@ -185,5 +248,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--deformation", action="store_true", help="Check for a one-frame geometric distortion")
     args = parser.parse_args()
-    print(json.dumps(repair(args.source, args.output)))
+    print(json.dumps(repair(args.source, args.output, args.deformation)))

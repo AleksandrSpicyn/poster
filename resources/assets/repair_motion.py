@@ -34,6 +34,91 @@ def bounds(report, motion):
     return left, right
 
 
+def nearby_motion(frames, step, mouth):
+    """Find secondary motion outside the active mouth. These patches may include reflections."""
+    from inspect_continuity import change
+
+    h, w = frames[0].shape
+    radius = max(8, round(min(h, w)*.045))
+    x0, y0 = mouth
+    results = []
+    for y in range(radius, h-radius, max(4, radius*2//3)):
+        for x in range(radius, w-radius, max(4, radius*2//3)):
+            if not 3*radius < np.hypot(x-x0, y-y0) < 8*radius:
+                continue
+            box = [(x-radius)/w, (y-radius)/h, (x+radius)/w, (y+radius)/h]
+            changes = [change(a, b, box) for a, b in zip(frames, frames[1:])]
+            if None in changes:
+                continue
+            inside = [v for t, v in zip(step[1:], changes) if t]
+            outside = [v for t, v in zip(step[1:], changes) if not t]
+            if len(inside) < 2 or len(outside) < 2 or min(inside) < .04:
+                continue
+            contrast = float(np.mean(inside)-np.mean(outside))
+            if contrast > .07:
+                results.append((contrast, x, y, box))
+    selected = []
+    for contrast, x, y, box in sorted(results, reverse=True):
+        if all(np.hypot(x-px, y-py) > radius*2 for _, px, py, _ in selected):
+            selected.append((contrast, x, y, box))
+        if len(selected) == 10:
+            break
+    return [{"box": box, "contrast": round(value, 4)} for value, _, _, box in selected]
+
+
+def secondary_regions(path, window, motion):
+    left, right = window
+    cues = [cue for cue in motion["mouth_without_voice"] if left <= cue["start_ms"] <= right]
+    if not cues:
+        return []
+    frames, step = [], []
+    last = -1000
+    with open_video(path) as source:
+        for frame in source.decode(video=0):
+            ms = round(frame.time*1000)
+            if ms > right+550:
+                break
+            if ms < left-400 or ms-last < 180:
+                continue
+            if any(last < cut <= ms for cut in motion["cuts_ms"]) and frames:
+                return []
+            last = ms
+            scale = min(1, 960/max(frame.width, frame.height))
+            frames.append(frame.reformat(width=round(frame.width*scale), height=round(frame.height*scale),
+                                         format="gray").to_ndarray())
+            step.append(left+100 <= ms <= right)
+    if len(frames) < 5:
+        return []
+    return nearby_motion(frames, step, [v*scale for v in cues[0]["mouth_px"]])
+
+
+def check_secondary(path, regions, seam):
+    from inspect_continuity import change
+
+    last, previous = -1000, None
+    for region in regions:
+        region["seam_changes"] = []
+    with open_video(path) as source:
+        for frame in source.decode(video=0):
+            ms = round(frame.time*1000)
+            if ms > seam+400:
+                break
+            if ms < seam-400 or ms-last < 180:
+                continue
+            scale = min(1, 960/max(frame.width, frame.height))
+            gray = frame.reformat(width=round(frame.width*scale), height=round(frame.height*scale),
+                                  format="gray").to_ndarray()
+            if previous is not None:
+                for region in regions:
+                    delta = change(previous, gray, region["box"])
+                    region["seam_changes"].append(None if delta is None else round(delta, 4))
+            previous, last = gray, ms
+    for region in regions:
+        values = region["seam_changes"]
+        if len(values) < 2 or None in values or any(min(a, b) >= .1 for a, b in zip(values, values[1:])):
+            raise ValueError("Unresolved secondary motion around seam")
+
+
 def score(a, b):
     delta = np.abs(a-b)
     # Penalize local jumps even against a large, nearly static background.
@@ -132,7 +217,9 @@ def check_words(preview, report, model_dir, language):
     return {"words": words, "media_sha256": digest(preview), "gaps_rechecked": True}
 
 
-def repair(source, output, engine, report, model_dir=None, language=None):
+def repair(source, output, engine, report, model_dir=None, language=None, check_reflections=False):
+    if check_reflections and report is None:
+        raise ValueError("Reflection checks require the removed-word report")
     if report is not None and model_dir is None:
         raise ValueError("Dialogue edits require a local Whisper model")
     original = digest(source)
@@ -145,6 +232,10 @@ def repair(source, output, engine, report, model_dir=None, language=None):
     if window:
         cost, i, j = choose(frames, times, *window, before["speech"], before["cuts_ms"])
         start, end = times[i], times[j]
+        if check_reflections:
+            regions = secondary_regions(source, window, before)
+            if not regions:
+                raise ValueError("No secondary motion localized")
         check_pause(*decode(source), start, end)
         expected = np.concatenate((times[:i], times[j:]-(end-start)))
         options = splice(i, j, times, seconds)
@@ -177,6 +268,9 @@ def repair(source, output, engine, report, model_dir=None, language=None):
                        or any(c["start_ms"] < start+200 and c["end_ms"] > start-200
                               for c in after["mouth_without_voice"])):
             raise ValueError("Unresolved seam or residual mouth motion")
+        if check_reflections:
+            check_secondary(preview, regions, start)
+            action["secondary_regions"] = regions
         transcript = check_words(preview, report, model_dir, language) if window else None
         os.link(preview, output)
     return {"source_sha256": original, "media_sha256": digest(output), "status": "preview",
@@ -191,8 +285,9 @@ if __name__ == "__main__":
     parser.add_argument("--dialogue-report", type=Path, help="Use a verified removed word instead of flash repair")
     parser.add_argument("--model-dir", type=Path, help="Local Whisper directory for speech verification")
     parser.add_argument("--language")
+    parser.add_argument("--check-reflections", action="store_true")
     args = parser.parse_args()
     with detector(args.model) as model:
         result = repair(args.source, args.output, model,
-                        json.loads(args.dialogue_report.read_text()) if args.dialogue_report else None, args.model_dir, args.language)
+                        json.loads(args.dialogue_report.read_text()) if args.dialogue_report else None, args.model_dir, args.language, args.check_reflections)
         print(json.dumps(result))

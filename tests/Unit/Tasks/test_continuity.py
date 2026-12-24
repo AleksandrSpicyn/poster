@@ -6,12 +6,14 @@ from fractions import Fraction
 from pathlib import Path
 
 import av
+import cv2 as cv
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "resources/assets"))
-from inspect_continuity import MotionPair, ObjectTrack, speakers, validated
+from inspect_continuity import MotionPair, ObjectTrack, reconcile, speakers, suggestions, validated
 from inspect_performance import MODEL_SHA256, digest
-from repair_region import rectangles, repair, restore, transient_boxes
+from repair_motion import nearby_motion
+from repair_region import distortions, isolated, rectangles, repair, restore, transient_boxes
 
 
 class ContinuityTest(unittest.TestCase):
@@ -127,3 +129,45 @@ class ContinuityTest(unittest.TestCase):
                 self.assertEqual([f.duration*f.time_base*1000 for f in output.decode(video=0)], lengths)
             with self.assertRaises(ValueError):
                 repair(path, preview)
+
+    def test_automatic_regions_need_detail_and_do_not_duplicate_one_another(self):
+        picture = np.random.default_rng(42).integers(0, 255, (200, 200), dtype=np.uint8)
+        regions = suggestions(picture, np.roll(picture, 3, axis=1), 200)
+        self.assertEqual(len(regions), 5)
+        self.assertFalse(suggestions(picture*0, picture*0, 200))
+        for item in regions:
+            self.assertTrue(all(0 <= n <= 1 for n in item["box"]))
+            self.assertEqual(item["frame_ms"], 200)
+
+    def test_cropped_view_can_fill_a_gap_but_must_not_override_conflicting_evidence(self):
+        primary = [{"character": None, "status": "inconclusive"}, {"character": "A"},
+                   {"character": None, "status": "multiple_moving_mouths"}]
+        secondary = [{"character": "B", "status": "visual_speaker_candidate"}]*3
+        result = reconcile(primary, secondary)
+        self.assertEqual([s["character"] for s in result], ["B", None, None])
+        self.assertEqual(result[1]["status"], "conflicting_views")
+
+    def test_secondary_motion_is_distinct_from_the_speaking_mouth(self):
+        rng = np.random.default_rng(24)
+        frames = [np.full((160, 160), 120, np.uint8) for _ in range(7)]
+        for i, frame in enumerate(frames):
+            patch = rng.integers(0, 255, (16, 16), dtype=np.uint8)
+            frame[72:88, 32:48] = patch
+            frame[72:88, 80:96] = patch
+        frames[0] = frames[1]
+        frames[-1] = frames[-2]
+        hits = nearby_motion(frames, [False, False, True, True, True, True, False], (40, 80))
+        self.assertTrue(hits)
+        self.assertTrue(all(item["box"][0] > .3 for item in hits))
+
+    def test_deformation_requires_an_isolated_excursion_between_stable_neighbors(self):
+        rng = np.random.default_rng(19)
+        base = cv.GaussianBlur(rng.integers(0, 255, (400, 400), dtype=np.uint8), (5, 5), 1)
+        y, x = np.indices(base.shape, dtype=np.float32)
+        shift = 7*np.exp(-((x-160)**2+(y-180)**2)/180)
+        warped = cv.remap(base, x, y-shift, cv.INTER_LINEAR)
+        regions = list(distortions(base, warped, base))
+        self.assertEqual(len(regions), 1)
+        self.assertTrue(isolated([base, base, warped, base, base], regions[0]))
+        self.assertFalse(isolated([warped, base, warped, base, warped], regions[0]))
+        self.assertFalse(list(distortions(base, warped, warped)))

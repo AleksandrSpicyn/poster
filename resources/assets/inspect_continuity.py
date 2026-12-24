@@ -10,7 +10,7 @@ import cv2 as cv
 import numpy as np
 
 from inspect_motion import assess, detector, mouths, track_samples
-from repair_region import rectangles, transient_boxes
+from repair_region import find_regions, rectangles, transient_boxes
 from inspect_performance import MODEL_SHA256, digest, local, open_video
 
 
@@ -21,8 +21,8 @@ def face_vote(faces, target, sample, refs, width, height):
         if ref["kind"] != "face" or ref["character"] != name or hit["status"] != "candidate":
             continue
         x, y = hit["center"]
-        # Compare against the estimated middle of the face, not the mouth itself.
-        distances = sorted((math.hypot(x*width-px, y*height-py+.19*size)/size, track)
+        # A matching face patch can cover the eyes or forehead as well as the cheeks.
+        distances = sorted((math.hypot(x*width-px, max(0, py-.5*size-y*height, y*height-py+.19*size))/size, track)
                            for track, (px, py, size) in faces.items())
         if not distances or distances[0][1] != target or distances[0][0] > .8:
             continue
@@ -195,12 +195,71 @@ class MotionPair:
             self.events[-1]["to_ms"] = ms
 
 
+def suggestions(first, current, ms, limit=5):
+    """Rank distinct, trackable patches by detail and change within one shot."""
+    h, w = current.shape
+    radius = max(8, round(min(h, w)*.081))
+    if min(h, w) <= radius*2:
+        return []
+    detail = cv.cornerMinEigenVal(current, 5)
+    delta = cv.absdiff(first, current).astype(np.float32)
+    weight = cv.blur(detail, (radius, radius)) * (1+cv.blur(delta, (radius, radius))/8)
+    weight[:radius] = weight[-radius:] = 0
+    weight[:, :radius] = weight[:, -radius:] = 0
+    regions = []
+    for _ in range(limit*3):
+        _, peak, _, (x, y) = cv.minMaxLoc(weight)
+        if peak < .0002 or len(regions) >= limit:
+            break
+        cv.circle(weight, (x, y), radius*2, 0, -1)
+        patch = current[y-radius:y+radius, x-radius:x+radius]
+        if patch.std() < 12:
+            continue
+        search = first[max(0, y-radius*2):y+radius*2, max(0, x-radius*2):x+radius*2]
+        correlation = cv.matchTemplate(search, patch, cv.TM_CCOEFF_NORMED)
+        if correlation.max() < .7:
+            continue
+        regions.append({"name": f"patch-{ms}-{len(regions)}", "frame_ms": ms,
+                        "box": [(x-radius)/w, (y-radius)/h, (x+radius)/w, (y+radius)/h]})
+    return regions
+
+
+def profile_samples(engine, frame):
+    import av
+
+    rgb = frame.to_ndarray(format="rgb24")
+    h, w = rgb.shape[:2]
+    side = round(.73*min(h, w))
+    top = min(h-side, round(.32*min(h, w)))
+    faces = []
+    for left in (0, w-side):
+        crop = av.VideoFrame.from_ndarray(rgb[top:top+side, left:left+side], format="rgb24")
+        for x, y, size, gap in mouths(engine, crop):
+            x, y = x+left, y+top
+            if not any(math.hypot(x-px, y-py) < .35*max(scale, size) for px, py, scale, _ in faces):
+                faces.append((x, y, size, gap))
+    return faces
+
+
+def reconcile(primary, tiled):
+    for line, extra in zip(primary, tiled, strict=True):
+        if extra["character"] is None:
+            continue
+        if line["character"] and line["character"] != extra["character"]:
+            line.update(status="conflicting_views", character=None, evidence_ms=[])
+        elif not line["character"] and line["status"] != "multiple_moving_mouths":
+            line.update(extra, view="overlapping_crops")
+    return primary
+
+
 def inspect(path, row, engine, objects=()):
     samples, cuts, losses, defects = [], [], [], []
     older = previous = anchor = None
     first = middle = None
     repairs = []
     last_face = -1000
+    auto, active, tiled = [], [], []
+    scan = True
     named = {obj.name: obj for obj in objects}
     if len(named) != len(objects) or any(obj.mirrors == obj.name for obj in objects):
         raise ValueError("Expected distinct object names")
@@ -219,6 +278,10 @@ def inspect(path, row, engine, objects=()):
             if previous is not None and cv.absdiff(previous, gray).mean() > 28:
                 cuts.append(ms)
                 older = anchor = None
+                scan = True
+            for obj in active:
+                obj.observe(gray, ms, bool(cuts and ms == cuts[-1]))
+            active = [obj for obj in active if not obj.finished]
             for obj in objects:
                 obj.observe(gray, ms, bool(cuts and ms == cuts[-1]))
             for pair in pairs:
@@ -232,15 +295,28 @@ def inspect(path, row, engine, objects=()):
                     defects.append({"frame": index-1, "time_ms": last_ms, "boxes": boxes})
             if anchor is None or ms-anchor_ms >= 200:
                 if anchor is not None:
+                    if scan:
+                        for item in suggestions(anchor, gray, ms):
+                            obj = ObjectTrack(item)
+                            obj.observe(gray, ms, False)
+                            active.append(obj)
+                            auto.append(obj)
+                        scan = False
                     for region in missing_regions(anchor, gray):
                         losses.append({"from_ms": anchor_ms, "to_ms": ms, **region})
                 anchor, anchor_ms = gray, ms
             if ms-last_face >= 100 and any(s["start_ms"]-150 <= ms <= s["end_ms"]+150 for s in spans):
                 samples.append((ms, mouths(engine, frame)))
+                if any(s.get("word_count") and s["start_ms"]-150 <= ms <= s["end_ms"]+150 for s in spans):
+                    tiled.append((ms, profile_samples(engine, frame)))
                 last_face = ms
             older, previous, last_ms = previous, gray, ms
             first, middle = middle, frame
-    return {"speech": speakers(row, samples, cuts, width, height), "cuts_ms": cuts,
+    speech = speakers(row, samples, cuts, width, height)
+    if tiled:
+        reconcile(speech, speakers(row, tiled, cuts, width, height))
+    return {"speech": speech, "cuts_ms": cuts,
+            "auto_regions": [dict(obj.summary(), box=obj.box, frame_ms=obj.start) for obj in auto],
             "motion_mismatches": [event for pair in pairs for event in pair.events],
             "objects": [obj.summary() for obj in objects], "local_track_losses": losses, "transients": defects, "blank_rectangles": repairs}
 
@@ -266,6 +342,7 @@ def main():
     for name in ("root", "cast", "model"):
         parser.add_argument("--"+name, type=Path, required=True)
     parser.add_argument("--objects", type=Path, help="Optional private JSON array of shot anchors")
+    parser.add_argument("--scan-deformations", action="store_true", help="Also inspect isolated local geometry changes")
     args = parser.parse_args()
     anchors = json.loads(args.objects.read_text()) if args.objects else []
     cv.setNumThreads(1)
@@ -282,6 +359,8 @@ def main():
                 objects = [ObjectTrack(a) for a in anchors if all(a[key] == row[key]
                                                                 for key in ("series", "file", "media_sha256"))]
                 analysis = inspect(path, row, engine, objects)
+                if args.scan_deformations:
+                    analysis["deformations"] = list(find_regions(path, deformation=True))
                 if digest(path) != row["media_sha256"]:
                     raise ValueError("Source changed")
                 result.update(analysis)
