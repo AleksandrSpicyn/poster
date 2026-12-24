@@ -12,6 +12,7 @@ import av
 import numpy as np
 from faster_whisper import WhisperModel
 
+from accept_dialogue import assess
 from inspect_performance import digest, open_video
 from repair_dialogue import decode, mux, token
 from review_dialogue import review
@@ -194,11 +195,15 @@ def process(source, script, output, model, language, report, selector=()):
             raise ValueError("Source or script changed during processing")
         media_hash = digest(cut)
         errors = [span[key] - line[key] for line, span in zip(lines, after) for key in ("start_ms", "end_ms")]
+        transcript = {"media_sha256": media_hash, "words": isolated, "gaps_rechecked": True}
+        decision = assess(cut, points, post, model, language, stretch, lines, transcript)
+        if digest(cut) != media_hash or digest(source) != checksum or digest(script) != report["script_sha256"]:
+            raise ValueError("Media or script changed during acceptance")
         os.link(cut, output)
         report.update(status="preview", media_sha256=media_hash, verified_frames=count,
                       timeline_ms=points, before=before, after=after, errors_ms=errors,
                       full_mix_words=post["full_mix_words"], asr_disagreement=post["asr_disagreement"],
-                      transcript={"media_sha256": media_hash, "words": isolated, "gaps_rechecked": True})
+                      transcript=transcript, timing_acceptance=decision)
 
 
 def main():
