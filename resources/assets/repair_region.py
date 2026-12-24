@@ -146,7 +146,7 @@ def update(signature, frame, pixels):
     signature.update(pixels.tobytes())
 
 
-def encode(path, preview, defect):
+def encode(path, preview, defect, edit=None):
     expected = hashlib.sha256()
     with open_video(path) as source, av.open(str(preview), "w", format="mp4") as dest:
         if len(source.streams.video) != 1 or len(source.streams.audio) > 1 or len(source.streams) != 1+len(source.streams.audio):
@@ -177,6 +177,8 @@ def encode(path, preview, defect):
                 dest.mux(packet)
 
         def write(frame, pixels):
+            if edit is not None:
+                pixels = edit(frame, pixels)
             update(expected, frame, pixels)
             image = av.VideoFrame.from_ndarray(pixels, format="yuv420p")
             image.pts, image.time_base = frame.pts, frame.time_base
@@ -195,7 +197,7 @@ def encode(path, preview, defect):
                 pixels = frame.to_ndarray()
                 if previous is not None:
                     image, data = previous
-                    if index-1 == defect["frame"]:
+                    if defect is not None and index-1 == defect["frame"]:
                         data = restore(older, data, pixels, defect["box_px"])
                     write(image, data)
                     older = data
@@ -227,9 +229,16 @@ def repair(path, output, deformation=False):
     if len(candidates) != 1:
         raise ValueError("Expected one isolated repair candidate")
     defect = candidates[0]
+    export(path, output, original, defect, lambda preview: not list(find_regions(preview, deformation)))
+    return {"status": "preview", "source_sha256": original, "media_sha256": digest(output), "repair": defect}
+
+
+def export(path, output, original, defect, verify, edit=None):
+    if output.exists() or output.suffix != ".mp4":
+        raise ValueError("Expected an unused MP4 destination")
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         preview = Path(tmp) / "preview.mp4"
-        expected = encode(path, preview, defect)
+        expected = encode(path, preview, defect, edit)
         actual = hashlib.sha256()
         with open_video(preview) as source, open_video(path) as original_video:
             stream, reference = source.streams.video[0], original_video.streams.video[0]
@@ -238,10 +247,9 @@ def repair(path, output, deformation=False):
             for frame in source.decode(video=0):
                 update(actual, frame, frame.to_ndarray())
         if (actual.digest() != expected or audio_signature(path) != audio_signature(preview)
-                or list(find_regions(preview, deformation)) or digest(path) != original):
+                or not verify(preview) or digest(path) != original):
             raise ValueError("Verification failed")
         os.link(preview, output)
-    return {"status": "preview", "source_sha256": original, "media_sha256": digest(output), "repair": defect}
 
 
 if __name__ == "__main__":
