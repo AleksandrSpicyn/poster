@@ -2,14 +2,16 @@
 import sys
 import tempfile
 import unittest
+from fractions import Fraction
 from pathlib import Path
 
+import av
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "resources/assets"))
 from inspect_continuity import MotionPair, ObjectTrack, speakers, validated
 from inspect_performance import MODEL_SHA256, digest
-from repair_region import rectangles, restore, transient_boxes
+from repair_region import rectangles, repair, restore, transient_boxes
 
 
 class ContinuityTest(unittest.TestCase):
@@ -96,3 +98,32 @@ class ContinuityTest(unittest.TestCase):
         base[0, 0] = 5
         np.testing.assert_array_equal(fixed, base)
         self.assertEqual(damaged[452, 224], 0)
+
+    def test_variable_frame_clock_including_last_duration_survives_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/"input.mp4"
+            preview = Path(directory)/"output.mp4"
+            lengths = [40, 50, 40, 50, 20]
+            with av.open(str(path), "w") as container:
+                stream = container.add_stream("libx264", rate=25, options={"crf": "0", "tune": "zerolatency"})
+                stream.codec_context.width = stream.codec_context.height = 128
+                stream.codec_context.sample_aspect_ratio = Fraction(1, 1)
+                stream.codec_context.time_base = Fraction(1, 1000)
+                for i, duration in enumerate(lengths):
+                    plane = np.full((192, 128), 128, np.uint8)
+                    if i == 2:
+                        plane[40:50, 50:60] = 16
+                    frame = av.VideoFrame.from_ndarray(plane, format="yuv420p")
+                    frame.time_base, frame.pts = Fraction(1, 1000), sum(lengths[:i])
+                    for packet in stream.encode(frame):
+                        packet.duration = duration
+                        container.mux(packet)
+                container.mux(stream.encode(None))
+
+            result = repair(path, preview)
+
+            self.assertEqual(result["repair"]["frame"], 2)
+            with av.open(str(preview)) as output:
+                self.assertEqual([f.duration*f.time_base*1000 for f in output.decode(video=0)], lengths)
+            with self.assertRaises(ValueError):
+                repair(path, preview)

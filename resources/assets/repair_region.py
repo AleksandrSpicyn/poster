@@ -81,7 +81,7 @@ def restore(a, b, c, box):
 
 
 def update(signature, frame, pixels):
-    signature.update(str(frame.pts * frame.time_base).encode())
+    signature.update(str((frame.pts * frame.time_base, frame.duration * frame.time_base)).encode())
     signature.update(pixels.tobytes())
 
 
@@ -106,11 +106,19 @@ def encode(path, preview, defect):
         older = previous = None
         index = 0
 
+        durations = {}
+
+        def mux(packets):
+            for packet in packets:
+                packet.duration = durations.pop(packet.pts)
+                dest.mux(packet)
+
         def write(frame, pixels):
             update(expected, frame, pixels)
             image = av.VideoFrame.from_ndarray(pixels, format="yuv420p")
             image.pts, image.time_base = frame.pts, frame.time_base
-            dest.mux(out.encode(image))
+            durations[frame.pts] = frame.duration
+            mux(out.encode(image))
 
         for packet in source.demux():
             if packet.stream.type == "audio":
@@ -131,7 +139,9 @@ def encode(path, preview, defect):
                 previous = (frame, pixels)
                 index += 1
         write(*previous)
-        dest.mux(out.encode(None))
+        mux(out.encode(None))
+        if durations:
+            raise ValueError("Incomplete video encoding")
     return expected.digest()
 
 
@@ -158,7 +168,10 @@ def repair(path, output):
         preview = Path(tmp) / "preview.mp4"
         expected = encode(path, preview, defect)
         actual = hashlib.sha256()
-        with open_video(preview) as source:
+        with open_video(preview) as source, open_video(path) as original_video:
+            stream, reference = source.streams.video[0], original_video.streams.video[0]
+            if stream.duration*stream.time_base != reference.duration*reference.time_base:
+                raise ValueError("Video duration changed")
             for frame in source.decode(video=0):
                 update(actual, frame, frame.to_ndarray())
         if (actual.digest() != expected or audio_signature(path) != audio_signature(preview)
