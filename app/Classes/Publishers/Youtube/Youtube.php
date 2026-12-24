@@ -10,6 +10,7 @@ use App\Classes\Publishers\VerifiablePublisher;
 use App\Data\PublishVideoData;
 use App\Data\VerifiedPublicationData;
 use App\Exceptions\PublicationVerificationException;
+use App\Exceptions\YoutubePublicationException;
 use App\Models\Channel;
 use App\Models\Prompt;
 use App\Support\Integrations\Payload;
@@ -46,34 +47,45 @@ class Youtube extends AbstractPublisher implements VerifiablePublisher
 
     public function publish(): bool
     {
+        $phase = 'preflight';
+
         try {
             $this->assertProjectActive();
 
+            $phase = 'oauth';
             $client = $this->getClient();
             $client->setDefer(true);
             $this->updateToken($client);
 
+            $phase = 'prepare_file';
             $video = new Video();
             $this->setStatus($video);
             $this->setSnippet($video);
 
             $media = $this->makeMedia($client, $video);
-            $status = $this->upload($media);
+            $status = $this->upload($media, $phase);
 
             if (! $status instanceof Video) {
                 throw new RuntimeException('Failed to upload video');
             }
 
-            Log::info('YouTube uploaded video ID: ' . $status->getId(), (array) $status);
+            $phase = 'save_receipt';
+            Log::info('YouTube uploaded video ID: ' . $status->getId());
 
             $id = Payload::string($status->getId(), 'id');
             $this->savePost($id, $this->getUrl($id));
         } catch (Throwable $e) {
+            $failure = new YoutubePublicationException($e, $phase);
             Log::error('YouTube publish failed.', [
                 'exception' => $e::class,
                 'channel' => $this->channel->id,
                 'source' => $this->getSourceId(),
+                'diagnostic' => $failure->getMessage(),
             ]);
+
+            if ($this->prompt instanceof PublishVideoData) {
+                throw $failure;
+            }
 
             return false;
         }
@@ -188,24 +200,24 @@ class Youtube extends AbstractPublisher implements VerifiablePublisher
         );
     }
 
-    private function upload(MediaFileUpload $media): mixed
+    private function upload(MediaFileUpload $media, string &$phase): mixed
     {
         $file = $this->prompt instanceof Prompt ? $this->prompt->getFirstMedia() : null;
 
         if ($file?->disk === 's3') {
-            return $this->files->withPath($file, function (string $path) use ($file, $media): mixed {
+            return $this->files->withPath($file, function (string $path) use ($file, $media, &$phase): mixed {
                 if (hash_file('sha256', $path) !== $file->getCustomProperty('checksum')) {
                     throw new RuntimeException('The video no longer matches its checksum.');
                 }
 
-                return $this->uploadPath($media, $path);
+                return $this->uploadPath($media, $path, $phase);
             });
         }
 
-        return $this->uploadPath($media, $this->getPath());
+        return $this->uploadPath($media, $this->getPath(), $phase);
     }
 
-    private function uploadPath(MediaFileUpload $media, ?string $videoPath): mixed
+    private function uploadPath(MediaFileUpload $media, ?string $videoPath, string &$phase): mixed
     {
         if (! $videoPath) {
             Log::error('YouTube: No media file found.');
@@ -224,6 +236,11 @@ class Youtube extends AbstractPublisher implements VerifiablePublisher
         $status = false;
 
         try {
+            // Separate metadata-only session initialization from the first media PUT.
+            $phase = 'session_init';
+            $media->getResumeUri();
+            $phase = 'upload_chunks';
+
             while (! $status && ! feof($handle)) {
                 $chunk = fread($handle, self::CHUNK_SIZE);
 

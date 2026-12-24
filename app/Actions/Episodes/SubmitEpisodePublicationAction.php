@@ -9,6 +9,7 @@ use App\Data\PublicationSubmissionData;
 use App\Enums\PublicationStatus;
 use App\Exceptions\FacebookRateLimitException;
 use App\Exceptions\PublicationRejectedException;
+use App\Exceptions\YoutubePublicationException;
 use App\Jobs\FinishEpisodePublicationJob;
 use App\Models\PublicationRequest;
 use App\Repositories\PublicationRequestRepository;
@@ -50,6 +51,9 @@ readonly class SubmitEpisodePublicationAction
             }
         } catch (FacebookRateLimitException $exception) {
             $this->requests->deferFacebookRequest($request, PublicationStatus::SUBMITTING, $exception->retryAt);
+        } catch (YoutubePublicationException $exception) {
+            $status = $exception->definitiveQuotaRejection ? PublicationStatus::FAILED : PublicationStatus::SUBMISSION_UNKNOWN;
+            $this->update->run($request, PublicationStatus::SUBMITTING, $status, error: $exception->getMessage());
         } catch (PublicationRejectedException $exception) {
             $this->update->run($request, PublicationStatus::SUBMITTING, PublicationStatus::FAILED, error: $exception->getMessage());
         } catch (Throwable $exception) {

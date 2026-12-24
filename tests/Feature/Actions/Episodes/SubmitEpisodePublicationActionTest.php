@@ -217,3 +217,42 @@ test('поздний контейнер не возобновляет закры
     Queue::assertNotPushed(FinishEpisodePublicationJob::class);
     Http::assertSentCount(1);
 });
+
+test('YouTube сохраняет безопасный код квоты и различает отказ до и после начала загрузки', function (bool $sessionAccepted, int $httpStatus, string $reason, PublicationStatus $expected): void {
+    Storage::fake('local');
+    ['assembly' => $assembly, 'channel' => $channel, 'user' => $user] = acceptedEpisodePublication();
+    $channel->update(['type' => 'youtube', 'credentials' => [
+        'access_token' => 'test-access', 'expires_in' => 3600, 'created' => now()->getTimestamp(),
+    ]]);
+    Queue::fake([PublishEpisodeJob::class, FinishEpisodePublicationJob::class]);
+    $error = new \GuzzleHttp\Psr7\Response($httpStatus, ['content-type' => 'application/json'], json_encode([
+        'error' => ['errors' => [['reason' => $reason, 'message' => 'secret-test-value https://upload.example.com/session-secret']]],
+    ], JSON_THROW_ON_ERROR));
+    $responses = $sessionAccepted ? [new \GuzzleHttp\Psr7\Response(200, ['location' => 'https://upload.example.com/session-secret']), $error] : [$error];
+    $handler = \Tests\Support\fakeGoogleClient(...$responses);
+    $request = app(RequestEpisodePublicationAction::class)->run($assembly, new PublishEpisodeData([$channel->id]), $user)->sole();
+    $request->update(['scheduled_at' => now()]);
+
+    app(SubmitEpisodePublicationAction::class)->run($request);
+    app(SubmitEpisodePublicationAction::class)->run($request->refresh());
+
+    expect($request->refresh()->status)->toBe($expected)
+        ->and($request->error_message)->toContain(
+            $sessionAccepted ? 'phase=upload_chunks' : 'phase=session_init',
+            'HTTP=' . $httpStatus,
+            'reason=' . ($reason === 'secret-unknown-reason' ? 'unrecognized' : $reason),
+        )
+        ->not->toContain('secret-test-value', 'session-secret', 'secret-unknown-reason')
+        ->and($request->submitted_at)->not->toBeNull()
+        ->and($request->published_at)->toBeNull()
+        ->and(Post::query()->exists())->toBeFalse()
+        ->and($handler->count())->toBe(0);
+    Queue::assertNotPushed(FinishEpisodePublicationJob::class);
+})->with([
+    'channel upload limit before any video bytes' => [false, 400, 'uploadLimitExceeded', PublicationStatus::FAILED],
+    'unrelated bad request' => [false, 400, 'invalidTitle', PublicationStatus::SUBMISSION_UNKNOWN],
+    'daily quota before any video bytes' => [false, 403, 'quotaExceeded', PublicationStatus::FAILED],
+    'channel limit after media session begins' => [true, 400, 'uploadLimitExceeded', PublicationStatus::SUBMISSION_UNKNOWN],
+    'unknown reason' => [false, 403, 'secret-unknown-reason', PublicationStatus::SUBMISSION_UNKNOWN],
+    'ambiguous server failure' => [false, 503, 'backendError', PublicationStatus::SUBMISSION_UNKNOWN],
+]);
