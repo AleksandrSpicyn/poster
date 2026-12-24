@@ -1,0 +1,74 @@
+"""Run dialogue review and non-destructive edits on all videos in a cast archive."""
+
+import argparse
+import json
+import subprocess
+from pathlib import Path
+
+import av
+from faster_whisper import WhisperModel
+
+from inspect_performance import batches, digest, local
+from retime_dialogue import process
+
+
+def resolve_script(folder, folders, binding, checksum):
+    if binding["media_sha256"] != checksum:
+        raise ValueError("Stale media binding")
+    script = local(folder, binding["script"])
+    if script.suffix != ".json" or any(root != folder and root.is_relative_to(folder)
+                                      and script.is_relative_to(root) for root in folders):
+        raise ValueError("Script outside production scope")
+    if digest(script) != binding["script_sha256"]:
+        raise ValueError("Stale script binding")
+    return script
+
+
+def run(root, profiles, bindings, output, model, language):
+    groups = batches(root, profiles, [])
+    folders = [(root / profile.get("root", ".")).resolve(strict=True) for profile in profiles]
+    known = {str((folder / path).relative_to(root)) for folder, _, files in groups for path in files}
+    if bindings.keys() - known:
+        raise ValueError("Manifest references unknown media")
+    if output.resolve().is_relative_to(root):
+        raise ValueError("Keep results outside the source archive")
+    output.mkdir()
+    with (output / "results.jsonl").open("x") as stream:
+        for folder, profile, files in groups:
+            for path in files:
+                source = local(folder, path)
+                key = str(source.relative_to(root))
+                report = {"file": key, "series": profile["series"], "language": language}
+                try:
+                    report["source_sha256"] = digest(source)
+                    binding = bindings.get(key)
+                    script = None
+                    selector = []
+                    if binding is not None:
+                        script = resolve_script(folder, folders, binding, report["source_sha256"])
+                        selector = binding.get("selector", [])
+                        report["binding"] = binding
+                    target = output / key
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    process(source, script, target, model, language, report, selector)
+                except (ValueError, KeyError, IndexError, TypeError, OSError, av.error.FFmpegError,
+                        subprocess.CalledProcessError) as error:
+                    report.update(status="blocked", reason=str(error))
+                print(json.dumps(report, ensure_ascii=False), file=stream, flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("root", "cast", "bindings", "output"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("--model-dir", type=Path, required=True)
+    parser.add_argument("--language", required=True)
+    args = parser.parse_args()
+    model = WhisperModel(str(args.model_dir.resolve(strict=True)), device="cpu", compute_type="int8",
+                         cpu_threads=4, local_files_only=True)
+    run(args.root.resolve(strict=True), json.loads(args.cast.read_text()), json.loads(args.bindings.read_text()),
+        args.output, model, args.language)
+
+
+if __name__ == "__main__":
+    main()

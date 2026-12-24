@@ -12,8 +12,9 @@ import av
 import numpy as np
 from faster_whisper import WhisperModel
 
-from inspect_performance import digest, open_video, soundtrack
-from repair_dialogue import asr, decode, evidence, mux, token
+from inspect_performance import digest, open_video
+from repair_dialogue import decode, mux, token
+from review_dialogue import review
 
 
 def check_lines(lines, spans, words):
@@ -134,16 +135,70 @@ def verify_picture(path, output, points):
         return count
 
 
-def isolated_words(path, spans, model, language):
-    # Whole-take ASR can attach the leading silence to the next word.
-    samples = soundtrack(path, 0)
-    words = []
-    for span in spans:
-        start = max(0, span["start_ms"] - 100)
-        end = min(len(samples) // 16, span["end_ms"] + 100)
-        span["words"] = asr["decode_window"](model, samples, language, start, end)
-        words.extend(span["words"])
+def checked_words(lines, assessment):
+    spans = assessment["segments"]
+    words = [word for span in spans for word in span["words"]]
+    check_lines(lines, spans, words)
+    if assessment["unmatched_regions_ms"]:
+        raise ValueError("Additional possible speech outside aligned regions")
+    if not all(s["majority"] and s["boundaries"]["stable"] for s in spans):
+        raise ValueError("Unstable speech regions or conflicting transcripts")
+    if len(assessment["full_mix_words"]) != len(words) and not assessment["unconfirmed_edge"]:
+        raise ValueError("Unexpected word count in full mix")
     return words
+
+
+def process(source, script, output, model, language, report, selector=()):
+    checksum = report["source_sha256"]
+    lines = None
+    if script:
+        report["script_sha256"] = digest(script)
+        if "binding" in report and report["script_sha256"] != report["binding"]["script_sha256"]:
+            raise ValueError("Script changed during analysis")
+        plan = json.loads(script.read_text())
+        for key in selector:
+            plan = plan[key]
+        lines = plan["dialogue"]
+    assessment = review(source, model, language, lines)
+    if digest(source) != checksum:
+        raise ValueError("Source changed during analysis")
+    report["source_review"] = assessment
+    before = assessment["segments"]
+    if not before and lines:
+        raise ValueError("No isolated speech for expected lines")
+    if not before or not lines:
+        report["status"] = "missing_script" if before else assessment["status"]
+        return
+    if len(lines) == len(before) and all(span["boundaries"]["within_tolerance"] for span in before):
+        check_lines(lines, before, [w for span in before for w in span["words"]])
+        report["status"] = "already_aligned" if assessment["status"] == "consistent" else "needs_review"
+        return
+    checked_words(lines, assessment)
+    if assessment["asr_disagreement"] and not assessment["unconfirmed_edge"]:
+        raise ValueError("Source words disputed by full mix")
+    pcm, rate = decode(source)
+    points = timeline(lines, before, round(pcm.shape[1] * 1000 / rate))
+    with tempfile.TemporaryDirectory(dir=output.parent) as folder:
+        video, cut = Path(folder) / "video.mp4", Path(folder) / "cut.mp4"
+        audio = stretch(pcm, rate, points)
+        picture(source, video, points)
+        mux(video, cut, audio, rate)
+        count = verify_picture(source, cut, points)
+        post = review(cut, model, language, lines, before)
+        report["cut_review"] = post
+        after = post["segments"]
+        isolated = checked_words(lines, post)
+        if not all(span["boundaries"]["within_tolerance"] for span in after):
+            raise ValueError("Speech outside tolerance after edit")
+        if digest(source) != checksum or report["script_sha256"] != digest(script):
+            raise ValueError("Source or script changed during processing")
+        media_hash = digest(cut)
+        errors = [span[key] - line[key] for line, span in zip(lines, after) for key in ("start_ms", "end_ms")]
+        os.link(cut, output)
+        report.update(status="preview", media_sha256=media_hash, verified_frames=count,
+                      timeline_ms=points, before=before, after=after, errors_ms=errors,
+                      full_mix_words=post["full_mix_words"], asr_disagreement=post["asr_disagreement"],
+                      transcript={"media_sha256": media_hash, "words": isolated, "gaps_rechecked": True})
 
 
 def main():
@@ -155,40 +210,11 @@ def main():
     args = parser.parse_args()
     if args.output.exists() or args.output.suffix != ".mp4":
         parser.error("Choose an unused MP4 path")
-    script_hash = digest(args.script)
-    lines = json.loads(args.script.read_text())["dialogue"]
-    checksum = digest(args.source)
-    pcm, rate = decode(args.source)
     model = WhisperModel(str(args.model_dir.resolve(strict=True)), device="cpu", compute_type="int8",
                          cpu_threads=4, local_files_only=True)
-    before, words = evidence(args.source, model, args.language)
-    check_lines(lines, before, words)
-    points = timeline(lines, before, round(pcm.shape[1] * 1000 / rate))
-    with tempfile.TemporaryDirectory(dir=args.output.parent) as folder:
-        video, cut = Path(folder) / "video.mp4", Path(folder) / "cut.mp4"
-        audio = stretch(pcm, rate, points)
-        picture(args.source, video, points)
-        mux(video, cut, audio, rate)
-        count = verify_picture(args.source, cut, points)
-        after, decoded = evidence(cut, model, args.language)
-        isolated = isolated_words(cut, after, model, args.language)
-        check_lines(lines, after, isolated)
-        if len(decoded) != len(words):
-            raise ValueError("Unexpected word count in full mix")
-        errors = [span[key] - line[key] for line, span in zip(lines, after) for key in ("start_ms", "end_ms")]
-        if max(map(abs, errors)) > 250 or digest(args.source) != checksum:
-            raise ValueError(f"Source changed or unexpected speech offsets {errors}")
-        if script_hash != digest(args.script):
-            raise ValueError("Script changed during processing")
-        media_hash = digest(cut)
-        report = {"status": "preview", "script_sha256": script_hash, "source_sha256": checksum,
-                  "media_sha256": media_hash, "verified_frames": count,
-                  "timeline_ms": points, "before": before, "after": after, "errors_ms": errors,
-                  "full_mix_words": decoded,
-                  "asr_disagreement": list(map(token, decoded)) != list(map(token, isolated)),
-                  "transcript": {"media_sha256": media_hash, "words": isolated, "gaps_rechecked": True}}
-        os.link(cut, args.output)
-        print(json.dumps(report, ensure_ascii=False))
+    report = {"source_sha256": digest(args.source)}
+    process(args.source, args.script, args.output, model, args.language, report)
+    print(json.dumps(report, ensure_ascii=False))
 
 
 if __name__ == "__main__":
