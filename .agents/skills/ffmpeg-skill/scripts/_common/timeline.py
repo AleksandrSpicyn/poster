@@ -1,6 +1,6 @@
-"""render.py project -> an editor's timeline (EDL, FCPXML, OTIO).
+"""render.py project -> an editor's timeline (EDL, FCPXML, XMEML, OTIO).
 
-`render.py project.json --export-timeline edit.fcpxml|.edl|.otio` hands a rough cut to a person
+`render.py project.json --export-timeline edit.fcpxml|.xml|.edl|.otio` hands a rough cut to a person
 who finishes it in Premiere, DaVinci Resolve or Final Cut. It is a translation, not a render:
 nothing is encoded, and every decision in the file is one the project already made.
 
@@ -15,10 +15,12 @@ the rendered one.
 Only what an editor timeline can carry is exported: clips (with in/out and speed), the
 transition between them, a music bed on its own audio track, and chapters as markers, on a
 sequence of the project's frame (sized by the rule fit.py renders it with). FCPXML also states
-how a clip of another aspect fills that frame (`adjust-conform`); EDL and OTIO cannot.
-Everything else in the project -- captions, graphics, overlays, the silence cut, fit/crop, a
-reframe the format cannot state, audio processing, loudness, the export preset -- is listed
-under `not_exported`, never silently dropped.
+how a clip of another aspect fills that frame (`adjust-conform`); EDL, XMEML and OTIO cannot.
+XMEML also places `image`, `logo` and `video` entries from `overlays[]` on their own upper video
+tracks with their timing, position, scale and opacity; FCPXML, EDL and OTIO leave overlays in
+`not_exported`. Everything else in the project -- captions, graphics, unexported overlays or
+overlay options, the silence cut, fit/crop, a reframe the format cannot state, audio processing,
+loudness, the export preset -- is listed under `not_exported`, never silently dropped.
 """
 import json
 import math
@@ -28,11 +30,11 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from _common.decision import MissingFpsError, aspect_ratio, frame_size, parse_time
-from _common.emit import warn
+from _common.decision import MissingFpsError, aspect_ratio, frame_size, frame_window, layer_defaults, parse_time, stream_starts
+from _common.emit import json_text, warn
 from _common.probe import display_size
 
-FORMATS = {".edl": "edl", ".fcpxml": "fcpxml", ".otio": "otio"}
+FORMATS = {".edl": "edl", ".fcpxml": "fcpxml", ".xml": "xmeml", ".otio": "otio"}
 # Common NTSC rates are stored as the exact ratio an editor expects, not as 29.97.
 _NTSC = {23.976: Fraction(24000, 1001), 29.97: Fraction(30000, 1001), 59.94: Fraction(60000, 1001),
          47.952: Fraction(48000, 1001), 119.88: Fraction(120000, 1001)}
@@ -76,7 +78,7 @@ def exact_rate(fps: float) -> Fraction:
     return frac
 
 
-def _number(value: Any, what: str) -> float:
+def _number(value: Any, what: str, *, low: Optional[float] = None, inclusive: bool = True) -> float:
     """A numeric project value (a rate, a size, a speed, a transition length) as a float, or a
     TimelineError naming it -- never float()'s traceback."""
     try:
@@ -85,6 +87,8 @@ def _number(value: Any, what: str) -> float:
         number = math.nan
     if not math.isfinite(number):
         raise TimelineError(f"{what}: {value!r} is not a number")
+    if low is not None and (number < low if inclusive else number <= low):
+        raise TimelineError(f"{what} must be {'non-negative' if low == 0 and inclusive else 'positive'}, got {value!r}")
     return number
 
 
@@ -198,7 +202,8 @@ def output_timecode_args(meta: Dict[str, Any], first_frame: Optional[float], rat
     return ["-metadata:s:v:0", f"timecode={label}", "-metadata", f"timecode={label}"]
 
 
-def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[str, Any]:
+def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel,
+          brand: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The editor-neutral timeline: every time in frames at `rate`.
 
     `probes` maps each resolved clip/music path to its probe(); `rel` resolves a project path
@@ -211,8 +216,8 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
             raise TimelineError(f"clips[{i}]: no src")
     frame = proj.get("frame") or {}
     first = probes[rel(clips_in[0]["src"])]
-    frame_fps = _number(frame["fps"], "frame.fps") if frame.get("fps") else None
-    fps = frame_fps or (first.get("video") or {}).get("fps")
+    frame_fps = _number(frame["fps"], "frame.fps", low=0, inclusive=False) if frame.get("fps") is not None else None
+    fps = frame_fps if frame_fps is not None else (first.get("video") or {}).get("fps")
     if not fps:
         raise TimelineError("no frame rate: the first clip has no video stream and project.frame.fps is not set")
     rate = exact_rate(float(fps))
@@ -224,8 +229,8 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
     ratio = aspect_ratio(aspect) if aspect else None
     if aspect and ratio is None:
         raise TimelineError(f"frame.aspect {aspect!r}: use W:H with whole numbers, like 16:9 (fit.py refuses it too)")
-    want_w, want_h = (int(_number(frame[k], f"frame.{k}")) if frame.get(k) else None for k in ("width", "height"))
-    if (want_w or 0) < 0 or (want_h or 0) < 0:
+    want_w, want_h = (int(_number(frame[k], f"frame.{k}")) if frame.get(k) is not None else None for k in ("width", "height"))
+    if (want_w is not None and want_w <= 0) or (want_h is not None and want_h <= 0):
         raise TimelineError(f"frame width/height must be positive, got {frame.get('width')!r} x {frame.get('height')!r}")
     src_w, src_h = _picture(first) or (1920, 1080)
     fit_mode = str(frame.get("fit") or "pad")
@@ -243,7 +248,7 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
 
     trans = proj.get("transition") or {}
     t_type = str(trans.get("type", "fade")) if len(clips_in) > 1 else "none"
-    d_frames = 0 if t_type == "none" else fr(_number(trans.get("duration", 0.5), "transition.duration"))
+    d_frames = 0 if t_type == "none" else fr(_number(trans.get("duration", 0.5), "transition.duration", low=0))
     notes: List[str] = []
     if d_frames and t_type != "fade":
         notes.append(f'transition "{t_type}" is exported as a cross dissolve: editors do not share xfade\'s other patterns')
@@ -266,15 +271,14 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
         # is the media's end -- the render clamps it there, so the timeline does too, and says so
         if dur > 0 and start >= dur:
             raise TimelineError(f"clips[{i}].in ({start:g}s) is at or past the end of {os.path.basename(src)} ({dur:.3f}s)")
-        if dur > 0 and end > dur + 1e-6:
-            notes.append(f"clips[{i}].out ({end:g}s) is past the end of {os.path.basename(src)} ({dur:.3f}s): "
-                         "the clip ends at the media's end, as the render cuts it")
-            end = dur
+        if dur > 0:
+            if end > dur + 1e-6:
+                notes.append(f"clips[{i}].out ({end:g}s) is past the end of {os.path.basename(src)} ({dur:.3f}s): "
+                             "the clip ends at the media's end, as the render cuts it")
+            end = min(end, dur)
         if end <= start:
             raise TimelineError(f"clip {i}: out ({end:g}) is not after in ({start:g})")
-        speed = _number(c.get("speed") or 1.0, f"clips[{i}].speed")
-        if not speed > 0:
-            raise TimelineError(f"clip {i}: speed must be positive, got {c.get('speed')!r}")
+        speed = _number(1.0 if c.get("speed") is None else c["speed"], f"clips[{i}].speed", low=0) or 1.0
         picture = _picture(meta)
         reframe = bool(picture and abs(Fraction(*picture) - Fraction(width, height)) > Fraction(1, 100))
         if reframe:
@@ -290,9 +294,9 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
                       "src_in": src_in, "src_out": src_out, "speed": speed,
                       "in_seconds": Fraction(start).limit_denominator(1000000), "rate": clip_rate,
                       "tc_start": tc_start, "tc_seconds": Fraction(tc_start) / clip_rate,
-                      "drop_frame": _drop_frame(tc.get("drop_frame"), clip_rate),
+                      "timecode": tc, "drop_frame": _drop_frame(tc.get("drop_frame"), clip_rate),
                       "length": math.floor(Fraction(src_out - src_in) / Fraction(speed) + Fraction(1, 2)),
-                      "media_frames": fr(dur), "has_video": bool(meta.get("video")),
+                      "media_frames": fr(dur), "media_seconds": Fraction(dur).limit_denominator(1000000), "has_video": bool(meta.get("video")),
                       "has_audio": bool(meta.get("audio")),
                       "picture": picture, "fps": clip_fps, "reframed": reframe, "trc": (meta.get("video") or {}).get("color_transfer")})
 
@@ -310,12 +314,23 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
         c["record_in"] = pos
         pos += c["visible"]
     total = pos
+    previous_transition_end = 0
+    for i in range(len(clips) - 1):
+        transition_start = clips[i + 1]["record_in"] - clips[i + 1]["trim_head"]
+        transition_end = transition_start + d_frames
+        if d_frames and (transition_start < 0 or transition_end > total or
+                         transition_start < previous_transition_end):
+            c = clips[0] if transition_start < 0 else clips[-1] if transition_end > total else clips[i]
+            raise TimelineError(f"clip {c['index']} ({c['name']}) is shorter than its transitions")
+        previous_transition_end = transition_end
 
     music = None
     audio = proj.get("audio") or {}
     if audio.get("music"):
         msrc = rel(audio["music"])
         mmeta = probes[msrc]
+        if not mmeta.get("audio"):
+            raise TimelineError(f"music {os.path.basename(msrc)} has no audio stream")
         mlen = min(fr(float(mmeta.get("duration") or 0.0)), total)
         if mlen > 0:
             music = {"src": os.path.abspath(msrc), "name": os.path.basename(msrc), "length": mlen,
@@ -353,16 +368,19 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
     dropped_audio = sorted(k for k in _AUDIO_NOT_EXPORTED if audio.get(k) not in (None, False, "", 0) and k != "music")
     if dropped_audio:
         not_exported.append("audio processing: " + ", ".join(dropped_audio))
-    return {"name": Path(str(proj.get("output") or "timeline")).stem, "rate": rate, "width": width, "height": height,
+    return {"name": Path(str(proj.get("output") or "timeline")).stem, "rate": rate,
+            "rate_source": "frame.fps" if frame_fps is not None else f"the first clip {clips[0]['name']}", "width": width, "height": height,
             "fit": fit_mode, "reframed": list(dict.fromkeys(reframed)),
             "clips": clips, "transition": t_type if d_frames else "none", "transition_frames": d_frames,
-            "music": music, "markers": markers, "total": total, "notes": notes, "not_exported": not_exported}
+            "music": music, "markers": markers, "total": total, "notes": notes, "not_exported": not_exported,
+            "overlays_in": proj.get("overlays"), "probes": probes, "rel": rel, "brand": brand,
+            "template_platform": str(proj["check"].get("platform") or "") if proj.get("template") and isinstance(proj.get("check"), dict) else ""}
 
 
 def _reframe_note(tl: Dict[str, Any], fmt: str) -> List[str]:
     """What `not_exported` says about the clips whose picture has another aspect than the
     sequence. FCPXML states each one's spatial conform (adjust-conform: fit for frame.fit pad,
-    fill for crop), so there only blur's blurred background is missing; EDL and OTIO have no
+    fill for crop), so there only blur's blurred background is missing; EDL, XMEML and OTIO have no
     field for a conform at all, so the editor's own default decides and the caller is told."""
     if not tl["reframed"]:
         return []
@@ -418,10 +436,10 @@ def to_edl(tl: Dict[str, Any]) -> str:
     if events > EDL_MAX_EVENTS:
         # A265: f"{n:03d}" wrote event 1000 as four digits, outside the field
         raise TimelineError(f"an EDL numbers its events in three digits (at most {EDL_MAX_EVENTS}); this timeline has "
-                            f"{events} -- export .fcpxml or .otio, or split the project")
+                            f"{events} -- export .fcpxml, .xml or .otio, or split the project")
     if hour + tl["total"] > fps_int * 86400:
         raise TimelineError(f"the timeline ({float(Fraction(tl['total']) / rate):.0f}s) runs past 24:00:00:00 when the "
-                            "EDL's record starts at 01:00:00:00 -- export .fcpxml or .otio, or split the project")
+                            "EDL's record starts at 01:00:00:00 -- export .fcpxml, .xml or .otio, or split the project")
     lines = [f"TITLE: {_edl_text(tl['name'])}", "FCM: NON-DROP FRAME", ""]
     n = 0
     prev_src_end = ""
@@ -486,6 +504,11 @@ def _url(path: str) -> str:
     # pathlib builds the percent-encoded file:// URL itself (and the drive-letter form on
     # Windows): no network-library import in scripts/, not even for quoting (see the no-fetch test)
     return Path(os.path.abspath(path)).as_uri()
+
+
+def _xmeml_pathurl(url: str) -> str:
+    """Premiere's local-file spelling, without changing an existing UNC host."""
+    return "file://localhost/" + url[len("file:///"):] if url.startswith("file:///") else url
 
 
 def _xml_text(value: Any) -> str:
@@ -593,6 +616,393 @@ def to_fcpxml(tl: Dict[str, Any]) -> str:
     return "\n".join(out) + "\n"
 
 
+# ---------------------------------------------------------------------------------------- XMEML
+_OVERLAY_POS = ("top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right")
+
+
+def _xmeml_overlays(tl: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str], List[str]]:
+    """Resolve `overlays[]` for XMEML only: image, logo and video entries on upper tracks,
+    everything XMEML cannot carry in `not_exported`, and any end-clamping notes."""
+    overlays_in = tl.get("overlays_in")
+    if not overlays_in:
+        return [], [], []
+    if not isinstance(overlays_in, list):
+        raise TimelineError(f"overlays: must be a list of objects [{{...}}], got {type(overlays_in).__name__}")
+    rate, total, W, H = tl["rate"], tl["total"], tl["width"], tl["height"]
+    total_seconds = Fraction(total) / rate
+    probes, rel, brand = tl.get("probes") or {}, tl["rel"], tl.get("brand")
+    fr = lambda s: math.floor(Fraction(s).limit_denominator(1000000) * rate + Fraction(1, 2))  # noqa: E731
+    exported: List[Dict[str, Any]] = []
+    not_exported: List[str] = []
+    notes: List[str] = []
+    for i, ov in enumerate(overlays_in):
+        if not isinstance(ov, dict):
+            raise TimelineError(f"overlays[{i}]: must be an object {{...}}, got {type(ov).__name__}")
+        if ov.get("logo"):
+            if not brand or not brand.get("logo"):
+                raise TimelineError(f"overlays[{i}]: logo needs a brand.json with a 'logo' entry")
+            kind, resolved = "logo", brand["logo"]
+        elif ov.get("image"):
+            if not isinstance(ov["image"], str):
+                raise TimelineError(f"overlays[{i}].image: must be a file path")
+            kind, resolved = "image", rel(ov["image"])
+        elif ov.get("text"):
+            not_exported.append(f"overlays[{i}]: text overlay (burn it with render.py, or add a title in the editor)")
+            continue
+        elif ov.get("video"):
+            if not isinstance(ov["video"], str):
+                raise TimelineError(f"overlays[{i}].video: must be a file path")
+            kind, resolved = "video", rel(ov["video"])
+        else:
+            raise TimelineError(f"overlays[{i}] needs logo, image, text or video")
+        path = os.path.abspath(resolved)
+        name = os.path.basename(path)
+        meta = probes[resolved] if resolved in probes else probes.get(path)
+        if not isinstance(meta, dict):
+            raise TimelineError(f"overlays[{i}].{kind}: missing probe for {name}")
+        if not isinstance(meta.get("video"), dict):
+            raise TimelineError(f"overlays[{i}].{kind} ({name}) has no video stream")
+        is_video = kind == "video"
+        fmt_name = str(meta.get("format") or "")
+        if not is_video and fmt_name and fmt_name != "image2" and not fmt_name.endswith("_pipe"):
+            raise TimelineError(f"overlays[{i}].{kind} ({name}) is not a still image (use \"video\" for a moving layer)")
+        start_s = _seconds(ov["start"], f"overlays[{i}].start", float(rate)) if ov.get("start") is not None else 0.0
+        if start_s < 0:
+            raise TimelineError(f"overlays[{i}].start must not be negative, got {ov['start']!r}")
+        if start_s >= total_seconds:
+            raise TimelineError(f"overlays[{i}].start ({start_s:g}s) is at or after the end of the timeline ({float(total_seconds):.3f}s)")
+        end_s = None
+        if ov.get("end") is not None:
+            end_s = _seconds(ov["end"], f"overlays[{i}].end", float(rate))
+            if end_s <= start_s:
+                raise TimelineError(f"overlays[{i}]: end ({end_s:g}) is not after start ({start_s:g})")
+            if end_s > total_seconds + 1e-6:
+                notes.append(f"overlays[{i}].end ({end_s:g}s) is past the end of the timeline ({float(total_seconds):.3f}s): the overlay ends with the timeline")
+        # frame_window() returns the half-frame boundaries used by the renderer;
+        # XMEML starts at the first selected frame and ends just after the last.
+        lo, hi = frame_window(start_s, end_s, {"video": {"fps": float(rate)}})
+        start_frame = round(lo * rate + 0.5)
+        end_frame = total if hi is None else min(round(hi * rate + 0.5), total)
+        if end_frame <= start_frame:
+            raise TimelineError(f"overlays[{i}] ({name}) is shorter than one frame on the sequence grid")
+        source_in = 0
+        dur = float(meta["video"].get("duration") or meta.get("duration") or 0.0) if is_video else 0.0
+        media_frames = fr(dur) if dur > 0 else 0
+        if is_video:
+            # The normal overlay render gates visibility; it never restarts the layer at start.
+            origin = stream_starts(meta)[0]
+            origin_frame = math.ceil(origin * rate - 1e-6)
+            start_frame = max(start_frame, origin_frame)
+            source_in = start_frame - origin_frame
+            if dur > 0:
+                media_end = origin_frame + media_frames
+                if end_frame > media_end:
+                    end_frame = media_end
+                    notes.append(f"overlays[{i}] ({name}) ends at frame {end_frame}: the video layer is {dur:.3f}s long")
+        clip_len = end_frame - start_frame  # 0 or less: a video layer with no frames in the window, left out below
+        fade = _number(ov["fade"], f"overlays[{i}].fade", low=0) if ov.get("fade") is not None else 0.0
+        dropped = (["chromakey"] if ov.get("chromakey") else []) + (["fade"] if fade > 0 else [])
+        given_opacity = _number(ov["opacity"], f"overlays[{i}].opacity", low=0) if ov.get("opacity") is not None else 1.0
+        given_margin = int(_number(ov["margin"], f"overlays[{i}].margin")) if ov.get("margin") is not None else 24
+        # overlay.py's own reading (layer_defaults), so the export puts the layer where the render does
+        raw_pos, raw_opacity, margin, raw_scale, platform_margins = layer_defaults(
+            kind == "logo", brand, str(ov["position"]) if ov.get("position") is not None else "top-right", given_opacity, given_margin, ov.get("scale"))
+        opacity = _number(raw_opacity, f"overlays[{i}].opacity", low=0)
+        if opacity > 1:
+            raise TimelineError(f"overlays[{i}].opacity must be within 0..1, got {raw_opacity!r}")
+        scale_w = _number(raw_scale, f"overlays[{i}].scale", low=1) if raw_scale is not None else None
+        pos, xy = str(raw_pos), None
+        if pos not in _OVERLAY_POS:
+            parts = pos.split(",")
+            try:
+                if len(parts) != 2:
+                    raise ValueError
+                xy = (int(parts[0]), int(parts[1]))
+            except ValueError:
+                raise TimelineError(f"overlays[{i}].position {raw_pos!r}: use X,Y in pixels or one of {', '.join(_OVERLAY_POS)}")
+        edges: Dict[str, int] = {}
+        if ov.get("platform") is not None or tl.get("template_platform"):
+            from _platforms import PLATFORMS, resolve as resolve_platform, safe_margins_px
+            plat = resolve_platform(ov.get("platform") if ov.get("platform") is not None else tl.get("template_platform"))
+            if ov.get("platform") is not None and plat not in PLATFORMS:
+                raise TimelineError(f"overlays[{i}].platform {ov['platform']!r}: unknown platform")
+            if plat in PLATFORMS and PLATFORMS[plat].get("frame") and platform_margins:
+                edges = safe_margins_px(plat, W, H)
+        picture = _picture(meta)
+        scale_pct: Optional[float] = None
+        center: Optional[Tuple[float, float]] = None
+        if picture:
+            iw, ih = picture
+            lw, lh = (scale_w, ih * scale_w / iw) if scale_w is not None else (float(iw), float(ih))
+            if scale_w is not None:
+                scale_pct = 100.0 * scale_w / iw
+            if xy is not None:
+                x = (W - lw + xy[0]) if xy[0] < 0 else float(xy[0])
+                y = (H - lh + xy[1]) if xy[1] < 0 else float(xy[1])
+            else:
+                mt, mb, ml, mr = (edges.get(e, margin) for e in ("top", "bottom", "left", "right"))
+                x = float(ml) if "left" in pos else (W - lw - mr if "right" in pos else (W - lw) / 2.0)
+                y = float(mt) if "top" in pos else (H - lh - mb if "bottom" in pos else (H - lh) / 2.0)
+            hx, vy = (x + lw / 2.0) / W - 0.5, (y + lh / 2.0) / H - 0.5
+            center = (0.0 if abs(hx) < 1e-12 else hx, 0.0 if abs(vy) < 1e-12 else vy)
+        else:
+            if scale_w is not None:
+                dropped.append("scale")
+            if pos == "center":
+                center = (0.0, 0.0)
+            else:
+                dropped.append("position")
+                if margin != 24 or edges:
+                    dropped.append("margin")
+        if clip_len <= 0:  # after every value is checked: a window with no frames still refuses a bad one
+            not_exported.append(f"overlays[{i}] ({name}): no video frames in the requested window (the editor cannot carry a held last frame)")
+            continue
+        if dropped:
+            not_exported.append(f"overlays[{i}] ({name}): {', '.join(dropped)}")
+        ov_fps = (meta.get("video") or {}).get("fps") if is_video else None
+        exported.append({"index": i, "src": path, "name": name, "start": start_frame, "end": end_frame, "length": clip_len,
+                         "source_in": source_in, "source_out": source_in + clip_len,
+                         "media_frames": media_frames, "media_seconds": Fraction(dur).limit_denominator(1000000),
+                         "rate": exact_rate(float(ov_fps)) if ov_fps else rate, "timecode": (meta.get("timecode") or {}) if is_video else {},
+                         "has_video": True, "has_audio": bool(is_video and meta.get("audio")), "picture": picture,
+                         "scale_pct": scale_pct, "center": center, "opacity": opacity})
+    return exported, not_exported, notes
+
+
+def to_xmeml(tl: Dict[str, Any]) -> str:
+    """Final Cut Pro 7 XML (XMEML v5, imported by Premiere Pro and DaVinci Resolve): V1 and
+    linked A1 clips, each image/logo/video overlay on its own upper video track, a separate music
+    track, centred cross dissolves, sequence markers and the standard constant-speed Time Remap
+    effect. For a retimed clip, in/out/duration use the speed-adjusted sequence timebase, as FCP7
+    and Premiere expect; each file separately states its nearest whole/NTSC rate and source start
+    timecode. XMEML has no portable spatial-conform field, so reframe is left to the editor and
+    summary() names it in not_exported.
+    """
+    from xml.sax.saxutils import escape as _xml_escape
+    rate, clips, d = tl["rate"], tl["clips"], tl["transition_frames"]
+    overlays, _, overlay_notes = _xmeml_overlays(tl)
+    q = lambda s: _xml_escape(_xml_text(s), {'"': "&quot;"})  # noqa: E731
+    audio_source = ["        <sourcetrack>", "          <mediatype>audio</mediatype>",
+                    "          <trackindex>1</trackindex>", "        </sourcetrack>"]
+
+    def rate_xml(value: Fraction, pad: str, sequence: bool = False) -> List[str]:
+        if value.denominator != 1 and not (value.denominator == 1001 and value.numerator % 1000 == 0):
+            if sequence:
+                raise TimelineError(f"XMEML cannot state the sequence rate {float(value):g} (from {tl['rate_source']}; "
+                                    f"set {'fit.fps' if tl['rate_source'] == 'fit.fps' else 'frame.fps'}, for example 30 or 29.97, or export .fcpxml or .otio)")
+            raise TimelineError(f"XMEML cannot state frame rate {float(value):g}; export .fcpxml or .otio instead")
+        timebase = value.numerator // 1000 if value.denominator == 1001 else value.numerator
+        return [pad + "<rate>", pad + f"  <timebase>{timebase}</timebase>",
+                pad + f"  <ntsc>{'TRUE' if value.denominator == 1001 else 'FALSE'}</ntsc>", pad + "</rate>"]
+
+    def file_rate(c: Dict[str, Any]) -> Fraction:
+        value = c.get("rate") or rate
+        nominal = round(float(value))
+        candidates = ([Fraction(nominal)] + ([Fraction(nominal * 1000, 1001)]
+                      if nominal in {round(v) for v in _NTSC} else [])) if nominal > 0 else []
+        own = min(candidates, key=lambda v: abs(v - value)) if candidates else value
+        if not candidates or abs(value - own) * 1000 >= own:
+            raise TimelineError(f"XMEML cannot state frame rate {float(value):g} for {c['name']}; "
+                                "export .fcpxml or .otio instead")
+        return own
+
+    def source_window(c: Dict[str, Any]) -> Tuple[int, int, int]:
+        raw_in = c["src_in"] + math.floor(c["trim_head"] * Fraction(c["speed"]) + Fraction(1, 2))
+        source_in = math.floor(Fraction(raw_in) / Fraction(c["speed"]) + Fraction(1, 2))
+        source_out = source_in + c["visible"]
+        media_duration = (math.floor(Fraction(c["media_frames"]) / Fraction(c["speed"]) + Fraction(1, 2))
+                          if c["media_frames"] else source_out)
+        if c["media_frames"] and source_out > media_duration:
+            source_in -= source_out - media_duration
+            source_out = media_duration
+        return source_in, source_out, media_duration
+
+    unknown_durations: Dict[str, int] = {}
+    for c in clips:
+        if not c["media_frames"]:
+            source_out = source_window(c)[1]
+            end = math.ceil(Fraction(source_out) * Fraction(c["speed"]) * file_rate(c) / rate)
+            unknown_durations[c["src"]] = max(unknown_durations.get(c["src"], 0), end)
+    for ov in overlays:
+        if not ov["media_frames"]:
+            end = math.ceil(Fraction(ov["source_out"]) * file_rate(ov) / rate)
+            unknown_durations[ov["src"]] = max(unknown_durations.get(ov["src"], 0), end)
+
+    file_ids: Dict[str, str] = {}
+    written: set = set()
+
+    def file_xml(c: Dict[str, Any], pad: str) -> List[str]:
+        path = c["src"]
+        fid = file_ids.setdefault(path, f"file-{len(file_ids) + 1}")
+        if path in written:
+            return [pad + f'<file id="{fid}"/>']
+        written.add(path)
+        own = file_rate(c)
+        source_tc = c.get("timecode") or {}
+        tc = start_tc_frames(source_tc, own)
+        drop = _drop_frame(source_tc.get("drop_frame"), own)
+        duration = (math.floor(c.get("media_seconds", Fraction(c["media_frames"]) / rate) * own + Fraction(1, 2))
+                    if c["media_frames"] else unknown_durations[path])
+        pathurl = _xmeml_pathurl(_url(path))
+        out = [pad + f'<file id="{fid}">', pad + f"  <name>{q(c['name'])}</name>",
+               pad + f"  <pathurl>{q(pathurl)}</pathurl>", pad + f"  <duration>{duration}</duration>",
+               *rate_xml(own, pad + "  "),
+               pad + "  <timecode>", *rate_xml(own, pad + "    "),
+               pad + f"    <string>{_tc_label(tc, own, drop)}</string>",
+               pad + f"    <frame>{tc}</frame>", pad + f"    <displayformat>{'DF' if drop else 'NDF'}</displayformat>",
+               pad + "  </timecode>", pad + "  <media>"]
+        if c.get("has_video"):
+            if c.get("picture"):
+                out += [pad + "    <video>", pad + "      <samplecharacteristics>",
+                        pad + f"        <width>{c['picture'][0]}</width>", pad + f"        <height>{c['picture'][1]}</height>",
+                        pad + "      </samplecharacteristics>", pad + "    </video>"]
+            else:
+                out.append(pad + "    <video/>")
+        if c.get("has_audio"):
+            out.append(pad + "    <audio/>")
+        return out + [pad + "  </media>", pad + "</file>"]
+
+    def overlay_filters_xml(ov: Dict[str, Any], pad: str) -> List[str]:
+        out: List[str] = []
+        motion: List[str] = []
+        if ov["scale_pct"] is not None:
+            motion += [pad + "    <parameter>", pad + "      <parameterid>scale</parameterid>",
+                       pad + "      <name>Scale</name>", pad + "      <valuemin>0</valuemin>",
+                       pad + "      <valuemax>10000</valuemax>", pad + f"      <value>{ov['scale_pct']:.10g}</value>",
+                       pad + "    </parameter>"]
+        if ov["center"] is not None:
+            motion += [pad + "    <parameter>", pad + "      <parameterid>center</parameterid>",
+                       pad + "      <name>Center</name>", pad + "      <value>",
+                       pad + f"        <horiz>{ov['center'][0]:.10g}</horiz>",
+                       pad + f"        <vert>{ov['center'][1]:.10g}</vert>",
+                       pad + "      </value>", pad + "    </parameter>"]
+        if motion:
+            out += [pad + "<filter>", pad + "  <effect>", pad + "    <name>Basic Motion</name>",
+                    pad + "    <effectid>basic</effectid>", pad + "    <effectcategory>motion</effectcategory>",
+                    pad + "    <effecttype>motion</effecttype>", pad + "    <mediatype>video</mediatype>",
+                    *motion, pad + "  </effect>", pad + "</filter>"]
+        if abs(ov["opacity"] - 1.0) > 1e-6:
+            out += [pad + "<filter>", pad + "  <effect>", pad + "    <name>Opacity</name>",
+                    pad + "    <effectid>opacity</effectid>", pad + "    <effectcategory>motion</effectcategory>",
+                    pad + "    <effecttype>motion</effecttype>", pad + "    <mediatype>video</mediatype>",
+                    pad + "    <parameter>", pad + "      <parameterid>opacity</parameterid>",
+                    pad + "      <name>opacity</name>", pad + "      <valuemin>0</valuemin>",
+                    pad + "      <valuemax>100</valuemax>", pad + f"      <value>{ov['opacity'] * 100:.10g}</value>",
+                    pad + "    </parameter>", pad + "  </effect>", pad + "</filter>"]
+        return out
+
+    def speed_xml(c: Dict[str, Any], media: str, pad: str) -> List[str]:
+        if abs(c.get("speed", 1.0) - 1.0) <= 1e-6:
+            return []
+        if c["speed"] > 100:
+            raise TimelineError(f"XMEML cannot state {c['speed']:g}x speed for {c['name']} (maximum 100x); "
+                                "export .fcpxml or .otio instead")
+        return [pad + "<filter>", pad + "  <effect>", pad + "    <name>Time Remap</name>",
+                pad + "    <effectid>timeremap</effectid>", pad + "    <effectcategory>motion</effectcategory>",
+                pad + "    <effecttype>motion</effecttype>", pad + f"    <mediatype>{media}</mediatype>",
+                pad + "    <parameter>", pad + "      <parameterid>variablespeed</parameterid>",
+                pad + "      <name>variable speed</name>", pad + "      <value>0</value>", pad + "    </parameter>",
+                pad + "    <parameter>", pad + "      <parameterid>speed</parameterid>",
+                pad + "      <name>speed</name>", pad + "      <valuemin>0</valuemin>",
+                pad + "      <valuemax>10000</valuemax>", pad + f"      <value>{float(c['speed']) * 100:.10g}</value>",
+                pad + "    </parameter>", pad + "    <parameter>", pad + "      <parameterid>reverse</parameterid>",
+                pad + "      <name>reverse</name>", pad + "      <value>FALSE</value>", pad + "    </parameter>",
+                pad + "    <parameter>", pad + "      <parameterid>frameblending</parameterid>",
+                pad + "      <name>frame blending</name>", pad + "      <value>FALSE</value>", pad + "    </parameter>",
+                pad + "  </effect>", pad + "</filter>"]
+
+    def transition_xml(start: int, media: str, pad: str) -> List[str]:
+        name, effectid = (("Cross Dissolve", "Cross Dissolve") if media == "video" else
+                          ("Cross Fade (+3dB)", "KGAudioTransCrossFade3dB"))
+        return [pad + "<transitionitem>", pad + f"  <start>{start}</start>", pad + f"  <end>{start + d}</end>",
+                pad + "  <alignment>center</alignment>", pad + "  <effect>", pad + f"    <name>{name}</name>",
+                pad + f"    <effectid>{effectid}</effectid>", pad + "    <effectcategory>Dissolve</effectcategory>",
+                pad + "    <effecttype>transition</effecttype>", pad + f"    <mediatype>{media}</mediatype>",
+                pad + "  </effect>", pad + "</transitionitem>"]
+
+    rate_xml(rate, "", sequence=True)
+    video: List[str] = []
+    audio: List[str] = []
+    for i, c in enumerate(clips, 1):
+        start, end = c["record_in"], c["record_in"] + c["visible"]
+        source_in, source_out, media_duration = source_window(c)
+        requested_in = c["in_seconds"] * rate + c["trim_head"] * Fraction(c["speed"])
+        moved = Fraction(source_in) * Fraction(c["speed"]) - requested_in
+        shift_source = moved * file_rate(c) / rate
+        if abs(c["speed"] - 1.0) > 1e-6 and abs(shift_source) > Fraction(1, 2):
+            direction = "after" if moved > 0 else "before"
+            tl["notes"].append(f"clips[{c['index']}] ({c['name']}) at {c['speed']:g}x: XMEML states its start on the "
+                               f"{c['speed']:g}x frame grid, {abs(float(shift_source)):g} source frames {direction} the project's "
+                               "in point; .fcpxml and .otio avoid this additional speed-grid rounding")
+        vid, aud = f"clipitem-v-{i}", f"clipitem-a-{i}"
+        video_index, audio_index = sum(x["has_video"] for x in clips[:i]), sum(x["has_audio"] for x in clips[:i])
+        links = (["        <link>", f"          <linkclipref>{vid}</linkclipref>", "          <mediatype>video</mediatype>",
+                  "          <trackindex>1</trackindex>", f"          <clipindex>{video_index}</clipindex>", "        </link>",
+                  "        <link>", f"          <linkclipref>{aud}</linkclipref>", "          <mediatype>audio</mediatype>",
+                  "          <trackindex>1</trackindex>", f"          <clipindex>{audio_index}</clipindex>", "        </link>"]
+                 if c["has_video"] and c["has_audio"] else [])
+        if c["has_video"]:
+            video += [f'      <clipitem id="{vid}">', f"        <name>{q(c['name'])}</name>",
+                      f"        <duration>{media_duration}</duration>", *rate_xml(rate, "        "),
+                      f"        <start>{start}</start>", f"        <end>{end}</end>",
+                      f"        <in>{source_in}</in>", f"        <out>{source_out}</out>",
+                      *file_xml(c, "        "), *speed_xml(c, "video", "        "), *links, "      </clipitem>"]
+        if i < len(clips) and d and c["has_video"] and clips[i]["has_video"]:
+            transition_start = clips[i]["record_in"] - clips[i]["trim_head"]
+            video += transition_xml(transition_start, "video", "      ")
+        elif i < len(clips) and d and c["has_video"] != clips[i]["has_video"]:
+            left = f"{c['name']}, no picture" if not c["has_video"] else c["name"]
+            right = f"{clips[i]['name']}, no picture" if not clips[i]["has_video"] else clips[i]["name"]
+            tl["notes"].append(f"no dissolve is written between clips[{c['index']}] ({left}) and clips[{clips[i]['index']}] "
+                               f"({right}); the picture handles it would use are left out")
+        if c["has_audio"]:
+            audio += [f'      <clipitem id="{aud}">', f"        <name>{q(c['name'])}</name>",
+                      f"        <duration>{media_duration}</duration>", *rate_xml(rate, "        "),
+                      *audio_source,
+                      f"        <start>{start}</start>", f"        <end>{end}</end>",
+                      f"        <in>{source_in}</in>", f"        <out>{source_out}</out>",
+                      *file_xml(c, "        "), *speed_xml(c, "audio", "        "), *links, "      </clipitem>"]
+        if i < len(clips) and d and c["has_audio"] and clips[i]["has_audio"]:
+            transition_start = clips[i]["record_in"] - clips[i]["trim_head"]
+            audio += transition_xml(transition_start, "audio", "      ")
+        elif (i < len(clips) and d and c["has_audio"] != clips[i]["has_audio"]
+              and c["has_video"] and clips[i]["has_video"]):
+            sound, silent = (c, clips[i]) if c["has_audio"] else (clips[i], c)
+            tl["notes"].append(f"the sound of clips[{sound['index']}] ({sound['name']}) is cut, not faded, at its dissolve with clips[{silent['index']}] ({silent['name']}), which has no sound")
+    overlay_tracks: List[str] = []
+    for n, ov in enumerate(overlays, 1):
+        overlay_tracks += ["    <track>", f'      <clipitem id="clipitem-overlay-{n}">', f"        <name>{q(ov['name'])}</name>",
+                           f"        <duration>{ov['media_frames'] or ov['source_out']}</duration>", *rate_xml(rate, "        "),
+                           f"        <start>{ov['start']}</start>", f"        <end>{ov['end']}</end>",
+                           f"        <in>{ov['source_in']}</in>", f"        <out>{ov['source_out']}</out>",
+                           *file_xml(ov, "        "), *overlay_filters_xml(ov, "        "),
+                           "      </clipitem>", "    </track>"]
+    for note in overlay_notes:
+        if note not in tl["notes"]:
+            tl["notes"].append(note)
+    audio_tracks = ["    <audio>", "    <track>", *audio, "    </track>"]
+    if tl["music"]:
+        m = dict(tl["music"], has_audio=True, has_video=False, rate=rate, tc_start=0, drop_frame=False)
+        audio_tracks += ["    <track>", '      <clipitem id="clipitem-music-1">', f"        <name>{q(m['name'])}</name>",
+                         f"        <duration>{m['media_frames']}</duration>", *rate_xml(rate, "        "),
+                         *audio_source,
+                         "        <start>0</start>", f"        <end>{m['length']}</end>", "        <in>0</in>",
+                         f"        <out>{m['length']}</out>", *file_xml(m, "        "), "      </clipitem>", "    </track>"]
+    audio_tracks.append("    </audio>")
+    markers = sum((["  <marker>", f"    <name>{q(m['title'])}</name>", f"    <in>{m['at']}</in>",
+                    "    <out>-1</out>", "  </marker>"] for m in tl["markers"]), [])
+    out = ['<?xml version="1.0" encoding="UTF-8"?>', "<!DOCTYPE xmeml>", '<xmeml version="5">',
+           '  <sequence id="sequence-1">', f"  <name>{q(tl['name'])}</name>", f"  <duration>{tl['total']}</duration>",
+           *rate_xml(rate, "  "), "  <timecode>", *rate_xml(rate, "    "), "    <string>00:00:00:00</string>",
+           "    <frame>0</frame>", "    <displayformat>NDF</displayformat>", "  </timecode>", "  <media>", "    <video>",
+           "      <format>", "        <samplecharacteristics>", *rate_xml(rate, "          "),
+           f"          <width>{tl['width']}</width>", f"          <height>{tl['height']}</height>",
+           "        </samplecharacteristics>", "      </format>", "    <track>", *video, "    </track>",
+           *overlay_tracks, "    </video>",
+           *audio_tracks, "  </media>", *markers, "  </sequence>", "</xmeml>"]
+    return "\n".join(out) + "\n"
+
+
 # ---------------------------------------------------------------------------------------- OTIO
 def _rt(frames: int, rate: Fraction) -> Dict[str, Any]:
     return {"OTIO_SCHEMA": "RationalTime.1", "rate": float(rate), "value": float(frames)}
@@ -651,10 +1061,10 @@ def to_otio(tl: Dict[str, Any]) -> str:
     doc = {"OTIO_SCHEMA": "Timeline.1", "name": tl["name"], "metadata": {}, "global_start_time": _rt(0, rate),
            "tracks": {"OTIO_SCHEMA": "Stack.1", "name": "tracks", "metadata": {}, "enabled": True,
                       "source_range": None, "effects": [], "markers": markers, "children": tracks}}
-    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+    return json_text(doc, indent=2) + "\n"
 
 
-WRITERS = {"edl": to_edl, "fcpxml": to_fcpxml, "otio": to_otio}
+WRITERS = {"edl": to_edl, "fcpxml": to_fcpxml, "xmeml": to_xmeml, "otio": to_otio}
 
 
 def parses(path: str, fmt: str) -> bool:
@@ -701,9 +1111,9 @@ def parse_error(path: str, fmt: str) -> Optional[str]:
     """Why `path` does not read back as `fmt`, or None when it does (parses() without the record)."""
     try:
         text = Path(path).read_text(encoding="utf-8")
-        if fmt == "fcpxml":
+        if fmt in ("fcpxml", "xmeml"):
             tag = _xml_root_tag(text.encode("utf-8"))
-            return None if tag == "fcpxml" else f"the root element is <{tag}>, not <fcpxml>"
+            return None if tag == fmt else f"the root element is <{tag}>, not <{fmt}>"
         if fmt == "otio":
             doc = json.loads(text)
             schema = doc.get("OTIO_SCHEMA") if isinstance(doc, dict) else None
@@ -718,9 +1128,17 @@ def parse_error(path: str, fmt: str) -> Optional[str]:
 def summary(tl: Dict[str, Any], fmt: str) -> Dict[str, Any]:
     """The part of the timeline a caller reads back in render.py's --json document."""
     rate = tl["rate"]
+    not_exported = list(tl["not_exported"])
+    if fmt == "xmeml" and tl.get("overlays_in"):
+        ov_dropped = _xmeml_overlays(tl)[1]
+        if _NOT_EXPORTED["overlays"] in not_exported:
+            idx = not_exported.index(_NOT_EXPORTED["overlays"])
+            not_exported[idx:idx + 1] = ov_dropped
+        else:
+            not_exported.extend(ov_dropped)
     return {"format": fmt, "rate": f"{rate.numerator}/{rate.denominator}" if rate.denominator != 1 else str(rate.numerator),
             "duration": round(float(Fraction(tl["total"]) / rate), 3), "frames": tl["total"],
             "clips": len(tl["clips"]), "transition": tl["transition"],
             "transition_frames": tl["transition_frames"], "music": bool(tl["music"]),
             "markers": len(tl["markers"]), "notes": tl["notes"],
-            "not_exported": tl["not_exported"] + _reframe_note(tl, fmt)}
+            "not_exported": not_exported + _reframe_note(tl, fmt)}

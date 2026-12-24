@@ -30,7 +30,7 @@ A start between frames begins on the next frame and may keep up to one frame of
 timestamp. The MP4 edit list hides the encoder priming, and a source whose audio
 starts late keeps that offset.
 
-A re-encode keeps an SDR HEVC source HEVC (x265 8-bit BT.709, or VideoToolbox under --hw;
+A re-encode keeps an SDR HEVC source HEVC (x265 8-bit BT.709, or the GPU under --hw;
 the default since 3.0.0), so a trimmed phone clip keeps its codec; --no-keep-hevc uses x264
 as every 2.x release did. Other SDR sources get x264 and an HDR or BT.2020 one x265 Main10,
 as every editing tool does. --codec overrides all of these.
@@ -61,14 +61,14 @@ from typing import List, Optional, Tuple
 from _common.runner import ffmpeg_failure_extra, JsonTooDeep, fail_if_classified, read_json
 from _common import (beat_grid, snap_points, decode_pcm_mono, rms_envelope, BEAT_MIN_CONFIDENCE)
 from _common import require_tool
-from _common.probe import PROBED_AUDIO, PROBED_VIDEO, TS_EXTS, probed_maps, several_av_streams, signatures_match, stream_signature
+from _common.probe import PROBED_AUDIO, PROBED_VIDEO, TS_EXTS, probed_maps, sound_clock, several_av_streams, signatures_match, stream_signature
 from _common.runner import subtitle_codec_for, subtitle_container_holds, declare_time_map, segments_map, with_mapped_chapters
-from _common.decision import PAD_SOUND_FROM_ZERO, SEEK_MARGIN, delivered_rate, frame_rate, grid_at_or_after, stream_starts, on_frame as decision_on_frame
+from _common.decision import PAD_SOUND_FROM_ZERO, seek_margin, delivered_rate, frame_rate, grid_at_or_after, stream_starts, on_frame as decision_on_frame
 from _common.timeline import output_timecode_args
-from _common.emit import refuse_still
+from _common.emit import refuse, refuse_still
 from _common.words import parse_word_ranges, plan_word_ranges, read_word_list
-from _common.decision import UNWRITTEN_AUDIO_EXT
-from _common import refuse_unwritten_output
+from _common.decision import UNWRITTEN_AUDIO_EXT, signed_time_arg
+from _common import guard_sidecar, refuse_unwritten_output, refuse_unread
 from _common import warn, record_fallback, refuse_existing_outputs, sibling_temp, source_codec_video_args, STATE, add_common, apply_common, audio_codec_for, emit, aac_args, cfr_args, cfr_filter, graph_with_cfr, default_output, die, ffmpeg_base, info, is_audio_output, time_arg, probe, run, X264_PRESETS, keyframes_near, concat_list_line, place_output, refuse_output_is_input, fmt_secs, measure_frame_timing, dry_run_input_pending
 
 # outputs whose re-encode dropped a subtitle/data stream (reported as dropped_non_av_streams)
@@ -136,9 +136,7 @@ def parse_segments(spec: str, fps=None, clamp: bool = False) -> List[Tuple[float
         if "-" not in raw:
             die(f"segment '{raw}' must look like START-END (e.g. 0:05-0:12)")
         a, b = raw.rsplit("-", 1)
-        start, end = _t(a, fps), _t(b, fps)
-        if start < 0 and not clamp:
-            die(f"segment '{raw}': start must be >= 0")
+        start, end = (signed_time_arg(a, "--remove", fps) if clamp else _t(a, fps)), _t(b, fps)
         if end <= start:
             die(f"segment '{raw}': end must be after start")
         segs.append((start, end))
@@ -1001,15 +999,17 @@ def cut_one(src: str, start: float, end: float, dst: str, reencode: bool, crf: i
             # it (late against its picture) arrives at its offset from `start`; it is padded with
             # silence from 0, as the --segments re-cut pads it (av_trim), not rebased to its own
             # first sample, which moved it earlier and made the cut shorter than asked (#462 A46)
-            cmd = ffmpeg_base() + ["-ss", f"{start:.6f}", "-i", src, "-t", f"{dur:.6f}"] + stream_maps(meta, dst, copy=False)
+            # on the file's clock (-copyts and the shift): an MPEG-TS/PS decode of the sound alone counts from the sound (#787)
+            clock = bool(meta.get("start_time"))
+            cmd = ffmpeg_base() + ["-copyts"] * clock + ["-ss", f"{start:.6f}", "-i", src, "-t", f"{dur:.6f}"] + stream_maps(meta, dst, copy=False)
             pad = PAD_SOUND_FROM_ZERO if audio_codec_for(dst)[1] == "flac" else "aresample=async=1:first_pts=0"
-            cmd += ["-af", f"atrim=end={dur:.6f},{pad}"]
+            cmd += ["-af", f"{sound_clock(meta, start) + ',' if clock else ''}atrim=end={dur:.6f},{pad}"]
         else:
             # Seek SEEK_MARGIN early, then drop the margin on the output side, which decodes and
             # discards it from both streams alike. An input seek straight to `start` can land (the
             # MP4 demuxer seeks over its raw decode times) on a keyframe whose picture comes after
             # `start` and lose the frames before it (-ss 9.9 on a B-frame HEVC file began at 10.0).
-            m = min(SEEK_MARGIN, start)
+            m = seek_margin(meta, start)
             cmd = ffmpeg_base() + ["-ss", f"{start - m:.6f}", "-i", src, "-ss", f"{m:.6f}", "-t", f"{dur:.6f}"]
             cmd += stream_maps(meta, dst, copy=False)
             # a VFR source is conformed by the fps filter at the rate cfr_args() delivers: the
@@ -1063,7 +1063,7 @@ def cut_one(src: str, start: float, end: float, dst: str, reencode: bool, crf: i
             info("stream copy failed, falling back to re-encode")
             return cut_one(src, start, end, dst, True, crf, preset, tolerance, meta, reasons + ["copy_failed"], edit_list_ok)
         die(f"ffmpeg failed:\n{proc.stderr.strip()}", kind="ffmpeg", **ffmpeg_failure_extra(proc.stderr))
-    out_meta = probe(dst) if not reencode and not STATE.dry_run and copy_t is None else None
+    out_meta = probe(dst, role="output") if not reencode and not STATE.dry_run and copy_t is None else None
     if out_meta is not None:
         # #367: a copy from MPEG-TS whose window holds no video keyframe writes no video at all
         # (the TS demuxer does not seek back to one, as the MP4 demuxer does), and ffmpeg exits 0
@@ -1217,7 +1217,8 @@ def _join_chunk(src: str, segments: List[Tuple[float, float]], dst: str, meta: d
     An `intermediate` chunk keeps its audio as PCM, so the chunks join with no encoder priming
     between them and the audio is encoded once, for the final file."""
     has_a = bool(meta.get("audio"))
-    cmd = ffmpeg_base()
+    clock = not has_v and bool(meta.get("start_time"))  # the sound alone on the file's clock (#787)
+    cmd = ffmpeg_base() + ["-copyts"] * clock
     graph, pads = [], ""
     video = meta.get("video") or {}
     rate_arg = video.get("r_frame_rate") if has_v else None
@@ -1238,7 +1239,7 @@ def _join_chunk(src: str, segments: List[Tuple[float, float]], dst: str, meta: d
         # in-band SPS going from untagged to bt470bg, say) made FFmpeg 8.1 rebuild the graph at
         # that input's buffer source and deadlock at 0% CPU (#316); the output's colour tags are
         # written explicitly (video_args), so the retag is a label here, not a conversion.
-        m = min(SEEK_MARGIN, s)
+        m = seek_margin(meta, s)
         cmd += ["-ss", f"{s - m:.6f}", "-t", f"{m + d + 1.0:.6f}", "-reinit_filter", "0", "-i", src]
         a, b, half = m, m + d, 0.0
         if has_v and rate:
@@ -1270,7 +1271,7 @@ def _join_chunk(src: str, segments: List[Tuple[float, float]], dst: str, meta: d
                 fades += f",afade=t=in:st=0:d={fade:.6f}"
             if fade > 0 and n < (len(segments) if total is None else total) - 1:
                 fades += f",afade=t=out:st={b - a - fade:.6f}:d={fade:.6f}"
-            graph.append(f"[{i}:{PROBED_AUDIO}]atrim=start={a:.6f}:end={b:.6f},asetpts=PTS-{a:.6f}/TB,"
+            graph.append(f"[{i}:{PROBED_AUDIO}]{sound_clock(meta, s - m) + ',' if clock else ''}atrim=start={a:.6f}:end={b:.6f},asetpts=PTS-{a:.6f}/TB,"
                          f"aresample=async=1:first_pts=0{fades}[a{i}]")
             pads += f"[a{i}]"
     outs = ("[v]" if has_v else "") + ("[a]" if has_a else "")
@@ -1337,10 +1338,10 @@ def join_from_source(src: str, segments: List[Tuple[float, float]], dst: str, me
 
     chunks = encode_chunks()
     if not STATE.dry_run and STATE.hw and not signatures_match([join_signature(c) for c in chunks], ".mkv"):
-        # VideoToolbox refused some chunk and run() re-encoded that one on the CPU, so the chunks
+        # the GPU refused some chunk and run() re-encoded that one on the CPU, so the chunks
         # no longer match: encode them all on the CPU rather than refuse a join that can be made
         info("the GPU refused part of this join and the chunks came out mixed; re-encoding every chunk on the CPU")
-        STATE.hw_notes.append("the --segments join fell back to the CPU for every chunk after VideoToolbox refused one")
+        STATE.hw_notes.append("the --segments join fell back to the CPU for every chunk after the GPU refused one")
         # off for these encodes only: the result still reports that the GPU was asked for
         STATE.hw = False
         try:
@@ -1556,7 +1557,7 @@ def run_smart(args, segments, output: str, meta: dict, forced: List[str], hold_n
         try:
             doc = _smartcut.execute(args.input, segments, dst, meta, params, packets, args.crf, args.preset, tmp,
                                     vend=video_end(args.input, meta), gop_is_open=gop_is_open, landing=seek_keyframe,
-                                    origin=file_origin, declick=DECLICK_S, seek_margin=SEEK_MARGIN)
+                                    origin=file_origin, declick=DECLICK_S, seek_margin=seek_margin(meta, float("inf")))
         except _smartcut.SmartFallback as exc:
             return fallback(exc.reason, exc.code)
         if not STATE.dry_run:
@@ -1603,7 +1604,7 @@ def main() -> int:
                          "the picture starts at the keyframe before --start")
     kh = ap.add_mutually_exclusive_group()
     kh.add_argument("--keep-hevc", action="store_true",
-                    help="a re-encode of an SDR HEVC source stays HEVC (x265 8-bit BT.709; VideoToolbox under --hw); "
+                    help="a re-encode of an SDR HEVC source stays HEVC (x265 8-bit BT.709; the GPU under --hw); "
                          "the default since 3.0.0; --codec overrides it")
     kh.add_argument("--no-keep-hevc", action="store_true",
                     help="re-encode an SDR HEVC source with x264, as every 2.x release did (HDR still gets x265 Main10)")
@@ -1638,6 +1639,11 @@ def main() -> int:
     wd.add_argument("--margin", type=float, metavar="SECONDS", help="--word-segments: kept before and after the words (default 0)")
     wd.add_argument("--margin-lead", type=float, metavar="SECONDS", help="--word-segments: kept before (default --margin)")
     wd.add_argument("--margin-tail", type=float, metavar="SECONDS", help="--word-segments: kept after (default --margin)")
+    ap.add_argument("--audition", metavar="DIR",
+                    help="--segments, --remove or --word-segments: also write a small clip of each join, cut from the "
+                         "written cut, and DIR/index.json (DIR must exist)")
+    ap.add_argument("--audition-seconds", type=float, default=None, metavar="SECONDS",
+                    help="--audition: seconds on each side of a join, 0.5..10 (default 2)")
     ap.set_defaults(crf=18)  # --quality's default (the --crf alias was removed in 2.0)
     ap.add_argument("--preset", default="medium", choices=X264_PRESETS, help="x264 preset when re-encoding")
     add_common(ap)
@@ -1723,14 +1729,10 @@ def main() -> int:
         segments = parse_segments(args.segments, fps)
     else:
         start = _t(args.start or "0", fps, "--start")
-        if start < 0:
-            die(f"--start must not be negative, got {args.start!r}")
         if args.end and args.duration:
             die("use --end or --duration, not both")
         if args.end:
             end = _t(args.end, fps, "--end")
-            if end < 0:
-                die(f"--end must not be negative, got {args.end!r}")
         elif args.duration:
             end = start + _t(args.duration, fps, "--duration")
         else:
@@ -1777,6 +1779,20 @@ def main() -> int:
     # --snap-source is read for its beat grid and is never an -i of the cut (#522's sweep)
     refuse_output_is_input(output, args.input, *[p for p in (args.snap_source, args.words) if p])
     ext = os.path.splitext(output)[1].lower() or ".mp4"  # an upper-case .MP4 is still faststart
+    if args.audition_seconds is not None and not args.audition:
+        die("--audition-seconds sizes the --audition clips: pass --audition DIR as well", kind="input")
+    if args.audition:
+        if len(segments) < 2:
+            die("--audition writes a clip of each join, and one range has none: keep two or more with --segments, "
+                "--remove or --word-segments", kind="input")
+        if not os.path.isdir(args.audition):
+            refuse("input", "output_dir_missing", f"--audition {args.audition!r} is not an existing directory; create it "
+                   "first (this tool never creates directories)", output=args.audition, directory=args.audition)
+        index = os.path.join(args.audition, "index.json")
+        clips = [os.path.join(args.audition, f"cut_{k:03d}{'.mp4' if video and not is_audio_output(output) else '.m4a'}")
+                 for k in range(len(segments) - 1)]
+        for path in [index] + clips:  # before the cut: a clip the guard refuses costs no cut
+            guard_sidecar(path, args.input, *[p for p in (args.snap_source, args.words) if p], siblings=(output, getattr(args, "plan", None)))
 
     # A segment that runs past the end of the video, with a join after it: whatever joins it (the
     # concat demuxer or the concat filter) starts the next segment after its LONGER stream, so the
@@ -1844,8 +1860,9 @@ def main() -> int:
             args.accurate = True
             forced.append("vfr" if measured == "vfr" else "vfr_inconclusive")
 
-    if not math.isfinite(args.declick_ms) or args.declick_ms < 0:
-        die(f"--declick-ms must be a finite number of ms, 0 or more, got {args.declick_ms:g}")
+    joins = bool(args.segments or args.remove or args.word_segments)
+    refuse_unread(ap, args, [(d, args.snap == "beats", "with --snap beats") for d in ("snap_source", "snap_tolerance", "min_confidence")]
+                  + [(d, joins, "where pieces are joined (--segments, --remove, --word-segments)") for d in ("declick_ms", "no_declick")])
     DECLICK_S = 0.0 if args.no_declick else args.declick_ms / 1000
     outcomes: List[dict] = []
     join_reencoded = False
@@ -2083,6 +2100,35 @@ def main() -> int:
                    "requested_*); --accurate re-encodes it on the frame")
         notes.append(message)
         warn(message, "copy_drift_large", seconds=round(drift, 6), threshold=COPY_DRIFT_WARN)
+    audition = None
+    if args.audition:
+        # cut from the file the cut wrote, so a clip is the join as it was made: a stream copy's at the
+        # keyframes it landed on (snapped_segments), a re-encode's on the frame, its fades included
+        from silence import AUDITION_HEIGHT, write_auditions
+        spans, seconds = (land[0] if land else segments), args.audition_seconds or 2.0
+        # the sides are whole frames of the source's grid, which a copy's frames and a re-encode's are on:
+        # ffprobe's r_frame_rate of the written copy is a guess from its timestamps (240/1 on FFmpeg 6.1;
+        # on 9.0 one that made a 1 s side 0.984), and the dry run reads the source: the run's join_at is the plan's
+        rate = (frame_rate(meta) if clips[0].endswith(".mp4")
+                and not (meta.get("video") or {}).get("variable_frame_rate_suspected") else 0.0)
+        audition = {"dir": args.audition, "index": index, "seconds": seconds, "path": mode, "made_from": output,
+                    "height": (min(AUDITION_HEIGHT, (result.get("video") or video).get("height") or 0) // 2 * 2 or None)
+                    if clips[0].endswith(".mp4") else None, "count": len(clips), "cuts": []}
+        at = 0.0
+        for k, clip in enumerate(clips):
+            at += spans[k][1] - spans[k][0]
+            lead, tail = (min(seconds, b - a) for a, b in spans[k:k + 2])
+            if rate:
+                lead, tail = (math.floor(x * rate + 1e-6) / rate for x in (lead, tail))
+            audition["cuts"].append({"cut_index": k, "source_out": round(spans[k][1], 3), "source_in": round(spans[k + 1][0], 3),
+                                     "output_t": round(at, 3), "clip": clip, "clip_source": [[at - lead, at + tail]],
+                                     "join_at": round(lead, 3), "duration": None, "audio": None})
+        if not STATE.dry_run:
+            first = len(STATE.commands)
+            write_auditions(output, audition["cuts"], index, result, audition["height"],
+                            {"source": output, **{k: v for k, v in audition.items() if k != "index"}})
+            # the result's commands and encoder are the cut's; the clips' own are the audition's
+            audition["commands"], STATE.commands[first:] = STATE.commands[first:], []
     possible = possible_reencode_reason(mode, outcomes, len(segments))
     if possible:
         notes.append(possible_reencode_note(mode, possible, args.tolerance))
@@ -2165,7 +2211,7 @@ def main() -> int:
                                f"stream copy with no re-encode, {abs(min(NEAREST_KEYFRAMES, key=lambda k: abs(k - segments[0][0])) - segments[0][0]):.2f}s off the requested start")
          if mode == "hybrid" and NEAREST_KEYFRAMES and len(segments) == 1 else None,
          snap=snap_result, **({"smart": smart_doc} if smart_doc is not None else {}),
-         verification=verification)
+         verification=verification, audition=audition)
     return 0
 
 

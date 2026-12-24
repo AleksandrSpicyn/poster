@@ -94,6 +94,10 @@ const PYTHON_PROBE = ['-c', "import sys; sys.stdout.write('%d.%d' % sys.version_
 // FFMPEG_UNSUPPORTED (a test keeps them equal); every tool refuses such a build at run time.
 const FFMPEG_UNSUPPORTED = 'error: FFmpeg {v} is not supported since ffmpeg-skill 3.0.0 (5.x was deprecated in 2.14.0): use FFmpeg 6.1+.';
 
+// 4.38.0 deprecates Python 3.10; 5.0.0 removes it (#838). The same line as scripts/_contract.py's
+// PYTHON_DEPRECATED (a test keeps them equal), printed after an install that found a 3.10.
+const PYTHON_DEPRECATED = 'warning: Python {v} is deprecated since ffmpeg-skill 4.38.0 and 5.0.0 removes it (upstream CPython support for 3.10 ended in October 2026): use Python 3.11+.';
+
 // The line for `ffmpeg -version`'s first line, or null (6.1 or later, or not a release number).
 function ffmpegUnsupported(versionLine) {
   const m = /^ffmpeg version n?(\d+)\.(\d+)/.exec(versionLine || '');
@@ -169,7 +173,10 @@ function runWithPython(scriptArgs, platform, spawn, resolve) {
 // After an install: say so when no Python 3.10+ is on PATH, since every script needs one.
 function warnMissingPython(platform, spawn, warn, resolve) {
   const py = findPython(platform, spawn, resolve);
-  if (!py.missing) return null;
+  if (!py.missing) {
+    if (py.version === '3.10') (warn || console.warn)(`\n  ${PYTHON_DEPRECATED.replace('{v}', py.version)}`);
+    return null;
+  }
   const line = `warning: no Python 3.10+ interpreter was found (tried: ${py.candidates.join(', ')}); the skill's scripts need one (3.0.0 removed Python 3.9).`;
   (warn || console.warn)(`\n  ${line}`);
   return line;
@@ -208,6 +215,13 @@ function ffmpegRuns(spawn, env, find) {
   return !r.error && r.status === 0;
 }
 
+function planSetupFfmpeg(platform, spawn, env, isRoot, allowInstall, find) {
+  if (ffmpegRuns(spawn, env, find)) return { state: 'present' };
+  if (!allowInstall) return { state: 'skipped' };
+  const plan = ffmpegInstallPlan(platform, (cmd) => Boolean(find(cmd, env)), isRoot);
+  return { state: plan.cmd ? 'install' : 'unavailable', ...plan };
+}
+
 // `setup`: install FFmpeg when `ffmpeg` does not run. Returns { state, line }: state is
 // "present", "installed", "new_shell" (installed, but this process cannot see it), "skipped"
 // (nothing was run) or "failed". Homebrew's ffmpeg-full is keg-only, so its bin directory is put
@@ -215,11 +229,10 @@ function ffmpegRuns(spawn, env, find) {
 // resolve(name, env) gives a program's absolute path or null (default: which); a test passes its own.
 function setupFfmpeg(platform, spawn, env, isRoot, log, allowInstall, resolve) {
   const find = resolve || ((c, e) => which(c, e, platform));
-  if (ffmpegRuns(spawn, env, find)) return { state: 'present', line: null };
-  if (!allowInstall) return { state: 'skipped', line: 'ffmpeg is not on PATH and --no-ffmpeg was given: nothing was installed.' };
-  const onPath = (cmd) => Boolean(find(cmd, env));
-  const plan = ffmpegInstallPlan(platform, onPath, isRoot);
-  if (!plan.cmd) return { state: 'skipped', line: `ffmpeg is not on PATH and was not installed: ${plan.why}.` };
+  const plan = planSetupFfmpeg(platform, spawn, env, isRoot, allowInstall, find);
+  if (plan.state === 'present') return { state: 'present', line: null };
+  if (plan.state === 'skipped') return { state: 'skipped', line: 'ffmpeg is not on PATH and --no-ffmpeg was given: nothing was installed.' };
+  if (plan.state === 'unavailable') return { state: 'skipped', line: `ffmpeg is not on PATH and was not installed: ${plan.why}.` };
   log(`  ffmpeg is not on PATH; running: ${plan.cmd.join(' ')}`);
   // every program by its absolute path, apt-get after sudo included
   const argv = plan.cmd.map((a, i) => (i === 0 || (plan.cmd[0] === 'sudo' && i === 1) ? find(a, env) : a));
@@ -238,7 +251,7 @@ function setupFfmpeg(platform, spawn, env, isRoot, log, allowInstall, resolve) {
   return { state: 'new_shell', line: 'FFmpeg was installed, but this terminal does not see it yet: open a new terminal and run `npx ffmpeg-skill doctor`.' };
 }
 
-const SETUP_FLAGS = ['--no-ffmpeg'];
+const SETUP_FLAGS = ['--no-ffmpeg', '--preview'];
 
 function main() {
 // `contract` / `doctor` are answered by scripts/_contract.py. `mcp` is the stdio server
@@ -298,6 +311,21 @@ if (want.codex) targets.push({ label: 'Codex', dir: path.join(home, '.agents', '
 if (project) targets.push({ label: 'project (.claude/skills)', dir: path.join(process.cwd(), '.claude', 'skills', SKILL_NAME) });
 if (customDir) targets.push({ label: 'custom', dir: path.join(path.resolve(customDir), SKILL_NAME) });
 
+const isRoot = setup && typeof process.getuid === 'function' && process.getuid() === 0;
+if (setup && has('--preview')) {
+  console.log('Setup preview (no installs or doctor):');
+  for (const target of targets) console.log(`  ${target.label}: ${target.dir}`);
+  const plan = planSetupFfmpeg(process.platform, spawnSync, process.env, isRoot, !has('--no-ffmpeg'), which);
+  if (plan.state === 'install') {
+    console.log(`  FFmpeg: would run ${plan.cmd.join(' ')}${plan.cmd[0] === 'sudo' ? ' (requires elevation)' : ''}`);
+  } else if (plan.state === 'unavailable') {
+    console.log(`  FFmpeg: unavailable (${plan.why})`);
+  } else {
+    console.log(`  FFmpeg: ${plan.state === 'present' ? 'already runs' : 'skipped (--no-ffmpeg)'}`);
+  }
+  return;
+}
+
 function copyRecursive(src, dst) {
   const stat = fs.statSync(src);
   if (stat.isDirectory()) {
@@ -333,23 +361,27 @@ function checkFfmpeg() {
 }
 
 // Scratch directories an install that was killed (or that failed before this was cleaned up in
-// the catch below) left next to the target: <name>.tmp-<pid>, each a partial copy with a SKILL.md.
+// the catch below) left next to the target: <name>.tmp-<pid>, a partial copy, and <name>.bak-<pid>,
+// the previous install moved aside by a run that died before the swap finished. Each holds a
+// SKILL.md, so an agent scanning the skills folder would find the skill twice.
 function staleScratchDirs(dir) {
   const parent = path.dirname(dir);
-  const prefix = `${path.basename(dir)}.tmp-`;
+  const base = path.basename(dir);
   let entries = [];
   try { entries = fs.readdirSync(parent); } catch (_) { return []; }
   return entries
-    .filter((e) => e.startsWith(prefix) && /^\d+$/.test(e.slice(prefix.length)))
-    .filter((e) => !processIsRunning(Number(e.slice(prefix.length))))
-    .map((e) => path.join(parent, e));
+    .map((e) => [e, e.startsWith(base) && /^\.(?:tmp|bak)-(\d+)$/.exec(e.slice(base.length))])
+    .filter(([, m]) => m && !processIsRunning(Number(m[1])))
+    .map(([e]) => path.join(parent, e));
 }
 
-// The number after ".tmp-" is the pid of the install that made the directory. One whose process
+// The number after ".tmp-" or ".bak-" is the pid of the install that made the directory. One whose process
 // is still running is that install's work in progress, not a leftover: removing it lets the
 // install recreate the directory with only the files it had not copied yet and then rename that
 // into place as a finished install. Signal 0 asks without signalling: ESRCH is "no such
-// process"; EPERM is a live process this user may not signal, so it counts as running.
+// process"; EPERM is a live process this user may not signal, so it counts as running. A dead
+// install's pid that an unrelated process has since reused keeps its folder until that process
+// ends: the guard errs toward keeping a leftover, never toward removing a live install's work.
 function processIsRunning(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; }
 }
@@ -401,6 +433,11 @@ for (const t of targets) {
       throw err;
     }
     if (hadOld) fs.rmSync(bakDir, { recursive: true, force: true });
+    // ones an earlier, ended run left: this install has replaced what they held (one that cannot be
+    // removed does not fail the install; --uninstall tries again)
+    for (const stale of staleScratchDirs(t.dir)) {
+      try { fs.rmSync(stale, { recursive: true, force: true }); } catch (_) { /* left for --uninstall */ }
+    }
     console.log(`installed ${t.label}: ${t.dir}`);
   } catch (err) {
     failed = true;
@@ -412,7 +449,7 @@ for (const t of targets) {
 }
 
 if (setup) {
-  const got = setupFfmpeg(process.platform, spawnSync, process.env, typeof process.getuid === 'function' && process.getuid() === 0, console.log, !has('--no-ffmpeg'));
+  const got = setupFfmpeg(process.platform, spawnSync, process.env, isRoot, console.log, !has('--no-ffmpeg'));
   if (got.state === 'present' || got.state === 'installed') checkFfmpeg();
   if (got.line) console.warn(`\n  ${got.line}`);
   console.log('');
@@ -439,4 +476,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { which, detectAgents, ffmpegInstallPlan, setupFfmpeg, SETUP_FLAGS, argumentError, payloadPaths, PAYLOAD, FLAGS, pythonCandidates, runWithPython, findPython, warnMissingPython, ffmpegUnsupported, FFMPEG_UNSUPPORTED, PYTHON_PROBE };
+module.exports = { which, detectAgents, ffmpegInstallPlan, planSetupFfmpeg, setupFfmpeg, SETUP_FLAGS, argumentError, payloadPaths, PAYLOAD, FLAGS, pythonCandidates, runWithPython, findPython, warnMissingPython, ffmpegUnsupported, FFMPEG_UNSUPPORTED, PYTHON_DEPRECATED, PYTHON_PROBE };

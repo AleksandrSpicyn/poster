@@ -8,6 +8,8 @@ license: MIT
 
 Version 9 has a new API. Code written for v8 or PHP-FFMpeg does not run, so write each call from this skill or the installed source, not from memory of earlier versions.
 
+Check the installed package before using examples. Poster currently pins 9.0.7. The testing fake requires 9.1+, and options such as `fastStart()`, `pixelFormat()` and frame `quality()` require 9.2+. For 9.0.x use the installed README, source and `docs/integrations.md`.
+
 ## Workflow
 
 1. Read the reference for the task. Every example opens its own source, so you may copy one whole.
@@ -16,9 +18,9 @@ Version 9 has a new API. Code written for v8 or PHP-FFMpeg does not run, so writ
     - [Audio](references/audio.md): background music, mixing, loudness normalization, waveform peaks, and analysis.
     - [Streaming](references/streaming.md): HLS variants and encryption, fMP4, DASH, protected playback routes, and continuous HLS.
     - [Running exports](references/running-exports.md): results, failures, progress, events, timeouts, queued exports, job chains, and deleting outputs.
-    - [Testing](references/testing.md): inspecting commands, faking FFmpeg, faking queued exports, and checking the FFmpeg build.
+    - [Testing](references/testing.md): faking FFmpeg with `FFMpeg::fake()`, asserting saved and queued exports, simulating failures, inspecting commands, and checking the FFmpeg build.
     - [Upgrading from v8](references/upgrading.md): dependencies, and the v9 counterpart of each v8 format, filter, frame, HLS, playlist, progress, and exception call.
-2. For an option the reference does not show, read the matching `###` section of `vendor/pbmedia/laravel-ffmpeg/README.md`, then the method's docblock in `vendor/pbmedia/laravel-ffmpeg/src/`. To port a v8 call that the upgrading reference does not list, read the matching section of `vendor/pbmedia/laravel-ffmpeg/UPGRADE.md`.
+2. For an option the reference does not show, read the matching page in `vendor/pbmedia/laravel-ffmpeg/docs/`, using its `php [Laravel PHP]` examples, then the method's docblock in `vendor/pbmedia/laravel-ffmpeg/src/`. To port a v8 call that the upgrading reference does not list, read the matching section of `vendor/pbmedia/laravel-ffmpeg/UPGRADE.md`.
 3. Choose encoders that the deployment's FFmpeg build includes, such as `libx264` and `aac`. The `php artisan ffmpeg:doctor --encoder=libx264` command checks the build.
 
 ## Rules
@@ -32,3 +34,4 @@ Version 9 has a new API. Code written for v8 or PHP-FFMpeg does not run, so writ
 - The `save()` method returns a result, such as an `ExportResult` or `HlsExportResult`, not the builder. Read the outputs from `$result->file()` and `$result->files()`.
 - Queued exports read and write named disks that every worker can reach, and their callbacks are static closures that capture only scalars or arrays. The `queued()->save()` call returns Laravel's `PendingDispatch`, and the `QueuedExportCompleted` event delivers the outputs.
 - Failures throw `ProtoneMedia\LaravelFFMpeg\Exceptions\MediaException`, whose `phase`, `category`, and `diagnostics` properties explain the cause.
+- On 9.1+ use `FFMpeg::fake()` with `assertSaved` and `assertQueued`. On 9.0.x use `inspect()` for command checks and the testing patterns in the installed package's `docs/integrations.md`.

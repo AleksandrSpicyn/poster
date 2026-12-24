@@ -15,11 +15,11 @@ Examples:
 points a stream copy can start at, and where cut.py --smart's re-encode around a cut ends.
 """
 import argparse
-import json
 import math
 import sys
 
-from _common import STATE, add_common, analyze_levels, apply_common, die, keyframe_times, print_json, probe, time_arg
+from _common.emit import json_text
+from _common import STATE, add_common, refuse_unread, analyze_levels, apply_common, die, keyframe_times, print_json, probe, time_arg
 
 
 def keyframe_candidates(result: dict, times: list, window: float) -> list:
@@ -57,6 +57,7 @@ def main() -> int:
     add_common(ap)  # --json / --dry-run / --fast / --progress accepted for uniformity; output is JSON already
     args = ap.parse_args()
     apply_common(args)
+    refuse_unread(ap, args, [("keyframe_window", args.keyframes_near, "with --keyframes-near")])
 
     if not math.isfinite(args.keyframe_window) or args.keyframe_window <= 0:
         die(f"--keyframe-window must be a positive, finite number of seconds, got {args.keyframe_window:g}")
@@ -73,8 +74,6 @@ def main() -> int:
         for r in results:
             fps = (r.get("video") or {}).get("fps")
             times = [time_arg(t.strip(), "--keyframes-near", fps) for t in args.keyframes_near.split(",") if t.strip()]
-            if any(not math.isfinite(t) or t < 0 for t in times):
-                die("--keyframes-near takes finite times at or after 0")
             if r.get("dry_run"):
                 continue
             r["keyframes"] = keyframe_candidates(r, times, args.keyframe_window) if r.get("video") else []
@@ -106,7 +105,7 @@ def main() -> int:
             elif cur is None and not STATE.json:
                 print("")
             else:
-                print(json.dumps(cur, ensure_ascii=False))
+                print(json_text(cur))
         return 0
 
     if args.compact:

@@ -8,11 +8,12 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shlex
 import stat
 import sys
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-from _common.runner import Context, ERROR_CODE, ERROR_RETRYABLE, STATE, same_file, stream_copy_output
+from _common.runner import Context, ERROR_CODE, ERROR_RETRYABLE, STATE, gpu_family, same_file, stream_copy_output
 
 
 # Characters that never belong in a message a calling agent reads (#400): C0 controls (a line
@@ -68,6 +69,22 @@ def neutralize(msg: Any) -> Any:
     return msg
 
 
+# A message names an option the way the caller typed it: `freeze.py --duration 0` was refused as
+# `--hold must be > 0`, a spelling the caller never wrote. die() passes every message and hint
+# through this; test_guards.NumericGuard.test_a_refusal_names_an_option_the_way_the_caller_typed_it
+def typed_spellings(text: "Optional[str]") -> "Optional[str]":
+    argv = {x.split("=")[0] for x in sys.argv[1:]}
+    for a in getattr(getattr(STATE, "parser", None), "_actions", ()) if text else ():
+        longs = [o for o in a.option_strings if o.startswith("--")]
+        for typed in [o for o in longs if o in argv][:1 if len(longs) > 1 else 0]:
+            # argparse names an argument by all its spellings (`--angle/--degrees`): that list is the one typed, not
+            # `--degrees/--degrees` (straighten.py --degrees nan --json)
+            every = "|".join(re.escape(o) for o in sorted(a.option_strings, key=len, reverse=True))
+            text = re.sub(rf"(?<![\w-])(?:{every})(?:/(?:{every}))+(?![\w-])", typed, text)
+            text = re.sub(r"(?<![\w-])(" + "|".join(re.escape(o) for o in longs if o != typed) + r")(?![\w-])", typed, text)
+    return text
+
+
 def die(msg: str, code: int = 1, kind: str = "input", *, ctx: "Optional[Context]" = None,
         error_extra: "Optional[Dict[str, Any]]" = None, **extra: Any) -> "None":
     """Exit with a message. Under --json also print a machine-readable failure document
@@ -83,13 +100,14 @@ def die(msg: str, code: int = 1, kind: str = "input", *, ctx: "Optional[Context]
     collector's records (warn() and friends) are merged into the document as emit() merges them."""
     if extra.get("hint") is None and kind == "input" and getattr(ctx or STATE, "smpte_hint", None):
         extra["hint"] = (ctx or STATE).smpte_hint  # an hh:mm:ss:ff flag read past a timecoded source's end (#411)
-    hint = neutralize(extra.pop("hint", None))
-    msg = neutralize(msg)
+    hint = typed_spellings(neutralize(extra.pop("hint", None)))
+    msg = typed_spellings(neutralize(msg))
     ctx = ctx or STATE  # 1.10: the optional per-request Context (2.0 makes it required); STATE is the default instance
     _set_current_ctx(ctx)  # the atexit hook has no argument: it reads the ctx emit()/die() last used
     ctx.plan = None  # a failed run plans nothing (the exit hook must not write a plan for it)
     STATE.plan = None  # the hook falls back to STATE when nothing passed a ctx; a failed run plans nothing there either
     sys.stderr.write(f"error: {msg}\n" + (f"hint: {hint}\n" if hint else ""))
+    USAGE["end"] = (kind, (error_extra or {}).get("reason"))  # emit() clears it: a die() caught on the way (verify's probe) did not end the run
     if kind == "ffmpeg" and "hw" not in extra and (ctx.hw or ctx.hw_stages or ctx.hw_env_ignored or ctx.hw_auto):
         # a tool's own ffmpeg failure (cut.py runs run(check=False) and dies itself; render.py
         # re-raises a stage's) carries `encoder` and `hw` as run()'s _fail() does: under --hw /
@@ -120,6 +138,19 @@ def die(msg: str, code: int = 1, kind: str = "input", *, ctx: "Optional[Context]
         _merge_collector(doc, ctx)
         print_json(doc)
     sys.exit(code)
+
+
+def internal_error(exc_type: Any, exc: BaseException, tb: Any) -> None:
+    """sys.excepthook from add_common(): an exception no tool caught ends the run in die() too, kind
+    internal, so a --json caller gets a failure document instead of a traceback and an empty stdout.
+    The traceback still goes to stderr, for a report; the files the run left on disk are named."""
+    sys.__excepthook__(exc_type, exc, tb)
+    if not issubclass(exc_type, Exception):
+        return
+    from _common.runner import kept_deliverables, written_on_disk
+    left = sorted({*written_on_disk(), *kept_deliverables()})
+    die(f"internal error (a defect in this tool, its traceback is on stderr): {exc_type.__name__}: {exc}; "
+        + (f"written by this run and left on disk: {', '.join(left)}" if left else "nothing was written"), kind="internal")
 
 
 def _report_dropped_audio_tracks(meta: Dict[str, Any], ctx: "Context") -> None:
@@ -351,6 +382,9 @@ def audit(event: str, details: Dict[str, Any], *, default_path: Optional[str] = 
         return {"path": None, "written": False, "reason": "no_audit_log"}
     if ctx.dry_run:
         return {"path": path, "written": False, "reason": "dry_run"}
+    from _common import runner
+    if runner.outside_batch(path):  # beside a plan a recipe step named, outside the batch
+        return {"path": path, "written": False, "reason": "outside_batch"}
     rec: Dict[str, Any] = {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                            "tool": os.path.splitext(os.path.basename(sys.argv[0] or "?"))[0], "event": event, "pid": os.getpid()}
     if plan_sha256:
@@ -379,7 +413,7 @@ def audit(event: str, details: Dict[str, Any], *, default_path: Optional[str] = 
                 os.close(fd)
                 raise
         with os.fdopen(fd, "a", encoding="utf-8") as f:
-            f.write(json.dumps(json_safe(rec), ensure_ascii=False, sort_keys=True) + "\n")
+            f.write(json_text(json_safe(rec), sort_keys=True) + "\n")
     except OSError as exc:
         warn(f"could not append the {event} record to the audit log {path} ({exc}); the run is unaffected",
              "audit_log_unwritable", ctx=ctx, path=path, event=event, error=str(exc))
@@ -387,12 +421,90 @@ def audit(event: str, details: Dict[str, Any], *, default_path: Optional[str] = 
     return {"path": path, "written": True}
 
 
+USAGE_ENV = "FFMPEG_SKILL_USAGE_LOG"
+USAGE: Dict[str, Any] = {}  # this run's usage record while it runs: start time, and how it ended (die() and argparse set `end`)
+
+
+def usage_log_path() -> Optional[str]:
+    """FFMPEG_SKILL_USAGE_LOG (#689): unset, empty or 0 = None (off); 1 = the user's state directory; else the file it names."""
+    raw = os.environ.get(USAGE_ENV, "").strip()
+    if raw != "1":
+        return raw if raw not in ("", "0") else None
+    base = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_STATE_HOME")
+    return os.path.join(base or os.path.join(os.path.expanduser("~"), ".local", "state"), "ffmpeg-skill", "usage.jsonl")
+
+
+def start_usage_record() -> None:
+    # add_common(): unset, nothing is registered and nothing is written anywhere. A path the run must not use is known
+    # before the run starts, so it is a warning in the document (usage_record_refused) and no exit hook is registered.
+    path = usage_log_path()
+    if not path or "start" in USAGE or "refused" in USAGE:
+        return
+    from _common import runner
+    real = os.path.normcase(os.path.realpath(path))
+    named = {os.path.normcase(os.path.realpath(v)) for a in sys.argv[1:] for v in (a, a.partition("=")[2]) if v and v != "-"}
+    why = (("not_absolute", "it is not an absolute path") if not os.path.isabs(path)
+           else ("outside_roots", "it is outside the directories FFMPEG_SKILL_ROOTS allows") if runner.outside_roots(path, "output")
+           else ("named_on_command_line", "it is a path this command line names") if real in named
+           else ("not_a_regular_file", "it is not a regular file") if os.path.exists(real) and not os.path.isfile(real) else None)
+    if why:
+        USAGE["refused"] = why[0]
+        warn(f"{USAGE_ENV} names a file this run does not append to: {why[1]}; no usage record is written, and the run is unaffected",
+             "usage_record_refused", why=why[0])
+        return
+    import atexit
+    import time
+    USAGE["start"] = time.monotonic()
+    atexit.register(_usage_at_exit)
+
+
+def _usage_at_exit() -> None:
+    """One JSON line per run: names and codes the skill defines, never a value, a path or text. start_usage_record()
+    refused every path it could judge before the run; what is left here, after the document is printed, is an OS
+    error or a file the run itself wrote or read turning out to be the log: one `usage record:` line on stderr, and
+    the run's result and exit code stand (docs/design-decisions.md, #689)."""
+    import re
+    import time
+    from _common import runner
+    path, ctx = usage_log_path() or "", _CURRENT_CTX or STATE
+    code = lambda v: v if isinstance(v, str) and re.fullmatch(r"[a-z0-9_]+", v) else None  # noqa: E731
+    try:
+        real = os.path.normcase(os.path.realpath(path))
+        if real in {os.path.normcase(os.path.realpath(p)) for p in [*ctx.written, *ctx.checked, *ctx.video_inputs, *ctx.audio_inputs]}:
+            raise OSError("it is one of this run's inputs or outputs")
+        acts = getattr(getattr(ctx, "parser", None) or getattr(STATE, "parser", None), "_option_string_actions", {})
+        given = [a.split("=", 1)[0] for a in sys.argv[1:sys.argv.index("--") if "--" in sys.argv else None] if a.startswith("-")]
+        long = lambda f: [o for o in acts if f.startswith("--") and len(f) > 2 and o.startswith(f)]  # noqa: E731  argparse's abbreviations
+        crashed, end = getattr(sys, "last_value", None) is not None, USAGE.get("end") or (None, None)
+        with open(os.path.join(runner._TEMPLATES, os.pardir, "package.json"), encoding="utf-8") as f:
+            version = str(json.load(f).get("version"))
+        rec = {"tool": code(os.path.splitext(os.path.basename(sys.argv[0] or ""))[0]),
+               "version": version if re.fullmatch(r"[0-9A-Za-z.+-]+", version) else None,
+               "status": "failed" if crashed or end[0] else "completed", "kind": "internal" if crashed else code(end[0]),
+               "reason": None if crashed else code(end[1]), "seconds": round(time.monotonic() - USAGE["start"], 2),
+               "flags": sorted({f if f in acts else long(f)[0] for f in given if f in acts or len(long(f)) == 1}),
+               "ffmpeg_major": (runner._FFMPEG_VERSION or (0, 0))[0] or None}
+        os.makedirs(os.path.dirname(real), mode=0o700, exist_ok=True)
+        with os.fdopen(os.open(real, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a", encoding="utf-8") as f:  # the user's own, as its directory
+            f.write(json_text(rec, sort_keys=True) + "\n")
+    except Exception as exc:  # the record never fails the run it describes
+        sys.stderr.write(f"usage record: not appended to {shown(path)} ({shown(exc)}); the run is unaffected\n")
+
+
 def info(msg: str, ctx: "Optional[Context]" = None) -> None:
     # under --dry-run nothing is written; do not let scripts claim otherwise
     ctx = ctx or STATE
     if msg.startswith("wrote ") and ctx.dry_run:
-        msg = "[dry-run] would write " + msg[len("wrote "):]
+        # a tool's summary reads the file it wrote; a dry run's is probe()'s unmeasured stub (0 s, 0x0, 0 fps, no
+        # codec), which is not printed as if measured: `would write o.mp4 (0.000s, 0x0, None/None, correct)` (#77).
+        # Only a group that ends the line or a clause: `clip (None).mp4`, a name, is left as it is
+        msg = "[dry-run] would write " + re.sub(r" \(\)(?=,|$)", "", re.sub(r"\(([^()]*)\)(?=,|$)", lambda m: "(" + ", ".join(
+            p for p in m[1].split(", ") if not _STUB_READING.fullmatch(p)) + ")", msg[len("wrote "):]))
     sys.stderr.write(f"{msg}\n")
+
+
+# what a summary prints from the dry-run stub: a duration, size, rate, codec, colour tag or audio format never read
+_STUB_READING = re.compile(r"(?:\w+=)?(?:0\.000s|0x0|0(?:\.0+)?fps|None(?:/None)*|audio None 0ch 0Hz|0 chapters)")
 
 
 # The atexit plan hook takes no arguments, so emit()/die() record the Context they were given
@@ -405,8 +517,8 @@ def _set_current_ctx(ctx: "Context") -> None:
     _CURRENT_CTX = ctx
 
 
-ENV_HW_NOTE = ("VideoToolbox chosen by FFMPEG_SKILL_HW=1 (machine default; ~1.1-3.5x the bytes of x264/x265 "
-               "at matched quality); rerun with --no-hw for a final deliverable")
+ENV_HW_NOTE = ("the GPU encoder chosen by FFMPEG_SKILL_HW=1 (machine default; larger files than x264/x265 at matched "
+               "quality: ~1.1-3.5x on VideoToolbox); rerun with --no-hw for a final deliverable")
 ENV_NOT_FOR_DELIVERY_BASE = ("FFMPEG_SKILL_HW=1 is not applied to export.py's delivery presets (a delivered file is where "
                              "VideoToolbox's larger files cost most)")
 ENV_NOT_FOR_DELIVERY_NOTE = ENV_NOT_FOR_DELIVERY_BASE + "; pass --hw to put this export on the GPU"
@@ -455,7 +567,7 @@ def hw_report(ctx: "Context", enc: Optional[str]) -> Dict[str, Any]:
     # a stage that reported its source without asking (export.py under the variable: requested
     # false, source env) still names where the request came from
     source = source or next((st.get("source") for st in stages if st.get("source")), None)
-    vt = enc is not None and enc.endswith("_videotoolbox")
+    vt = gpu_family(enc) is not None
     # `used` is what ran; a dry run ran nothing (the planned encoder is `encoder`), so null --
     # as waveform.py's `silent` is null when nothing was measured
     used = None if enc is None or ctx.dry_run else vt
@@ -471,11 +583,18 @@ def hw_report(ctx: "Context", enc: Optional[str]) -> Dict[str, Any]:
 
 
 def hw_quality_note(enc: Optional[str], line: Optional[str], no_cpu_encoder: bool = False) -> Optional[str]:
-    """The `notes` line every VideoToolbox encode carries: its quality is not the CRF encode's.
+    """The `notes` line every GPU encode (VideoToolbox, NVENC) carries: its quality is not the CRF encode's.
     `no_cpu_encoder`: the build has no libx264/libx265, so `--no-hw` is no remedy and is not offered."""
     import re as _re
-    if not enc or not enc.endswith("_videotoolbox"):
+    if not gpu_family(enc):
         return None
+    if gpu_family(enc) == "NVENC":
+        # #694: -cq is NVENC's own constant-quality scale, set at CRF+1 from one measured clip
+        m = _re.search(r"(?:^|\s)-cq\s+(\d+)", line or "")
+        return (f"{enc}{' -cq ' + m.group(1) if m else ''} is not CRF-equivalent: --quality (or the preset's CRF) is set as "
+                "NVENC's constant quality at CRF+1, so size and detail differ from the x264/x265 encode (one clip in #694: "
+                "1.28x the bytes at SSIM 0.990 against 0.988); `verified` covers the output's measured properties, not "
+                "quality parity with the CPU encode; --no-hw for the CRF encode")
     if enc == "prores_videotoolbox":
         return ("prores_videotoolbox is not prores_ks: the same 422 HQ profile from a different encoder, so size and detail "
                 "differ from the CPU encode; `verified` covers the output's measured properties, not parity with the CPU "
@@ -496,7 +615,7 @@ def encode_record(enc: str, line: Optional[str], ctx: "Context") -> Dict[str, An
     codec = {"libx264": "h264", "libx265": "hevc", "libsvtav1": "av1", "libaom-av1": "av1", "prores_ks": "prores"}.get(enc, enc.split("_")[0])
     policy = ctx.encode_policy
     return {"codec": codec, "crf": int(crf[1]) if crf and crf[1].isdigit() else None, "preset": preset[1] if preset else None,
-            "hw": enc.endswith("_videotoolbox"), "policy": {"locked": bool(policy.get("locked")), "applied": list(policy.get("applied") or [])} if policy else None}
+            "hw": gpu_family(enc) is not None, "policy": {"locked": bool(policy.get("locked")), "applied": list(policy.get("applied") or [])} if policy else None}
 
 
 def _encoder_report(ctx: "Context") -> Dict[str, Any]:
@@ -938,6 +1057,7 @@ def emit(output: Optional[str], *, ctx: "Optional[Context]" = None,
     single output can name the files its verification steps concern in verification_paths."""
     ctx = ctx or STATE
     _set_current_ctx(ctx)  # so the atexit hook writes (or skips) this ctx's plan, not STATE's
+    USAGE.pop("end", None)
     meta: Dict[str, Any] = {}
     if output and not ctx.dry_run:
         meta = verify_output(output)  # dies (status: failed, kind: output) if the artifact is unusable
@@ -962,6 +1082,9 @@ def emit(output: Optional[str], *, ctx: "Optional[Context]" = None,
             miss = f" (ASKED {want:.3f} s: {abs(got - want):.3f} s {'longer' if got > want else 'shorter'})" if isinstance(want, (int, float)) and abs(got - want) > 0.04 else ""
             shape = f", {v.get('width')}x{v.get('height')}, {v.get('fps')} fps" if v else ""
             doc = {"status": "completed", "wrote": f"{got:.3f} s{miss}{shape}, " + ("picture and sound" if v and meta.get("audio") else "picture only" if v else "sound only"), **doc}
+        # a hint is what the caller does next (silence.py's --threshold when nothing was removed), so
+        # it is read with the first line, not after the commands and the probe (#684)
+        doc = {**{k: doc[k] for k in ("status", "wrote") if k in doc}, **({"hint": extra["hint"]} if extra.get("hint") else {}), **doc}
         if probed:
             doc["probe"] = meta
         identity = file_identity(output) if output and not ctx.dry_run else None
@@ -1026,7 +1149,8 @@ def emit(output: Optional[str], *, ctx: "Optional[Context]" = None,
 
 
 # Keys the brief document replaces or drops: the full probe (summarised), the command lines
-# (counted) and the per-step verification list (its verdict stays as `verified`).
+# (counted) and the per-step verification list (its verdict stays as `verified`; a step that
+# did not pass is kept, #682).
 _BRIEF_DROP = ("probe", "commands", "verification")
 
 
@@ -1073,6 +1197,10 @@ def _brief(doc: Dict[str, Any], meta: Dict[str, Any]) -> Dict[str, Any]:
     for key, value in doc.items():
         if key not in brief and key not in _BRIEF_DROP:
             brief[key] = value
+    # #682: a passing list is dropped (`verified` is its verdict); a step that did not pass is why
+    # `verified` is false, so it stays: the caller of the brief form reports it without a re-run
+    if failed := [s for s in doc.get("verification") or [] if s.get("ok") is not True]:
+        brief["verification"] = failed
     # the emoji report is a full inventory in the long document; brief keeps the two fields a
     # caller branches on (did colour happen, and how many)
     if isinstance(brief.get("emoji"), dict):
@@ -1291,12 +1419,9 @@ def write_plan(path: str, output: Optional[str], extra: Dict[str, Any], ctx: "Op
         doc["cut_plan"] = extra["cut_plan"]
     if tool == "fit" and "timing" in extra:
         doc["timing"] = extra["timing"]
-    try:
-        tmp = f"{path}.tmp{os.getpid()}"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(doc, f, indent=2, ensure_ascii=False)
-            f.write("\n")
-        os.replace(tmp, path)
+    from _common.runner import write_sidecar  # here: runner imports this module
+    try:  # the caller's path, rechecked and written as every side file is (#743's sweep)
+        write_sidecar(path, json_text(doc, indent=2) + "\n")
     except OSError as exc:
         die(f"cannot write plan {path}: {exc}", kind="output")
     ctx.plan_written = True
@@ -1317,8 +1442,16 @@ def json_safe(obj: Any) -> Any:
     return obj
 
 
+def json_text(obj: Any, **how: Any) -> str:
+    """JSON as every file and line this skill writes it: a Japanese file name reads as written, as in the result
+    document, not as \\u escapes (multicam.py --write-project wrote `\\u30af` where the result had the letter). A lone
+    surrogate (a POSIX name that is not UTF-8) is still escaped, so the text encodes and reads back as the same name.
+    test_guards.EscapingGuard fails on a json.dumps that is written anywhere else."""
+    return re.sub("[\ud800-\udfff]", lambda m: f"\\u{ord(m[0]):04x}", json.dumps(obj, ensure_ascii=False, **how))
+
+
 def print_json(obj: Any) -> None:
-    sys.stdout.write(json.dumps(json_safe(obj), indent=2, ensure_ascii=False, allow_nan=False) + "\n")
+    sys.stdout.write(json_text(json_safe(obj), indent=2, allow_nan=False) + "\n")
 
 
 # Deferred for the same reason as runner's import of this module: probe needs die() from here, and

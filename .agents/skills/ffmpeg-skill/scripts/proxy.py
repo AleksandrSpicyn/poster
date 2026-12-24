@@ -26,14 +26,10 @@ Examples:
 import argparse
 import sys
 
-from _common import add_common, apply_common, cfr_args, with_cfr, default_output, die, emit, ffmpeg_base, info, probe, run_keeping_subtitles, video_args, fmt_secs
+from _common import add_common, apply_common, cfr_args, with_cfr, default_output, die, emit, ffmpeg_base, info, probe, run_keeping_subtitles, video_args, fmt_secs, fps_value
+from _common.decision import even
 from _common.emit import note
 from _common.probe import display_size, square_pixels, square_pixels_note
-
-
-def even(n: float) -> int:
-    v = int(round(n))
-    return v if v % 2 == 0 else v + 1
 
 
 def main() -> int:
@@ -44,7 +40,7 @@ def main() -> int:
     ap.add_argument("--height", type=int, help="output height in px, 2..16384, instead of --width: the width follows the source aspect")
     ap.add_argument("--scale", type=float, help="scale factor applied to the source dimensions instead of --width (0 < scale <= 1)")
     ap.set_defaults(crf=30)  # --quality's default (the --crf alias was removed in 2.0)
-    ap.add_argument("--fps", type=float, help="force a constant output frame rate")
+    ap.add_argument("--fps", type=fps_value, help="force a constant output frame rate")
     ap.add_argument("--no-audio", action="store_true", help="drop audio entirely (default: keep it)")
     add_common(ap)
     args = ap.parse_args()
@@ -52,8 +48,6 @@ def main() -> int:
 
     if args.scale is not None and not 0.0 < args.scale <= 1.0:
         die(f"--scale must be > 0 and <= 1, got {args.scale}")
-    if args.fps is not None and args.fps <= 0:
-        die(f"--fps must be > 0, got {args.fps}")
 
     meta = probe(args.input)
     if not meta.get("video"):
@@ -82,7 +76,7 @@ def main() -> int:
     cmd += ["-map", "0:v:0"] + (["-map", "0:a:0", "-c:a", "aac", "-b:a", "96k"] if has_audio else ["-an"])
     dropped_streams = run_keeping_subtitles(cmd, output)
 
-    result = probe(output)
+    result = probe(output, role="output")
     v = result["video"]
     info(f"wrote {output} ({fmt_secs(result['duration'])}, {v['width']}x{v['height']}, {v['codec']}, crf {args.crf})")
     emit(output, dropped_non_av_streams=dropped_streams)

@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import math
 import os
+import platform
 import re
 from fractions import Fraction
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from _common.color import (as_limited, bt709_label_filter, bt709_line_filter, bt709_matrix_args, bt709_matrix_filter, bt709_tag_args, drawn_stream_format,
-                           hdr_line_matrix, hdr_rgb_matrix_args, hdr_rgb_matrix_filter, is_neutral_color, limited_range_filter, rgb_island, rgb_to_bt709_filter, _sdr_bt709)
+                           hdr_line_matrix, hdr_rgb_matrix_args, hdr_rgb_matrix_filter, is_neutral_color, limited_range_filter, rgb_island, rgb_to_bt709_filter, _sdr_bt709, _SWS_OUT_MATRIX, is_rgb)
 from _common.alpha import rgb_to_bt709_line
 from _common.emit import die, input_length, note, record_fallback, refuse, warn
 from _common.runner import absent_word, file_arg, read_json, refuse_outside_roots
@@ -86,27 +87,25 @@ def add_pad_fill_args(parser: "argparse.ArgumentParser") -> None:
     parser.add_argument("--pad-blur", type=int, default=20, help="blur radius in pixels for --pad-fill blur, > 0 (default 20)")
 
 
+def whole_numbers(text: Any, sep: str, count: int, signed: bool = False) -> Optional[List[int]]:
+    """`count` whole numbers written plainly and split by `sep` (16:9, 4x3, -20,10), or None.
+    int() alone also takes a sign, spaces and underscores: `--tiles 1_0x1` was a 10x1 sheet."""
+    parts = str(text).split(sep)
+    if len(parts) != count or not all(re.fullmatch(r"-?\d+" if signed else r"\d+", p) for p in parts):
+        return None
+    return [int(p) for p in parts]
+
+
 def aspect_ratio(value: Any) -> Optional[Fraction]:
     """An aspect written W:H as an exact ratio, or None. fit.py --aspect and --export-timeline's
     sequence frame read an aspect through this one function, so the export refuses `16/9` and
     `2.39:1` where the render hands them to fit.py, which refuses them too (the timeline once
     took them and wrote a sequence for a project whose render then failed in fit.py). Each side
-    is read with int(), as fit.py read it in 2.2.1, so a patch release refuses nothing fit.py
-    took: `+16:9` and `1_6:9` still parse, and `0:9` is a zero ratio, which frame_size() treats
-    as no aspect (2.2.1 kept the source frame). render.py's frame_from_preset() keeps 2.2.1's
-    looser match: it only picks the export preset's size."""
-    parts = str(value).split(":")
-    if len(parts) != 2:
-        return None
-    try:
-        w, h = int(parts[0]), int(parts[1])
-        ratio = Fraction(w, h)
-    except (ValueError, ZeroDivisionError):
-        return None
-    # a negative side (`-16:9`, `16:-9`) is no aspect anyone means: frame_size() made a negative
-    # frame of it, which fit.py's pad refused inside ffmpeg (kind ffmpeg) and the timeline wrote.
-    # Each side is looked at, not the ratio: `-16:-9` is a positive fraction
-    return None if w < 0 or h < 0 else ratio
+    is a plain whole number above 0: `0:9` sized a 200x200 frame for --width 200, not the source's
+    aspect, and a sign or an underscore is no aspect anyone writes. render.py's
+    frame_from_preset() keeps 2.2.1's looser match: it only picks the export preset's size."""
+    sides = whole_numbers(value, ":", 2)
+    return Fraction(*sides) if sides and all(sides) else None
 
 
 def _even(n: float) -> int:
@@ -184,6 +183,41 @@ class MissingFpsError(ValueError):
     silently swallowing a mistyped/missing --fps as an auto-timed line of digits."""
 
 
+class TimeFieldError(ValueError):
+    """A composite time whose minutes or seconds are 60 or more: a cue file refuses it, as MissingFpsError, instead of auto-timing the line."""
+
+
+class Rate(float):
+    """A frame rate --fps was given as: a float, plus `text`, the exact rate a lavfi source is written with."""
+    text: str
+
+
+def fps_value(value: str) -> Rate:
+    """--fps as a number (29.97) or a rational (30000/1001, as ffprobe's r_frame_rate states it), kept exact in
+    `.text`: `rate={fps:g}` rounded 30000/1001 to 29.97, which lavfi read back as 2997/100 (#840, #843)."""
+    import argparse
+    from fractions import Fraction
+    try:
+        exact = Fraction(str(value).strip()) if "/" in str(value) else None
+        rate = Rate(exact if exact is not None else float(value))
+    except (ValueError, ZeroDivisionError, OverflowError):
+        raise argparse.ArgumentTypeError(f"'{value}' is not a frame rate: give a number or a rational such as 30000/1001")
+    if not math.isfinite(rate):  # as finite_float() refuses for every type=float
+        raise argparse.ArgumentTypeError(f"{value!r} is not a finite number")
+    rate.text = f"{exact.numerator}/{exact.denominator}" if exact is not None else f"{rate:g}"
+    return rate
+
+
+def rate_text(fps: float) -> str:
+    """The text a filter or `-r` is written with: a rational --fps exactly (30000/1001), any other rate as before."""
+    return getattr(fps, "text", f"{fps:g}")
+
+
+fps_value.json_type = "number"  # type: ignore[attr-defined]  # the contract's schema type, as for type=float
+# runner's range step refuses 0 and below for every tool, and a rate timeline.exact_rate() reads as 0/1 (0.0001 was a TimelineError)
+fps_value.range = " (0.0005..1000000)"  # type: ignore[attr-defined]
+
+
 def _on_windows() -> bool:
     """Whether a backslash in a path is a separator (Windows) or a character of the name."""
     return os.name == "nt"
@@ -216,6 +250,14 @@ def fmt_secs(value: Optional[float]) -> str:
     return "?s" if value is None else f"{value:.3f}s"
 
 
+def number(value: float, spec: str = "g") -> str:
+    """`value` as an option's text with no negative zero: -0.0, or a negative that rounds to 0 at this precision, is
+    written 0 (color.py's `gm=-0` for no tint, sync.py's `-itsoffset -0.000000` for a reference that starts at 0).
+    test_guards.TextGuard reads every planned command for one."""
+    text = format(value, spec)
+    return format(0.0, spec) if text.startswith("-") and not re.search(r"[1-9]", text.split("e")[0]) else text
+
+
 def ntsc_rate(fps: float) -> float:
     """`fps` as the rate it is a rounding of: 23.976, 29.97, 47.952, 59.94 and 119.88 (what
     probe() reports, and what a caller types after `@`) are N * 1000 / 1001. Any other rate is
@@ -226,9 +268,10 @@ def ntsc_rate(fps: float) -> float:
     return fps
 
 
-def parse_time(value: str, fps: Optional[float] = None) -> float:
+def parse_time(value: str, fps: Optional[float] = None, bounded: bool = True) -> float:
     """Accept seconds ('12.5'), mm:ss ('1:30'), hh:mm:ss(.ms) ('00:01:30.250'), SRT '00:01:30,250',
-    or -- when `fps` is given -- SMPTE non-drop-frame timecode 'hh:mm:ss:ff' ('00:01:30:15')."""
+    or -- when `fps` is given -- SMPTE non-drop-frame timecode 'hh:mm:ss:ff' ('00:01:30:15').
+    `bounded=False` (an SRT file's own times) reads minutes or seconds of 60 or more as FFmpeg does."""
     v = value.strip().replace(",", ".")
     if not v:
         raise ValueError("empty time")
@@ -248,6 +291,12 @@ def parse_time(value: str, fps: Optional[float] = None) -> float:
         if len(v.split(":")) != 4:
             raise ValueError(f"'{value}': the @fps suffix belongs to an hh:mm:ss:ff timecode, not to seconds or mm:ss")
     parts = v.split(":")
+    # float()/int() take a sign, an exponent and underscores ("1:-30" was 30 s, "0:1e1" 10 s) and nothing
+    # bounded a field ("1:90" was 150 s): each field is a plain number, minutes and seconds under 60
+    if len(parts) > 1 and any(not re.fullmatch(r"\s*(?:\d+(?:\.\d*)?|\.\d+)\s*", p) for p in parts):
+        raise ValueError(f"'{value}': not a time (each field is a plain number)")
+    if bounded and 1 < len(parts) < 5 and any(0 < i < 3 and float(p) >= 60 for i, p in enumerate(parts)):
+        raise TimeFieldError(f"'{value}': not a time (minutes and seconds are 0-59)")
     if len(parts) == 4:
         if fps is None or fps <= 0:
             raise MissingFpsError(f"'{value}' looks like an hh:mm:ss:ff SMPTE timecode, but no fps was given to convert its frame count to seconds (append @fps, e.g. {value}@29.97, or use seconds / mm:ss / hh:mm:ss.ms)")
@@ -295,6 +344,10 @@ def time_arg(value: str, flag: str, fps: Optional[float] = None,
         die(f"{flag} {value!r}: {e}")
     except ValueError as e:
         die(f"{flag} {value!r}: {e} (use seconds, mm:ss, hh:mm:ss.ms, or hh:mm:ss:ff at the source's fps or with an explicit @fps suffix)")
+    if seconds < 0:  # a point or a length is not before the start; an offset reads its sign first (signed_time_arg)
+        die(f"{flag} {value!r} is negative: a time or a length here is 0 or more")
+    if abs(seconds) > 2 ** 53 / 1000:  # 1e308 s overflowed a frame count; #805 keeps --end 1e9 as the sound's end
+        die(f"{flag} {value!r} is past {2 ** 53 // 1000} s, where a time is no longer held to the millisecond")
     _remember_smpte_hint(value, flag, fps, seconds, source)
     return seconds
 
@@ -344,7 +397,7 @@ def signed_time_arg(value: str, flag: str, fps: Optional[float] = None) -> float
     `--offset -00:00:02`, `--offset -1.5` and `--offset 0:02` all mean what they read as."""
     text = (value or "").strip()
     sign = 1.0
-    if text[:1] in "+-":
+    if text[:1] in ("+", "-"):  # "" is in "+-": an empty --offset was an IndexError
         sign = -1.0 if text[0] == "-" else 1.0
         text = text[1:].strip()
     if not text:
@@ -367,7 +420,7 @@ def fmt_smpte_time(seconds: float, fps: float) -> str:
     -- 29.97/59.94 need drop-frame counting to stay wall-clock accurate, which this does not do)."""
     if seconds < 0:
         seconds = 0.0
-    whole_fps = int(round(fps))
+    whole_fps = max(1, int(round(fps)))  # caption.py --fps 0.4 was a modulo by zero
     # the frames are counted at the rate parse_time() reads the same text at (29.97 as
     # 30000/1001): at 29.97 itself 06:00:00:00 came back as 05:59:59:29
     total_frames = int(round(seconds * ntsc_rate(fps)))
@@ -455,6 +508,10 @@ def stream_starts(meta: Optional[Dict[str, Any]]) -> Tuple[float, float]:
 # the FLAC encoder, which takes frames as they come, refused it ("invalid block size: 111305",
 # #554's CI on 9.0.2; 6.1.1 splits the frames itself, so this was not seen locally)
 PAD_SOUND_FROM_ZERO = "aresample=async=1:first_pts=0,asetnsamples=n=4096:p=0"
+# A sample-rate change that keeps the top of the audio band (#842): swresample's default filter
+# (16 taps a side, cutoff 0.97) took 0.6 dB off the 20 kHz third octave on a 48k -> 192k -> 48k
+# round trip; 128 taps and cutoff 0.995 keep it within 0.03 dB at 44.1 and 48 kHz.
+KEEP_TOP_BAND = "filter_size=128:cutoff=0.995"
 
 
 def late_sound_lead(meta: Optional[Dict[str, Any]]) -> float:
@@ -730,7 +787,7 @@ def cfr_args(meta: Optional[Dict[str, Any]], fps: Optional[float] = None) -> Lis
     # proxy/denoise/crop/redact/sphere/straighten --fps 50 kept 01:00:00:12, a 25 fps label)
     from _common.timeline import output_timecode_args
     relabel = output_timecode_args(meta, 0.0, rate) if fps and v.get("fps") and abs(float(fps) - float(v["fps"])) > 0.01 else []
-    return ["-fps_mode", "cfr", "-r", f"{rate:g}"] + relabel
+    return ["-fps_mode", "cfr", "-r", rate_text(fps) if isinstance(fps, Rate) else f"{rate:g}"] + relabel
 
 
 def cfr_filter(meta: Optional[Dict[str, Any]], fps: Optional[float] = None, seek: float = 0.0) -> str:
@@ -841,6 +898,29 @@ def atempo_lead(sample_rate: Any) -> int:
     return (pot * 2 if pot < window else pot) // 2
 
 
+def atempo_chain(factor: float, sample_rate: Any = 0) -> str:
+    """atempo accepts 0.5..100 per instance; chain for factors outside that range. The chain is led
+    by the samples atempo leaves out (atempo_chain_with_lead, at the track's `sample_rate`): without
+    them the retimed sound came out about 21 ms early at 1x and 40 ms at 0.5x (#523). fit.py and
+    speedramp.py each had a copy of this."""
+    parts: List[str] = []
+    remaining = factor
+    while remaining < 0.5:
+        parts.append("0.5")
+        remaining /= 0.5
+    while remaining > 100.0:
+        parts.append("100.0")
+        remaining /= 100.0
+    parts.append(f"{remaining:.6f}")
+    return atempo_chain_with_lead(parts, sample_rate)
+
+
+def even(n: float) -> int:
+    """`n` rounded, then up to even (a chroma-subsampled frame side); insert, proxy and sequence each had a copy."""
+    v = int(round(n))
+    return v if v % 2 == 0 else v + 1
+
+
 def atempo_chain_with_lead(stages: List[str], sample_rate: Any) -> str:
     """`atempo` stages (each value as written) led by silence and trimmed after, so the output
     keeps the input's timing from its first sample: a beep at 0.5 s of a 1x stage came out at
@@ -882,6 +962,26 @@ def delivered_rate(meta: Optional[Dict[str, Any]], fps: Optional[float] = None) 
 # keyframe still decodes from the keyframe BEFORE it; the margin is dropped on the output side
 # (cut.py, sync.py --trim-second)
 SEEK_MARGIN = 1.0
+# MPEG-TS (.ts, .m2ts, .mts) and MPEG-PS (.mpg, .vob) are seeked by timestamp onto whatever packet
+# is there, not back to a keyframe: a seek lands inside a GOP and nothing decodes before the next
+# keyframe, so a frame grab showed a later frame or none, and a cut lost its picture (#696)
+TIMESTAMP_SEEK_MARGIN = 10.0
+
+
+def seek_margin(meta: Optional[Dict[str, Any]], at: float, keyframe_seek: float = SEEK_MARGIN) -> float:
+    """How far before `at` an input seek into the file `meta` probes starts, the decode dropping
+    the rest: TIMESTAMP_SEEK_MARGIN for a demuxer that seeks by timestamp, else `keyframe_seek`."""
+    by_timestamp = {"mpegts", "mpeg"} & set(str((meta or {}).get("format") or "").split(","))
+    return max(0.0, min(TIMESTAMP_SEEK_MARGIN if by_timestamp else keyframe_seek, at))
+
+
+def picture_seek(meta: Optional[Dict[str, Any]], at: float = 0.0, keyframe_seek: float = SEEK_MARGIN,
+                 seconds: Optional[float] = None) -> Tuple[List[str], str]:
+    """The input options and chain head of a picture-only decode from `at` (for `seconds`) on the file's clock, where a cut
+    counts: FFmpeg counts an MPEG-TS/PS picture read alone from the picture's start (#766); the seek starts early (#696)."""
+    m, zero = seek_margin(meta, at, keyframe_seek), float((meta or {}).get("start_time") or 0.0)
+    trim = f"trim=start={at:.6f}" + ("" if seconds is None else f":end={at + seconds:.6f}") + "," if at > 0 or seconds is not None else ""
+    return ["-copyts"] + (["-ss", f"{at - m:.6f}"] if at > 0 else []), f"setpts=PTS{-zero:+.6f}/TB,{trim}"
 
 
 # ------------------------------------------------------- VideoToolbox (--hw)
@@ -921,12 +1021,17 @@ def source_transfer(v: Dict[str, Any]) -> str:
 
 
 def _vt_args(codec: str, crf: int, meta: Optional[Dict[str, Any]], keep_bt709: bool) -> Optional[List[str]]:
-    """VideoToolbox encoder options for `codec`, or None (with a note in STATE.hw_notes) when the
-    request stays on the CPU: no VideoToolbox encoder for the codec, this machine cannot, or the
-    ffmpeg build lacks it."""
-    name = {"h264": "h264_videotoolbox", "hevc": "hevc_videotoolbox", "prores": "prores_videotoolbox"}.get(codec)
-    reason = None if name else f"no VideoToolbox encoder for {codec}"
-    reason = reason or hw_platform_reason()
+    """The --hw encoder options for `codec` (VideoToolbox on macOS; off it NVENC, SDR h264/hevc at -cq
+    CRF+1, #694), or None with a note in STATE.hw_notes when the request stays on the CPU: no GPU
+    encoder for the codec, this machine cannot, or the ffmpeg build lacks it."""
+    v = (meta or {}).get("video") or {}
+    hdr = bool(v.get("bt2020_or_hdr"))
+    nvenc = platform.system() != "Darwin" and hw_platform_reason() is not None
+    family = "NVENC" if nvenc else "VideoToolbox"
+    name = f"{codec}_{family.lower()}" if codec in (("h264", "hevc") if nvenc else ("h264", "hevc", "prores")) else None
+    reason = (f"no {family} encoder for {codec}" if not name
+              else "NVENC writes 8-bit SDR here: an HDR or BT.2020 source keeps the CPU line" if nvenc and hdr
+              else None if nvenc else hw_platform_reason())
     if not reason and name not in ffmpeg_encoders():
         unread = ffmpeg_list_error("encoders")
         # an encoder list that could not be read says nothing about the build: name the read
@@ -938,8 +1043,10 @@ def _vt_args(codec: str, crf: int, meta: Optional[Dict[str, Any]], keep_bt709: b
         if note not in STATE.hw_notes:
             STATE.hw_notes.append(note)
         return None
-    v = (meta or {}).get("video") or {}
-    hdr = bool(v.get("bt2020_or_hdr"))
+    if nvenc:
+        return ["-c:v", name, "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", str(min(51, crf + 1)), "-b:v", "0",
+                "-pix_fmt", "yuv420p"] + (["-profile:v", "high"] if codec == "h264" else ["-tag:v", "hvc1"]) + \
+            ["-movflags", "+faststart"] + (_vt_bt709(codec) if keep_bt709 else [])
     hdr_tags = ["-colorspace", hdr_line_matrix(v), "-color_primaries", v.get("color_primaries") or "bt2020",
                 "-color_trc", source_transfer(v)]
     if codec == "prores":
@@ -1310,7 +1417,7 @@ def layer_base_chain(meta: Optional[Dict[str, Any]]) -> str:
     """The chain in front of the picture `meta` probes where converted RGB layers (rgb_chain_to_bt709:
     a still, an emoji PNG, a box of chroma) are overlaid on it: an untagged picture's BT.709 label
     (label_chain) and, for a full-range one, its conversion to the limited range the layers are
-    made in (range_chain). "" when the line converts no layer (HDR, prores)."""
+    made in (range_chain). "" when the line converts no layer (HDR) or keeps the main as it is (prores)."""
     if not rgb_chain_to_bt709(meta):
         return ""
     return label_chain(meta, meta) + range_chain(meta, meta)
@@ -1319,8 +1426,8 @@ def layer_base_chain(meta: Optional[Dict[str, Any]]) -> str:
 def rgb_chain_to_bt709(line_meta: Optional[Dict[str, Any]], pix_fmt: str = "yuva420p") -> str:
     """For a picture the tool's own graph has made RGB(A) -- a still's `format=rgba` chain
     (overlay.py --image, an emoji PNG) or an RGBA composite (waveform.py's --image plate) -- that
-    is encoded through video_args(line_meta): "," + the conversion to BT.709 YUV to end that chain
-    with (rgb_to_bt709_filter), or "" when the line does not tag BT.709 (the lines matrix_chain()
+    is encoded through video_args(line_meta): "," + the conversion to BT.709 YUV (on the ProRes line
+    the main's own matrix) to end that chain with (rgb_to_bt709_filter), or "" when the line does not tag BT.709 (the lines matrix_chain()
     leaves alone). Without it the graph's own RGB-to-YUV step used FFmpeg's BT.601 default."""
     v = (line_meta or {}).get("video") or {}
     if (STATE.alpha_line is not None and (v.get("color_space") == "bt709" or rgb_to_bt709_line(line_meta))
@@ -1329,6 +1436,12 @@ def rgb_chain_to_bt709(line_meta: Optional[Dict[str, Any]], pix_fmt: str = "yuva
         # BT.709 too (FFmpeg 6.1's own conversion is BT.601), in 4:4:4 with its alpha plane. An
         # RGB source on a YUV line is a BT.709 picture as well (alpha.rgb_to_bt709_line, #496)
         return "," + rgb_to_bt709_filter("yuva444p")
+    if STATE.codec == "prores" and STATE.alpha_line is None and v and not v.get("bt2020_or_hdr") and not is_rgb(line_meta):
+        # a ProRes master keeps the main's tags: the layer is made YUV in the main's own matrix
+        # (untagged read as BT.709) and range, or overlay's format=auto took the whole main
+        # picture through RGB for an RGBA still (an 8-bit H.264 source: Y 372 came out 406, #696)
+        r = "pc" if v.get("color_range") == "pc" else "tv"
+        return f",scale=out_color_matrix={_SWS_OUT_MATRIX.get(v.get('color_space'), 'bt709')}:out_range={r},format={pix_fmt}"
     if keeps_source_tags() or v.get("bt2020_or_hdr"):
         return ""
     return "," + rgb_to_bt709_filter(pix_fmt)
@@ -1422,6 +1535,15 @@ def _x265_hdr_default(v: Dict[str, Any], crf: int, preset: str) -> List[str]:
 
 def aac_args(bitrate: str = "192k") -> List[str]:
     return ["-c:a", "aac", "-b:a", bitrate]
+
+
+# A stage that draws on the picture and leaves the sound alone (caption, graphics, overlay) copies
+# AAC into a container that holds it: each AAC re-encode is one more lossy generation, and seven of
+# them at 192k measured 6.4 dB more noise than one. Any other codec or container is encoded as before.
+def kept_audio_args(meta: Dict[str, Any], output: str, stream: int = 0) -> List[str]:
+    tracks = meta.get("audio_streams") or [meta.get("audio") or {}]
+    aac = (tracks[stream] if 0 <= stream < len(tracks) else {}).get("codec") == "aac"
+    return ["-c:a", "copy"] if aac and os.path.splitext(output)[1].lower() in (".mp4", ".mov", ".m4v", ".mkv") else aac_args()
 
 
 AUDIO_CODECS = {
@@ -1613,6 +1735,20 @@ def load_brand(path: Optional[str]) -> Dict[str, Any]:
     # a font must not read as "the caller chose a font" (which would switch font-by-script off).
     brand["_stated"] = data
     return brand
+
+
+# overlay.py's reading of a layer's position, opacity, margin and width, shared with the XMEML
+# export so both put the layer in one place: a value equal to its default ("top-right", 1, 24,
+# unset) reads as unset and takes a logo's brand value, any layer's brand safe_margin when a
+# brand is given, and a destination's safe margins (the last item) when the margin is still 24.
+def layer_defaults(logo: bool, brand: Optional[Dict[str, Any]], position: str, opacity: float, margin: int, scale: Optional[float]) -> Tuple[str, float, int, Optional[float], bool]:
+    b = brand or {}
+    if logo:
+        position = b.get("logo_position", "top-right") if position == "top-right" else position
+        opacity = float(b.get("logo_opacity", 1.0)) if opacity == 1 else opacity
+        scale = int(b.get("logo_scale", 160)) if scale is None else scale
+    margin = int(b.get("safe_margin", margin)) if brand is not None and margin == 24 else margin
+    return position, opacity, margin, scale, margin == 24
 
 
 # Every key of a render.py project that names a file. render.py reads each one relative to the

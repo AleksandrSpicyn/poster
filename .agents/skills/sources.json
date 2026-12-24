@@ -2,7 +2,7 @@
   "sources": [
     {
       "repository": "https://github.com/anthropics/skills",
-      "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "commit": "719bc4d770751e89b8937629f83a2f87bcdef070",
       "path": "skills/frontend-design",
       "skills": [
         "frontend-design"
@@ -10,7 +10,7 @@
     },
     {
       "repository": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill",
-      "commit": "6ec2bb58334ca3014573c4cbd4834ee3a40afd9d",
+      "commit": "ac914674f125a7db527ce23a5070269ba045ad3f",
       "path": ".claude/skills/ui-ux-pro-max",
       "skills": [
         "ui-ux-pro-max"
@@ -18,7 +18,7 @@
     },
     {
       "repository": "https://github.com/Leonxlnx/taste-skill",
-      "commit": "f6b76575f949707b4e3c37cd86cb44b0b98643e8",
+      "commit": "bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb",
       "path": "skills/taste-skill",
       "skills": [
         "design-taste-frontend"
@@ -41,7 +41,7 @@
     },
     {
       "repository": "https://github.com/kajisho5/ffmpeg-skill",
-      "commit": "a2ecaa7719b667e828b5580126570ce4311b16d5",
+      "commit": "6e452fe4f3f1d15787a02c061e4a7736bf1fa2b6",
       "path": ".",
       "skills": [
         "ffmpeg-skill"

@@ -48,9 +48,10 @@ from fractions import Fraction
 from typing import Any, Dict, List, Optional, Tuple
 
 from _platforms import PLATFORMS, PLATFORM_CHOICES, TP_TOLERANCE_DB, spec_of, upload_limit_note, resolve as resolve_platform
-from _common.probe import (AUDIO_LEVEL_DB, AUDIO_REL_DB, AUDIO_WINDOW, audio_change_windows, CHANGE_FLOOR, CHANGE_GRID, change_mask_tiles, change_tiles, LEGAL_RANGE_CHOICES, measure_signal_range, COMPARE_SSIM_WARN, CONTENT_FLAT_STD, SILENT_PEAK_DBFS, compare_pictures, detect_content,
+from _common.probe import (AUDIO_LEVEL_DB, AUDIO_REL_DB, AUDIO_WINDOW, audio_change_windows, CHANGE_FLOORS, CHANGE_GRID, change_mask_tiles, change_tiles, LEGAL_RANGE_CHOICES, measure_signal_range, COMPARE_SSIM_WARN, CONTENT_FLAT_STD, SILENT_PEAK_DBFS, compare_pictures, detect_content,
                            detect_flashes, first_frame_stats, presentation_times, measured_level_dbfs)
 from _common.emit import file_identity, own_length
+from _common.decision import whole_numbers
 from _common.probe import PROBED_AUDIO
 from _common.probe import display_size as shown_size, shorter_than_a_loudness_block
 from _common import STATE, add_common, apply_common, die, emit, probe, require_tool, run_analysis, dry_run_input_pending
@@ -149,10 +150,7 @@ def parse_expect_changed(values: "List[str]", flag: str = "--expect-changed") ->
         if "@" in raw:
             if sound:
                 die(f"{flag} {raw!r}: only --expect-changed takes a rectangle; give START-END only")
-            try:
-                rect = [int(n) for n in rect_text.split(",")]
-            except ValueError:
-                rect = []
+            rect = whole_numbers(rect_text, ",", 4) or []
             if len(rect) != 4 or rect[0] < 0 or rect[1] < 0 or rect[2] <= 0 or rect[3] <= 0:
                 die(f"{flag} {raw!r}: the rectangle is X,Y,W,H in displayed pixels, whole numbers, W and H above 0")
         spans.append({"start": start, "end": end, "rect": rect})
@@ -171,12 +169,12 @@ def _runs(frames: "List[int]") -> "List[Tuple[int, int]]":
 
 
 def change_scope(tiles: "Dict[str, Any]", declared: "List[Dict[str, Any]]", times: "List[float]",
-                 size: "Tuple[int, int]", floor: int) -> "Dict[str, Any]":
+                 size: "Tuple[int, int]", floor: int, grid: "Tuple[int, int]" = CHANGE_GRID) -> "Dict[str, Any]":
     """The measured tiles against the declaration. `times` has one more entry than there are
     frames (frame n is shown from times[n] until times[n+1]). A declared span is closed at both
     ends and widened to whole frames: frame n is inside when its interval touches the span.
     Inside a span with a rectangle, only the tiles the rectangle touches may change."""
-    gw, gh = CHANGE_GRID
+    gw, gh = grid
     w, h = size
     tw, th = w / gw, h / gh
 
@@ -195,7 +193,7 @@ def change_scope(tiles: "Dict[str, Any]", declared: "List[Dict[str, Any]]", time
             union = 0
             for n in range(first, last + 1):
                 union |= frames[n]
-            hit = change_mask_tiles(union)
+            hit = change_mask_tiles(union, grid)
             c0, c1 = min(c for c, _ in hit), max(c for c, _ in hit)
             r0, r1 = min(r for _, r in hit), max(r for _, r in hit)
             x0, y0, x1, y1 = int(c0 * tw), int(r0 * th), int(round((c1 + 1) * tw)), int(round((r1 + 1) * th))
@@ -224,6 +222,11 @@ def change_scope(tiles: "Dict[str, Any]", declared: "List[Dict[str, Any]]", time
 
 def _span_total(spans: Any) -> float:
     return sum(max(0.0, e - s) for s, e in spans)
+
+
+def _spans_at(spans: Any, origin: float) -> str:
+    """': 0.00-1.50s, 4.20-6.00s ...' on the file's clock (the first five), or '' for none: where a row's fix sends the caller."""
+    return (": " + ", ".join(f"{s - origin:.2f}-{e - origin:.2f}s" for s, e in spans[:5]) + (" ..." if len(spans) > 5 else "")) if spans else ""
 
 
 def aspect_name(w: int, h: int) -> str:
@@ -303,6 +306,11 @@ def change_scope_row(args: Any, declared: "List[Dict[str, Any]]", meta: Dict[str
     if size != shown_size(rv):
         return not_compared("%dx%d against %dx%d (as displayed)" % (size + shown_size(rv)),
                             "compare two renders of the same frame size")
+    grid = getattr(args, "grid", CHANGE_GRID)
+    if grid != CHANGE_GRID and min(size[0] / grid[0], size[1] / grid[1]) < 30:
+        # under 30 px a re-encode alone passed the floors (newer libsvtav1: 143 on one 20 px tile)
+        die(f"--change-grid {grid[0]}: the {size[0]}x{size[1]} picture in {grid[0]}x{grid[1]} tiles is "
+            f"{min(size[0] / grid[0], size[1] / grid[1]):.0f} px a tile, and the floors hold from 30 px: use a coarser grid")
     for d in declared:
         if d["rect"] and (d["rect"][0] + d["rect"][2] > size[0] or d["rect"][1] + d["rect"][3] > size[1]):
             # a rectangle that runs past the edge is a wrong size or a wrong file, and clipping it
@@ -326,7 +334,7 @@ def change_scope_row(args: Any, declared: "List[Dict[str, Any]]", meta: Dict[str
         return not_compared(f"{nout} frames against the reference's {nref}" + (" left after --expect-removed" if removed else ""),
                             "declare the removed spans with --expect-removed START-END (the reference's time)" if not removed
                             else "the removed spans do not match the cut: give them in the reference's time, as the edit was asked")
-    tiles = change_tiles(args.input, args.compare, args.change_floor, squares=(square_pixels(v), square_pixels(rv)),
+    tiles = change_tiles(args.input, args.compare, args.change_floor, grid, squares=(square_pixels(v), square_pixels(rv)),
                          removed=[(s + ref_origin, e + ref_origin) for s, e in removed])
     if tiles is None:
         return not_compared("the comparison pass failed", look + "0")
@@ -340,7 +348,7 @@ def change_scope_row(args: Any, declared: "List[Dict[str, Any]]", meta: Dict[str
         # rate would put a frame near a span's edge on the wrong side of it, and is simply wrong
         # on variable-rate video. `none` too: its FAIL names where the change is
         return not_compared("the frame times could not be read", "remux the file (export.py --preset copy) and check it again")
-    doc = change_scope(tiles, declared, times, size, args.change_floor)
+    doc = change_scope(tiles, declared, times, size, args.change_floor, grid)
     if removed:
         doc["removed"] = [{"start": s, "end": e} for s, e in removed]
 
@@ -356,7 +364,7 @@ def change_scope_row(args: Any, declared: "List[Dict[str, Any]]", meta: Dict[str
     if differ:
         STATE_NOTES.append("--expect-changed: the two files are not encoded alike (" + ", ".join(differ) + "), so part of "
                            "what was measured is the encoder's difference, not the edit")
-    floor_note = f"floor {doc['floor']}, largest unchanged tile {doc['quiet_peak']}"
+    floor_note = f"floor {doc['floor']} on {grid[0]}x{grid[1]} tiles, largest unchanged tile {doc['quiet_peak']}"
     if doc["undeclared"]:
         first = doc["undeclared"][0]
         more = len(doc["undeclared"]) - 1
@@ -512,9 +520,12 @@ def main() -> int:
                          "an audio_change_scope row FAILs on a change elsewhere (same length only)")
     ap.add_argument("--expect-removed", action="append", metavar="SPAN",
                     help="a span START-END of REFERENCE's time the edit cut out (repeatable), taken out before comparing")
-    ap.add_argument("--change-floor", type=int, default=CHANGE_FLOOR, metavar="N",
-                    help="--expect-changed: a 60x60-ish tile (the frame in %dx%d) counts as changed when its largest "
-                         "channel difference is above N of 255 (default %%(default)d)" % CHANGE_GRID)
+    ap.add_argument("--change-grid", type=int, metavar="N",
+                    help="--expect-changed: the frame in N tiles across and N*9/16 down, %s (default 32; 64 needs "
+                         "1920 px across, 96 needs 2880): a finer grid finds a smaller change" % ", ".join(map(str, CHANGE_FLOORS)))
+    ap.add_argument("--change-floor", type=int, metavar="N",
+                    help="--expect-changed: a tile counts as changed when its largest channel difference is above N "
+                         "of 255 (default per --change-grid: %s)" % ", ".join(f"{k}: {v}" for k, v in CHANGE_FLOORS.items()))
     ap.add_argument("--expect-identity", metavar="SIZE:MTIME_NS",
                     help="the output_identity a writing tool reported ({size}:{mtime_ns}): an identity row FAILs when "
                          "the file at INPUT is not that file (a later run replaced it, or a failed run left an older one)")
@@ -538,8 +549,6 @@ def main() -> int:
         spec["tp"] = args.tp
     if args.max_mb is not None:
         spec["max_bytes"] = int(args.max_mb * 1024 * 1024)
-    if args.levels_window < 0:
-        die(f"--levels-window {args.levels_window:g}: a window is 0 (the whole clip only) or a number of seconds")
     if not 0 <= args.levels_tolerance <= 100:
         die(f"--levels-tolerance {args.levels_tolerance:g} is outside 0..100 (percent of a frame's samples)")
 
@@ -566,6 +575,12 @@ def main() -> int:
         if any(e <= s for s, e in spans):
             die("--expect-removed: a removed span ends after its start")
         args.removed = spans
+    if declared_changes is None and (args.change_grid, args.change_floor) != (None, None):
+        die("--change-grid and --change-floor set how --expect-changed measures, so they need --expect-changed")
+    if args.change_grid not in (None, *CHANGE_FLOORS):
+        die(f"--change-grid {args.change_grid}: the grid is %s tiles across" % ", ".join(map(str, CHANGE_FLOORS)))
+    args.grid = (args.change_grid, args.change_grid * 9 // 16) if args.change_grid else CHANGE_GRID
+    args.change_floor = CHANGE_FLOORS[args.grid[0]] if args.change_floor is None else args.change_floor
     if not 1 <= args.change_floor <= 254:
         die(f"--change-floor {args.change_floor} is outside 1..254 (a difference of 0-255 per channel)")
 
@@ -801,18 +816,19 @@ def main() -> int:
                     row(name, "WARN", "could not measure", "a share of the running time",
                         "remux the file (export.py --preset copy) so the container states its length, then check again",
                         reason="the file does not state its length, so this share of it could not be worked out")
+        origin = float(meta.get("start_time") or 0.0)  # detect_content's times are timestamps; look.py --at counts from the file's start
         if "black" in cd and span:
             share = _span_total(cd["black"]) / span
             row("black", "FAIL" if share >= BLACK_FAIL else ("WARN" if share > BLACK_WARN else "PASS"),
-                f"{share * 100:.0f}% black", f"<= {BLACK_WARN * 100:.0f}% black",
-                "look.py the black spans; trim them with cut.py or re-export from the master",
+                f"{share * 100:.0f}% black" + _spans_at(cd["black"], origin), f"<= {BLACK_WARN * 100:.0f}% black",
+                "look.py --at a time in the black spans listed; trim them with cut.py or re-export from the master",
                 reason="an all-black or mostly black picture is usually a failed render or a missing clip")
         if "frozen" in cd and span:
             longest = max((e - s for s, e in cd["frozen"]), default=0.0)
             limit = max(FROZEN_WARN_S, FROZEN_WARN_SHARE * span)
             row("frozen", "FAIL" if longest >= FROZEN_FAIL * span else ("WARN" if longest > limit else "PASS"),
-                f"longest {longest:.1f}s", f"<= {limit:.1f}s frozen",
-                "look.py the frozen span: a still title card is fine, a stuck decode is not",
+                f"longest {longest:.1f}s" + _spans_at(cd["frozen"], origin), f"<= {limit:.1f}s frozen",
+                "look.py --at a time in the frozen spans listed: a still title card is fine, a stuck decode is not",
                 reason="a picture that never changes is usually a stuck frame, not the edit")
         if v and not dry_run_input_pending(args.input):  # a plan's not-yet-written input: no rows, as above
             first = first_frame_stats(args.input)
@@ -845,7 +861,7 @@ def main() -> int:
         if "silence" in cd and span:
             share = _span_total(cd["silence"]) / span
             row("silence", "FAIL" if share >= SILENCE_FAIL else ("WARN" if share > SILENCE_WARN else "PASS"),
-                f"{share * 100:.0f}% silent", f"<= {SILENCE_WARN * 100:.0f}% below {SILENT_PEAK_DBFS:g} dBFS",
+                f"{share * 100:.0f}% silent" + _spans_at(cd["silence"], origin), f"<= {SILENCE_WARN * 100:.0f}% below {SILENT_PEAK_DBFS:g} dBFS",
                 "silence.py to cut the gaps, or audio.py --replace when the track is empty",
                 reason="most of the running time has no audible sound")
         if "dropouts" in cd:

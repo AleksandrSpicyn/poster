@@ -35,6 +35,83 @@ INSTALL_HINTS = {
 }
 
 MCP_PROGRESS_ENV = "FFMPEG_SKILL_MCP_PROGRESS"
+# render.py's one-pass render (#357) to its own children, as MCP_PROGRESS_ENV is: no flag, so not in
+# the contract. {input, output, meta, recipe, vf, af}: probe(input) reads as `meta` says (the frame
+# an earlier stage plans), and the ffmpeg command that writes `output` is printed instead of run
+# (`recipe`) or reads `input` through the earlier stages' filters (`vf`, `af`)
+STAGE_ENV = "FFMPEG_SKILL_STAGE"
+
+
+def stage_spec() -> Dict[str, Any]:
+    try:
+        spec = json.loads(os.environ.get(STAGE_ENV) or "{}")
+    except ValueError:
+        return {}
+    return spec if isinstance(spec, dict) else {}
+
+
+def planned_input(path: str, meta: Dict[str, Any]) -> Dict[str, Any]:
+    spec = stage_spec()
+    if spec.get("meta") and os.path.abspath(path) == os.path.abspath(spec.get("input") or "") and meta.get("video"):
+        return dict(meta, video=dict(meta["video"], **spec["meta"]))
+    return meta
+
+
+def _joined(pre: str, own: Optional[str]) -> str:
+    """`pre` then the tool's own chain; a trailing rate filter goes first when `pre` is a graph,
+    where it would lose the last frame (chain_with_rate())."""
+    head, _, last = (own or "").rpartition(",")
+    if ";" in pre and last.startswith("fps="):
+        return ",".join(x for x in (last, pre, head) if x)
+    return ",".join(x for x in (pre, own) if x)
+
+
+def _graph_command(cmd: List[str], spec: Dict[str, Any]) -> List[str]:
+    """The export's command reading its picture through the one-pass render's graph (#357, a still
+    layer): the graph's extra inputs after the main one, the graph from the export's own picture
+    ([IN]) to [graph_out], then the export's own -vf, mapped from one -filter_complex."""
+    at = cmd.index("-i") + 2
+    vmap = next((i for i in range(len(cmd) - 1) if cmd[i] == "-map" and re.match(r"0:[vV]", cmd[i + 1])), None)
+    if "-filter_complex" in cmd or vmap is None:
+        raise RuntimeError("one-pass render: the export's command has a graph of its own or no picture map")
+    own = _option_value(cmd, "-vf")
+    head, _, last = (own or "").rpartition(",")
+    rate = last if last.startswith("fps=") else ""  # a trailing rate filter goes first, as _joined() puts it
+    own = head if rate else own
+    graph = spec["graph"].replace("[IN]", f"[{cmd[vmap + 1]}]" + (f"{rate}," if rate else ""), 1)
+    graph += f";[{spec['graph_out']}]{own or 'null'}[_vx]"
+    out = [a for i, a in enumerate(cmd) if not (a == "-vf" or i > 0 and cmd[i - 1] == "-vf")]
+    vmap = next(i for i in range(len(out) - 1) if out[i] == "-map" and re.match(r"0:[vV]", out[i + 1]))
+    out[vmap + 1] = "[_vx]"
+    out[vmap:vmap] = ["-filter_complex", graph]
+    at = out.index("-i") + 2
+    out[at:at] = [a for args in spec.get("inputs") or [] for a in args]
+    return out
+
+
+def _option_value(cmd: List[str], flag: str) -> Optional[str]:
+    return cmd[cmd.index(flag) + 1] if flag in cmd[:-1] else None
+
+
+def _stage_command(cmd: List[str], ctx: "Context") -> List[str]:
+    spec = stage_spec()
+    if not spec or len(cmd) < 2 or os.path.abspath(cmd[-1]) != os.path.abspath(spec.get("output") or "-"):
+        return cmd
+    if spec.get("recipe"):
+        if not ctx.dry_run:
+            flush_drawtext_textfiles(cmd)  # the one-pass export reads them (in render's work directory)
+        sys.stdout.write(json_text({"status": "recipe", "command": list(cmd), "notes": ctx.notes, "diagnostics": {
+            "warnings": ctx.warnings, "fallbacks": ctx.fallbacks, "skipped": ctx.skipped}, **ctx.recipe_extra}) + "\n")
+        sys.exit(0)
+    cmd = list(cmd)
+    if spec.get("graph"):
+        cmd = _graph_command(cmd, spec)
+    for flag in ("-vf", "-af"):
+        if spec.get(flag[1:]) and flag in cmd:
+            cmd[cmd.index(flag) + 1] = _joined(spec[flag[1:]], cmd[cmd.index(flag) + 1])
+        elif spec.get(flag[1:]):
+            cmd[-1:-1] = [flag, spec[flag[1:]]]
+    return cmd
 _PROGRESS_PREFIX = "[ffmpeg-skill progress] "
 
 # For an FFmpeg that is on PATH but older than MIN_FFMPEG (#467 A226): reinstalling the
@@ -75,6 +152,7 @@ ERROR_CODE = {
     "timeout": "TIMEOUT",
     "verification": "VERIFICATION_FAILED",
     "interrupted": "INTERRUPTED",
+    "internal": "INTERNAL_ERROR",
 }
 
 
@@ -400,7 +478,7 @@ class Context:
                  "notes", "warnings", "fallbacks", "skipped", "audit_log", "stage_verification", "first_input", "audio_inputs", "video_inputs",
                  "source_timecode", "smpte_hint", "delivered", "expected_timecode", "time_mapped", "watched", "temp_dirs", "side_deliveries",
                  "_stream_copy_outputs", "_encoded_media", "measured_plan_inputs", "plan_generated_inputs",
-                 "sequence_frames_sha256", "encode_policy")
+                 "sequence_frames_sha256", "encode_policy", "recipe_extra")
 
     def __init__(self) -> None:
         self.reset()
@@ -461,6 +539,7 @@ class Context:
         # tool reported, tagged with `stage`, which emit() adds to this result's own so that
         # `verified` is the conjunction of every stage's (absorb_stage())
         self.stage_verification: List[Dict[str, Any]] = []
+        self.recipe_extra: Dict[str, Any] = {}  # what a stage adds to its recipe for render.py's one-pass render (#357)
 
 
 STATE = Context()
@@ -518,13 +597,39 @@ def _teach(ap: "argparse.ArgumentParser", message: str = "") -> str:
             words[-1] += "=" + b
         else:
             words.append(b)
-    if fix.get(""):
+    if fix.get("") and _parses(ap, words):
         # a POSIX shell's single quotes mean nothing to cmd.exe, and a Windows path needs no quoting there
         tips += "\ntry: " + (subprocess.list2cmdline if os.name == "nt" else shlex.join)(["python3", sys.argv[0]] + words)
     return tips
 
 
+def _parses(ap: "argparse.ArgumentParser", words: List[str]) -> bool:
+    """Whether this parser takes the corrected line, so `try:` never prints a command that fails its own usage
+    check (#676): `--soft` given as `--mode`, which needs a value, or `--size 1920x1080` as `--width`, a number."""
+    def stop(message: str) -> None:
+        raise ValueError(message)
+    saved, ap.error = ap.error, stop  # type: ignore[method-assign]
+    try:
+        ap.parse_args(words)
+    except (ValueError, SystemExit):
+        return False
+    finally:
+        ap.error = saved  # type: ignore[method-assign]
+    return True
+
+
 _OTHER_WORDS = {"strong": "high", "heavy": "high", "max": "high", "weak": "low", "light": "low", "mild": "low", "mid": "medium", "normal": "medium", "moderate": "medium"}
+
+
+def taken_range(a: "argparse.Action") -> "Tuple[float, float, Optional[str]]":
+    """(low, high, the range as the help states it) apply_common lets a numeric option take: the help's (or its
+    shared type's) a..b, "> 0" (low excluded, up to a million), else up to a million either side when the help names
+    a negative (-N, dB, degrees, stops) and from 0 when it does not. test_guards reads it for the checks it makes dead."""
+    text = (a.help or "") + getattr(a.type, "range", "")  # a shared type states its own
+    span = re.search(r"(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)|> 0\b", text)
+    if span:
+        return (0.0, 1e6, span[0]) if span[0] == "> 0" else (float(span[1]), float(span[2]), span[0])
+    return (-1e6 if re.search(r"-\d|dB|degree|stops", text) else 0.0), 1e6, None
 
 
 def add_common(ap: "argparse.ArgumentParser", codec: bool = True) -> None:
@@ -542,10 +647,19 @@ def add_common(ap: "argparse.ArgumentParser", codec: bool = True) -> None:
         if "is not a finite number" in message and {"--json", "--json-brief"} & set(sys.argv[1:]):
             STATE.json = True
             die(message.replace("argument ", "", 1))
+        USAGE["end"] = ("usage", None)  # argparse's own refusal (exit 2), for the usage record
         usage_error(message + _teach(ap, message))
 
     ap.error = error  # type: ignore[method-assign]
+    sys.excepthook = internal_error  # an uncaught exception ends in a failure document (kind internal)
+    if any(a.nargs in ("*", "+") for a in ap._actions if not a.option_strings):
+        # a list of files with an option between them: `sync a b --json c` refused c while `a --json b c` ran.
+        # Not after `--`, which Python 3.11's intermixed parse drops (`probe --json -- -report` lost its input)
+        # (looked up on the class at each call: the contract's parser capture replaces both there)
+        ap.parse_args = lambda args=None, namespace=None: (type(ap).parse_args if "--" in (sys.argv[1:] if args is None else args)  # type: ignore[method-assign]
+                                                           else type(ap).parse_intermixed_args)(ap, args, namespace)
     STATE.parser = ap
+    start_usage_record()
     g = ap.add_argument_group("agent options")
     g.add_argument("--dry-run", action="store_true", help="print the ffmpeg commands that would run, run nothing")
     g.add_argument("--json", action="store_true", help="print a JSON result (output, probe, commands) on stdout instead of the path")
@@ -569,7 +683,7 @@ def add_common(ap: "argparse.ArgumentParser", codec: bool = True) -> None:
         g.add_argument("--quality", type=int, default=ap._defaults["crf"], metavar="N",
                        help="encoder quality on the CRF scale (default %(default)s; lower = better; 18 visually lossless for x264/x265, up to 63 for av1); ignored by prores")
     if (codec and "crf" in ap._defaults) or not codec:
-        _add_hw_flags(g, "encode on the GPU with Apple VideoToolbox (h264/hevc/prores; Apple Silicon only): several times faster, "
+        _add_hw_flags(g, "encode on the GPU (Apple Silicon: VideoToolbox; elsewhere NVENC, SDR h264/hevc): several times faster, "
                          "larger files at the same quality; falls back to the CPU encoder, reported, where it cannot apply"
                          + ("" if codec else ". The only way to put a delivery preset on the GPU: $FFMPEG_SKILL_HW does not apply here"),
                       "encode on the CPU (x264/x265/SVT-AV1/prores_ks) even when $FFMPEG_SKILL_HW=1")
@@ -652,12 +766,14 @@ def apply_common(args: "argparse.Namespace") -> None:
     # one step for every number a tool takes (#645): the range its help states as a..b or "> 0" (#749)
     # is the range it takes, a negative needs a help that names one, and nothing but a sample count is past a million
     for a in getattr(getattr(STATE, "parser", None), "_actions", ()):
-        v, text = getattr(args, a.dest, None), a.help or ""
-        span = re.search(r"(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)|> 0\b", text)
-        if a.type in (int, float) and isinstance(v, (int, float)) and v != a.default and a.dest not in ("timeout", "length_samples") and (
-                (not 0 < v <= 1e6 if span[0] == "> 0" else not float(span[1]) <= v <= float(span[2])) if span
-                else abs(v) > 1e6 or (v < 0 and not re.search(r"-\d|dB|degree|stops", text))):
-            die(f"{next((o for o in a.option_strings if o in [x.split('=')[0] for x in sys.argv[1:]]), a.option_strings[0])} {v:g} is outside what this option takes" + (f", {span[0]}" if span else ""), hint=text.replace("%%", "%") or None)
+        v, (low, high, stated), text = getattr(args, a.dest, None), taken_range(a), (a.help or "") + getattr(a.type, "range", "")  # a shared type states its own
+        typed = next((o for o in a.option_strings if o in [x.split('=')[0] for x in sys.argv[1:]]), a.option_strings[0] if a.option_strings else "")
+        # an option typed with nothing in it (`--end ""`, an unset shell variable) read as not given: a help names what empty means
+        if typed and v != a.default and "empty" not in text and any(isinstance(x, str) and not x.strip() for x in (v if isinstance(v, list) else [v])):
+            die(f"{typed} is empty; give it a value, or leave the option out", hint=text.replace("%%", "%") or None)
+        if (a.type in (int, float) or getattr(a.type, "json_type", None) == "number") and isinstance(v, (int, float)) and v != a.default and a.dest not in ("timeout", "length_samples") and (
+                not (low < v if stated == "> 0" else low <= v) or v > high):
+            die(f"{typed} {v:g} is outside what this option takes" + (f", {stated}" if stated else ""), hint=text.replace("%%", "%") or None)
     STATE.encode_policy = _apply_encode_policy(args)
     if STATE.fast and getattr(args, "preset", None) in X264_PRESETS:
         args.preset = "veryfast"
@@ -700,7 +816,9 @@ def apply_common(args: "argparse.Namespace") -> None:
     crf = getattr(args, "crf", None)  # export.py's own --crf (its preset chooses the encoder)
     top = 63 if STATE.codec == "av1" else 51
     if crf is not None and not 0 <= int(crf) <= top:
-        die(f"--crf must be between 0 and {top} ({'SVT-AV1' if STATE.codec == 'av1' else 'x264/x265'} scale; 18 is visually lossless), got {crf}")
+        # only export.py's own --crf gets here (--quality is checked above), and its preset, not --codec, names the
+        # encoder: the message named x264/x265 for prores, dnxhr and vp9-alpha too, so it names none
+        die(f"--crf must be between 0 and {top}, got {crf}")
     install_signal_handlers()
 
 
@@ -726,7 +844,7 @@ def _apply_encode_policy(args: "argparse.Namespace") -> Dict[str, Any]:
             policy["locked"] = True
         elif key in ("codec", "preset") and value in (CODECS if key == "codec" else X264_PRESETS):
             policy[key] = value
-        elif key == "quality" and value.isdigit():
+        elif key == "quality" and value.isascii() and value.isdigit():  # "²" is a digit int() cannot read
             policy[key] = int(value)
         elif key == "hw" and value in _ON + _OFF:
             policy[key] = value in _ON
@@ -884,7 +1002,26 @@ def _kept_fields() -> Dict[str, Any]:
     return {"output": out} if out else {}
 
 
-_STOPPING = {"signal": None}
+_STOPPING: Dict[str, Any] = {"signal": None, "held": 0}
+_LOCKS: List["_OutputLock"] = []  # the output locks this process holds (registered once made)
+
+
+# In the main thread, a SIGINT/SIGTERM that arrives in the block is handled when the block ends.
+# A stop between a child's start and _watch() did not stop the child, which wrote on; one inside
+# an output lock's creation or removal left the lock (#465: a verify.py step stopped by --timeout
+# while export.py was making its lock, on a slow macOS runner).
+@contextlib.contextmanager
+def _signals_held() -> Any:
+    import threading
+    main = threading.current_thread() is threading.main_thread()
+    _STOPPING["held"] += main
+    try:
+        yield
+    finally:
+        _STOPPING["held"] -= main
+        if main and not _STOPPING["held"] and _STOPPING.get("pending") is not None:
+            handler, signum = _STOPPING.pop("pending")  # _on_signal, or batch.py's own handler
+            handler(signum, None)
 
 
 def _on_signal(signum: int, frame: Any) -> None:
@@ -896,9 +1033,14 @@ def _on_signal(signum: int, frame: Any) -> None:
         # lock and its takeover file beside the output (#510). The parent's SIGKILL after
         # STOP_GRACE still ends a cleanup that hangs.
         return
+    if _STOPPING["held"]:
+        _STOPPING["pending"] = (_on_signal, signum)
+        return
     _STOPPING["signal"] = signum
     name = {getattr(_signal, "SIGINT", None): "SIGINT", getattr(_signal, "SIGTERM", None): "SIGTERM"}.get(signum, str(signum))
     stop_children()
+    for lock in list(_LOCKS):
+        lock.__exit__()  # here: a stop held to the end of a lock's __enter__ unwinds through no with block
     die(f"interrupted by {name}: the running command was stopped and its partial output removed; {kept_clause()}",
         code=128 + signum, kind="interrupted", **_kept_fields())
 
@@ -1019,20 +1161,21 @@ def _fail(cmd: Sequence[str], returncode: int, stderr: str, ctx: "Optional[Conte
     what, extra = str(cmd[0]), {}
     enc = video_encoder_of(cmd) if ctx.hw or ctx.hw_auto else None
     if enc:
-        on_gpu = enc.endswith("_videotoolbox")
+        on_gpu = gpu_family(enc)
+        gpu = on_gpu or next((gpu_family(a) for vt, _ in ctx.hw_swaps for a in vt if gpu_family(a)), "VideoToolbox")
         why = videotoolbox_failure(stderr) if on_gpu else None
         if not on_gpu and retried:
-            what += f" (video encoder {enc}, the CPU retry after VideoToolbox refused the job)"
+            what += f" (video encoder {enc}, the CPU retry after {gpu} refused the job)"
         elif on_gpu and why is None:
-            what += f" (video encoder {enc}; not retried on the CPU: ffmpeg reported no VideoToolbox error)"
+            what += f" (video encoder {enc}; not retried on the CPU: ffmpeg reported no {gpu} error)"
         else:
             what += f" (video encoder {enc})"
         report = hw_report(ctx, enc)
         if on_gpu:
             report["notes"].append(
-                "the VideoToolbox encode failed and was not retried on the CPU: " +
+                f"the {gpu} encode failed and was not retried on the CPU: " +
                 ("ffmpeg reported no encoder-open or compression-session error, so the cause is not the GPU (see the message)"
-                 if why is None else f"VideoToolbox refused it ({why}) and no CPU encoder line was recorded to retry with"))
+                 if why is None else f"{gpu} refused it ({why}) and no CPU encoder line was recorded to retry with"))
         extra = {"encoder": enc, "hw": report}
     for path in (p for arg in (*shape_of(cmd).inputs, str(cmd[-1])) for p in (arg, os.path.basename(arg)) if diagnostic is None and p not in ("", "-") and classify_ffmpeg_failure(p)):
         stderr = re.sub(r"(?m)(^|(?:file|input|output|for|to) ['\"]?)" + re.escape(path) + r"(?=['\"]|:|\.(?:\s|$))", r"\1<path>", stderr)
@@ -1041,6 +1184,11 @@ def _fail(cmd: Sequence[str], returncode: int, stderr: str, ctx: "Optional[Conte
         extra["hint"] = cls[1]
     die(f"command {'reported an error despite exit 0' if returncode == 0 else f'failed ({returncode})'}: {what}\n{tail}", code=1, kind="ffmpeg", ctx=ctx, ffmpeg_returncode=returncode,
         error_extra={"reason": cls[0], "details": cls[2]} if cls else None, **extra)
+
+
+def gpu_family(enc: Optional[str]) -> Optional[str]:
+    """The GPU encoder family --hw ran `enc` on (VideoToolbox on Apple Silicon, NVENC off macOS: #694), else None."""
+    return {"videotoolbox": "VideoToolbox", "nvenc": "NVENC"}.get(str(enc or "").rpartition("_")[2])
 
 
 def video_encoder_of(cmd: Sequence[str]) -> Optional[str]:
@@ -1190,6 +1338,7 @@ def _refuse_url_media(cmd: Sequence[str]) -> None:
 
 
 ROOTS_ENV = "FFMPEG_SKILL_ROOTS"
+WRITE_ROOTS_ENV = "_FFMPEG_SKILL_WRITE_ROOTS"  # batch.py gives it to its recipe steps: JSON, one list of directories per batch (outer first)
 _TEMPLATES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "templates")
 
 
@@ -1197,22 +1346,75 @@ def _under(real: str, root: str) -> bool:
     return real == root or real.startswith(root.rstrip(os.sep) + os.sep)
 
 
-def refuse_outside_roots(path: Any, what: str = "input") -> None:
-    """With FFMPEG_SKILL_ROOTS set (os.pathsep-separated absolute directories), refuse a path that
-    does not resolve (symlinks followed) under one of them (#572). The system temp directory, where
-    the tools write their intermediates and pass them between processes, is always allowed, and so
-    is reading the skill's own templates. An entry that is not absolute allows nothing."""
-    raw = os.environ.get(ROOTS_ENV, "")
+def outside_roots(path: Any, what: str = "input", entries: "Optional[List[str]]" = None) -> "Optional[Tuple[str, List[str], List[str]]]":
+    """With FFMPEG_SKILL_ROOTS set (os.pathsep-separated absolute directories), (resolved path,
+    roots, entries) for a path that does not resolve (symlinks followed) under one of them (#572),
+    else None. The system temp directory, where the tools write their intermediates and pass them
+    between processes, is always allowed, and so is reading the skill's own templates. An entry
+    that is not absolute allows nothing. `entries` given: those directories instead of the variable's."""
     p = str(path)
-    if not raw.strip() or p in ("-", os.devnull) or p.startswith("pipe:"):
-        return
+    if entries is None:
+        raw = os.environ.get(ROOTS_ENV, "")
+        if not raw.strip():
+            return None
+        entries = [e for e in raw.split(os.pathsep) if e.strip()]
+    if p in ("-", os.devnull) or re.fullmatch(r"pipe:\d*", p):  # ffmpeg's streams; "pipe:w" and "pipe:x.json" are files
+        return None
     import tempfile
-    entries = [e for e in raw.split(os.pathsep) if e.strip()]
     roots = [os.path.normcase(os.path.realpath(e)) for e in entries if os.path.isabs(e)]
-    real = os.path.normcase(os.path.realpath(p))
     allowed = roots + [os.path.normcase(os.path.realpath(tempfile.gettempdir()))]
-    if any(_under(real, r) for r in allowed + ([os.path.normcase(os.path.realpath(_TEMPLATES))] if what == "input" else [])):
+    if what == "input":
+        allowed.append(os.path.normcase(os.path.realpath(_TEMPLATES)))
+    names = [p]
+    if what == "output":
+        # a written path with "..": what stands before each ".." is created on the way (mkdir -p)
+        # and its lexical form is where a lock or a log beside it goes, so each is held to the
+        # roots as well as the place the whole path resolves to. The folder the name itself is in
+        # is held too: the lock, the staging file and the final rename go there, so a name that is a
+        # link into the roots is replaced by a file where the link stands
+        full = os.path.join(os.getcwd(), p).replace(os.altsep or os.sep, os.sep)
+        parts = full.split(os.sep)
+        names.append(os.path.dirname(full) or os.sep)
+        if ".." in parts:
+            names += [os.sep.join(parts[:i]) or os.sep for i, part in enumerate(parts) if part == ".."] + [os.path.abspath(full)]
+    for name in names:
+        real = os.path.normcase(os.path.realpath(name))
+        if not any(_under(real, r) for r in allowed):
+            return real, roots, entries
+    return None
+
+
+def as_file(path: Any) -> str:
+    """A file or directory this process writes itself, named so the directory guards read it as
+    one: "-" and "pipe:x" are ffmpeg's streams only as ffmpeg's arguments. Joined to the working
+    directory and not normalised, so ".." after a symlink still resolves through the link."""
+    return os.path.join(os.getcwd(), str(path))
+
+
+def outside_batch(path: Any) -> "Optional[Tuple[str, List[str], List[str]]]":
+    """outside_roots() for an output, against the directories of every batch.py this process runs
+    under: a nested batch's step stays inside the inner batch and inside the outer one. The first
+    batch the path is outside of, else None."""
+    for group in json.loads(os.environ.get(WRITE_ROOTS_ENV) or "[]"):
+        hit = outside_roots(path, "output", group)
+        if hit:
+            return hit
+    return None
+
+
+def refuse_outside_roots(path: Any, what: str = "input") -> None:
+    """outside_roots(), refused: kind input, error.reason path_outside_roots."""
+    hit, p = outside_roots(path, what), str(path)
+    # a recipe is untrusted JSON: a batch.py step writes inside the batch's own directories (input
+    # folder, output, work) or the system temp directory, symlinks followed (GHSA-vp73-3mwv-x47j)
+    batch = outside_batch(path) if what == "output" else None
+    if batch:
+        refuse("input", "output_outside_batch",
+               f"output {p!r} resolves to {batch[0]!r}, outside the batch's own directories ({os.pathsep.join(batch[1])}); "
+               "a recipe step writes beside its source ({in}.srt), to {out}, or under output_dir", path=p, resolved=batch[0], roots=batch[1])
+    if not hit:
         return
+    real, roots, entries = hit
     refuse("input", "path_outside_roots",
            f"{what} {p!r} resolves to {real!r}, outside the directories {ROOTS_ENV} allows ({os.pathsep.join(roots) or 'none'}); "
            "move the file under one of them or add its directory to the variable",
@@ -1296,7 +1498,9 @@ def _check_output_path(cmd: Sequence[str]) -> None:
                f"output {output!r} would be opened by ffmpeg as a URL, not as a local file; pass a plain path "
                "(a local name containing a colon works as ./name)", path=output, scheme=output.split(":", 1)[0].lower())
     refuse_outside_roots(output, "output")
-    if re.search(r"\.(m3u8?|mpd)$|%0?\d*d[^/\\]*\.(png|jpe?g|bmp|tiff?|webp|dpx|exr|tga|p[pg]m|jp2)$", output, re.I) and "-update" not in cmd:
+    # a numbered pattern may write only into a folder this run made itself (export.py --preset png-sequence's stage)
+    if re.search(r"\.(m3u8?|mpd)$|%0?\d*d[^/\\]*\.(png|jpe?g|bmp|tiff?|webp|dpx|exr|tga|p[pg]m|jp2)$", output, re.I) and "-update" not in cmd \
+            and os.path.realpath(os.path.dirname(os.path.abspath(output))) not in STATE.written:
         # a playlist or a numbered pattern makes ffmpeg write files it names itself (out0.ts,
         # frame001.png): no guard here has seen them, and -y replaced the ones that existed (#562)
         refuse("input", "output_extension_unsupported",
@@ -1502,12 +1706,25 @@ _CODEC_OPTION_RE = re.compile(r"^-(?:c|codec)(?::([va])(?::\d+)?)?$|^-(v|a)codec
 
 
 # What each muxer takes, as (video encoders, sound encoders, what to say, the way out), by extension.
+# AVI and ASF store no presentation time, so the B-frame line of the H.264/HEVC encoders reads back
+# with none (#754) and a seek, `ffmpeg -ss 0` included, can decode no picture (ProRes in ASF none at all).
+_NO_PTS = "which stores no presentation time for B-frame H.264/HEVC, so a reader that seeks (ffmpeg -ss 0 included) can decode no picture from it"
+_NO_PTS_HINT = "name a .mp4, .mov or .mkv output"
 _CONTAINER_ENCODERS = {
     ".webm": (_WEBM_VIDEO_ENCODER_RE, _WEBM_AUDIO_ENCODER_RE, "WebM, which holds only VP8/VP9/AV1 video and Opus/Vorbis sound",
               "name a .mp4, .mov or .mkv output (Matroska holds what WebM refuses); a transparent VP9 WebM is --keep-alpha --alpha-codec vp9 or export.py --preset vp9-alpha"),
-    ".mxf": (re.compile(r"^(?:mpeg2video|dnxhd)$"), re.compile(r"^pcm_\w+$"), "MXF, which holds MPEG-2/DNxHD video and PCM sound (H.264 writes dts it rejects)",
+    ".mxf": (re.compile(r"^(?:mpeg2video|dnxhd)$"), re.compile(r"^pcm_\w+$"),
+             "MXF, which holds MPEG-2/DNxHD video and PCM sound (the tools' B-frame H.264 is stored without its reorder, so a read-back loses a frame)",
              "name a .mov (--codec prores) or .mkv output; cut.py without --accurate keeps an MXF's own streams"),
+    ".avi": (re.compile(r"^(?!(?:libx26[45]|h264_\w+|hevc_\w+)$)"), re.compile(""), "AVI, " + _NO_PTS, _NO_PTS_HINT),
+    ".wmv": (re.compile(r"^(?!(?:libx26[45]|h264_\w+|hevc_\w+|prores\w*)$)"), re.compile(""), "ASF, " + _NO_PTS, _NO_PTS_HINT),
 }
+_CONTAINER_ENCODERS[".mpg"] = _CONTAINER_ENCODERS[".mpeg"] = (re.compile(""), re.compile(r"^(?:mp2|libtwolame|libmp3lame|mp3|ac3|dca|pcm_dvd|pcm_s16be)$"),
+    "MPEG-PS, which holds MP1/MP2/MP3, AC-3, DTS and DVD PCM sound", "name a .mp4, .mov, .mkv or .ts output")
+_CONTAINER_ENCODERS[".asf"] = _CONTAINER_ENCODERS[".wmv"]
+# FLV keeps the pts, but a seek to the start of B-frame H.264/HEVC fails and reading resumes past the keyframe (#762)
+_CONTAINER_ENCODERS[".flv"] = (_CONTAINER_ENCODERS[".avi"][0], re.compile(""), "FLV, where a seek to the start of B-frame "
+                               "H.264/HEVC fails, so a reader that seeks (ffmpeg -ss 0 included) decodes no picture from it", _NO_PTS_HINT)
 
 
 def _an_input_has(cmd: Sequence[str], kind: str) -> bool:
@@ -1543,10 +1760,28 @@ def _an_input_has(cmd: Sequence[str], kind: str) -> bool:
     return False
 
 
+def _copies_reordered_video(cmd: Sequence[str]) -> bool:
+    """True when an input of `cmd` from another container than the output's has B-frame video
+    (ffprobe's has_b_frames): loudness.py copied an MP4's H.264 into .avi, which kept no pts for
+    it (#754). A copy from the output's own container keeps what it had; a failed read is no."""
+    for path in shape_of(cmd).inputs:
+        if os.path.isfile(path) and _CONTAINER_ENCODERS.get(os.path.splitext(path)[1].lower()) is not _CONTAINER_ENCODERS[os.path.splitext(cmd[-1])[1].lower()]:
+            probe_cmd = guard_input_protocols([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "V:0",
+                                               "-show_entries", "stream=has_b_frames", "-of", "csv=p=0", file_arg(path)])
+            try:
+                proc = subprocess.run(probe_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_probe_limit())
+                if proc.stdout.strip() not in ("", "0"):
+                    return True
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+    return False
+
+
 def _check_container_codecs(cmd: Sequence[str]) -> None:
-    """A `.webm` or `.mxf` output whose command encodes what the muxer cannot hold (the tools' H.264/HEVC
-    and AAC lines) is refused before anything runs, dry runs included, not after the encode started
-    (#488, MXF #736). A stream copy is left to the muxer: what it copies is not named in the command."""
+    """A `.webm`, `.mxf`, `.avi`, `.wmv`/`.asf`, `.flv` or `.mpg` output whose command encodes what the muxer
+    cannot hold (the tools' H.264/HEVC and AAC lines) is refused before anything runs, dry runs included, not
+    after the encode started (#488, MXF #736, AVI/ASF/MPEG-PS #754, FLV #762). A stream copy is left to the
+    muxer, except a copy of B-frame video into AVI/ASF/FLV (_copies_reordered_video())."""
     output = cmd[-1]
     rule = _CONTAINER_ENCODERS.get(os.path.splitext(output)[1].lower())
     if not rule:
@@ -1559,11 +1794,13 @@ def _check_container_codecs(cmd: Sequence[str]) -> None:
         stream, value = m.group(1) or m.group(2), cmd[i + 1]
         if value != "copy" and stream and not rule[0 if stream == "v" else 1].match(value):
             refused.append((stream, value))
+        elif value == "copy" and stream != "a" and rule[3] is _NO_PTS_HINT and _copies_reordered_video(cmd):
+            refused.append(("v", "a copy of B-frame video"))
     # only for a stream the output will have: asked last, and only when something would be refused
     refused = [value for stream, value in dict.fromkeys(refused) if _an_input_has(cmd, stream)]
     if refused:
         refuse("input", "output_container_codecs",
-               f"output {output!r} is {rule[2]}; this tool encodes {' and '.join(refused)} for it",
+               f"output {output!r} is {rule[2]}; this tool writes {' and '.join(refused)} for it",
                hint=rule[3], output=output, container=output.rsplit(".", 1)[1].lower(), encoders=refused)
 
 
@@ -1671,7 +1908,7 @@ def _check_build_components(cmd: Sequence[str]) -> None:
     run found out after its earlier commands had run. Read from the command as built, so every tool
     and every route to an encoder (an HDR source kept as HEVC, --codec, a preset) is covered.
     Only output options are read (a -c:v before an -i picks a decoder), and an encoder only for a
-    stream kind the output keeps: not one -an/-vn/-sn drops or no input file carries. A VideoToolbox encoder is
+    stream kind the output keeps: not one -an/-vn/-sn drops or no input file carries. A --hw (GPU) encoder is
     left to --hw's own checks and its CPU retry, a -filter_complex_script and a lavfi input are not
     parsed, and a list that could not be read refuses nothing."""
     last_input = max((i for i, tok in enumerate(cmd[:-1]) if tok == "-i"), default=-1)
@@ -1684,7 +1921,7 @@ def _check_build_components(cmd: Sequence[str]) -> None:
         m = _ENCODER_OPTION_RE.match(tok)
         if tok in _GRAPH_OPTIONS:
             filters += [n for n in graph_filter_names(value) if n not in filters]
-        elif i > last_input and m and value != "copy" and not value.endswith("_videotoolbox"):
+        elif i > last_input and m and value != "copy" and not gpu_family(value):
             if value not in encoders:
                 encoders.append(value)
             streams.setdefault(value, set()).add(m.group(1) or m.group(2))
@@ -1887,6 +2124,13 @@ class _OutputLock:
         self.path = os.path.join(d, f".{base}.ffskill-lock")
 
     def __enter__(self) -> "_OutputLock":
+        # a stop waits for the lock to be made and registered, then removes it (_on_signal): one
+        # between the lock's creation and the with block left it (#465)
+        with _signals_held():
+            _LOCKS.append(self._acquire())
+        return self
+
+    def _acquire(self) -> "_OutputLock":
         if not self.path:
             return self
         try:
@@ -2068,6 +2312,12 @@ class _OutputLock:
         record_fallback(f"took over the stale output lock {self.path}: {why}", "stale_lock_taken_over", **details)
 
     def __exit__(self, *exc: Any) -> None:
+        with _signals_held():  # a stop during the removal waits for its end (#465)
+            self._release()
+            if self in _LOCKS:
+                _LOCKS.remove(self)
+
+    def _release(self) -> None:
         """Remove this run's own lock, inside the takeover section: a holder past its deadline
         whose lock another run is taking over, or has taken over, never removes that run's lock
         by its name. On POSIX the lock at the name is removed only when it is still this run's
@@ -2162,6 +2412,10 @@ def guard_sidecar(path: str, *inputs: str, siblings: Sequence[str] = ()) -> None
                    f"{path!r} is also another file this run writes ({other!r}); give each its own path",
                    output=path, other=other)
     _check_output_path([path])
+    if path != os.devnull:
+        # "-" and "pipe:1" are ffmpeg's stdout only as ffmpeg's output: here they are a file of
+        # that name in the working directory, so the directory guards read them as one
+        refuse_outside_roots(as_file(path), "output")
     refuse_output_is_input(path, *[p for p in inputs if p])
     refuse_existing_outputs([path])
 
@@ -2320,6 +2574,40 @@ def _remove_quietly(path: Optional[str]) -> None:
             os.remove(path)
         except OSError:
             pass
+
+
+def write_sidecar(path: str, text: str, encoding: str = "utf-8") -> None:
+    """Write `text` to a side file a tool writes itself (an EDL, SRT, chapter list, project, report)
+    as an output is replaced (#696): under the path's output lock, after refuse_changed_output(), so
+    a file another process created or edited there during the run is refused (`kind: input`,
+    `reason: output_exists`) unless --overwrite. An existing target is written in place, keeping
+    its inode, mode, links and any symlink it is; a failed write can leave it cut short. A new one is
+    written to a hidden sibling and installed with os.link(), which refuses a file that appeared
+    meanwhile, so a failed write leaves nothing. The identity this run left -- read after the
+    text is on disk -- is recorded, so the same run may write the file again (#743 review)."""
+    with _OutputLock(path):
+        refuse_changed_output(path)
+        if os.path.exists(path):
+            with open(path, "w", encoding=encoding) as fh:
+                fh.write(text)
+        else:
+            tmp = sibling_temp(path, "side")
+            try:
+                with open(tmp, "x", encoding=encoding) as fh:
+                    fh.write(text)
+                try:
+                    os.link(tmp, path)
+                except FileExistsError:
+                    refuse_changed_output(path)  # recorded absent: refused as output_exists
+                    os.replace(tmp, path)  # only under --overwrite, or a path with no recorded check
+                except OSError:  # a file system without hard links
+                    if os.path.lexists(path):
+                        refuse_changed_output(path)
+                    os.replace(tmp, path)
+            finally:
+                _remove_quietly(tmp)
+    _remember_identity(path)
+    report_committed(path)
 
 
 def replace_checked(tmp: str, final: str) -> None:
@@ -2600,7 +2888,7 @@ HW_FORCED_ENV = "_FFMPEG_SKILL_HW_EXPLICIT"
 
 def add_hw_orchestrator_args(ap: "argparse.ArgumentParser") -> None:
     """--hw / --no-hw on a tool that runs other tools (render.py, batch.py) and encodes nothing itself."""
-    _add_hw_flags(ap, "run every stage's encode on Apple VideoToolbox, the final delivery export included (Apple Silicon; "
+    _add_hw_flags(ap, "run every stage's encode on the GPU (VideoToolbox on Apple Silicon, NVENC off macOS), the final delivery export included ("
                       "falls back to the CPU, reported, where it cannot apply). Without it, $FFMPEG_SKILL_HW=1 still "
                       "puts the intermediate stages on the GPU and leaves the delivery export on the CPU",
                   "every stage on the CPU encoders, whatever $FFMPEG_SKILL_HW says")
@@ -2666,9 +2954,14 @@ def apple_silicon() -> bool:
 #    property ... Output will be encoded using a supported profile/level combination", the
 #    frames_before/frames_after/entropy/realtime/pixel-aspect properties), which a job that fails
 #    for another reason (a full disk: "Error submitting a packet to the muxer") can still carry.
-_VT_ENCODER_RE = re.compile(r"(?:h264|hevc|prores)_videotoolbox")
-_VT_OWN_CONTEXT_RE = re.compile(r"\[(?:h264|hevc|prores)_videotoolbox @ [^\]]*\]")
-_VT_SESSION_RE = re.compile(r"create compression session|prepare encoder|encode frame|encoding frame", re.I)
+# NVENC (#694, Har150n's patch) is read the same way: its open failure names h264_nvenc/hevc_nvenc, and
+# its own context says why ("Cannot load libcuda.so.1", "Driver does not support the required nvenc
+# API version", "OpenEncodeSessionEx failed", "No capable devices found"): a build lists it on a
+# machine whose driver or GPU then refuses every job.
+_VT_ENCODER_RE = re.compile(r"(?:h264|hevc|prores)_videotoolbox|(?:h264|hevc)_nvenc")
+_VT_OWN_CONTEXT_RE = re.compile(r"\[(?:(?:h264|hevc|prores)_videotoolbox|(?:h264|hevc)_nvenc) @ [^\]]*\]")
+_VT_SESSION_RE = re.compile(r"create compression session|prepare encoder|encode frame|encoding frame|nvenc API version|"
+                            r"OpenEncodeSessionEx failed|No capable devices found|Cannot load libcuda", re.I)
 # the encoder's own ERROR-level lines that do not fail the encode (listed above)
 _VT_NONFATAL_RE = re.compile(r"profile/level|entropy|frames_before|frames_after|realtime|pixel aspect|aspect ratio", re.I)
 _STREAM_CONTEXT_RE = re.compile(r"\[[a-z]ost#\d+:\d+")
@@ -2736,13 +3029,12 @@ def stream_copy_output(ctx: Context, output: str) -> bool:
                 and owned_identity(output) == identity)
 
 
-# FFmpeg 9.1 made a new coder (`nmr`) the AAC encoder's default, and it never returns on some
-# sound: mono at 192k behind 0.1 s or 2.5 s of silence ran until the time limit, a file of 48
-# bytes (#659; 64k to 160k, 256k, stereo and no silence all ended). From 9.1 on, every AAC track is
-# written with the coder that was the default until then, as on every older build; a command that
-# names a coder keeps it. `version` is for the test: the build on PATH otherwise.
+# FFmpeg 9.1's AAC encoder never returns on some mono sound with its new default coder (`nmr`)
+# and with `twoloop`, the default until 9.0 (a retimed track led by silence, at 160k and 192k;
+# #659). `fast` ended on every case measured, so from 9.1 on every AAC track names it; a command
+# that names a coder keeps it. `version` is for the test: the build on PATH otherwise.
 def pin_aac_coder(cmd: Sequence[str], version: "Optional[Tuple[int, int]]" = None) -> List[str]:
-    return [x for i, a in enumerate(cmd) for x in ([a, "-aac_coder", "twoloop"] if a == "aac" and i and "-aac_coder" not in cmd and (version or ffmpeg_version()) >= (9, 1) and re.fullmatch(r"-(c|codec):a(:\d+)?|-acodec", cmd[i - 1]) else [a])]
+    return [x for i, a in enumerate(cmd) for x in ([a, "-aac_coder", "fast"] if a == "aac" and i and "-aac_coder" not in cmd and (version or ffmpeg_version()) >= (9, 1) and re.fullmatch(r"-(c|codec):a(:\d+)?|-acodec", cmd[i - 1]) else [a])]
 
 
 def run(cmd: Sequence[str], *, quiet: bool = False, check: bool = True, ctx: "Optional[Context]" = None) -> subprocess.CompletedProcess:
@@ -2766,7 +3058,7 @@ def run(cmd: Sequence[str], *, quiet: bool = False, check: bool = True, ctx: "Op
         # that conversion as a -vf; it joins the tool's own graph here, before anything records
         # or runs the command (color.py imports this module, hence the late import)
         from _common.color import fold_bt709_matrix
-        cmd = pin_aac_coder(fold_bt709_matrix(cmd))
+        cmd = _stage_command(pin_aac_coder(fold_bt709_matrix(cmd)), ctx)
         _check_no_overwrite_input(cmd)
         _check_output_path(cmd)
         _check_output_extension(cmd)
@@ -2820,7 +3112,7 @@ def run(cmd: Sequence[str], *, quiet: bool = False, check: bool = True, ctx: "Op
                 # after that must not carry a note about it).
                 why = videotoolbox_failure(proc.stderr or "")
                 if why is not None:
-                    reason = f"VideoToolbox refused the encode: {why}"
+                    reason = f"{gpu_family(video_encoder_of(tried)) or 'VideoToolbox'} refused the encode: {why}"
                     # said before the retry, without a claim about its outcome: a retry that never
                     # returns (a timeout exits from inside _execute) leaves this line, which is true
                     _set_refusal_note(ctx, reason, "; retrying on the CPU encoder")
@@ -3160,8 +3452,9 @@ def run_tool(argv: Sequence[str], *, per_call: Optional[float] = None,
     # its own stdin, never ours: under the MCP server ours is the client's JSON-RPC pipe, and on
     # Windows a Python child that inherited it did not finish exiting while the client held it open,
     # so the answer to tools/call was written only when the client hung up (#664)
-    child = subprocess.Popen([sys.executable] + list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env)
-    _watch(child, [])  # a sibling script removes its own partial output; there is none of ours to clean
+    with _signals_held():  # watched before a stop is handled: an unwatched one ran on, writing (#465)
+        child = subprocess.Popen([sys.executable] + list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env)
+        _watch(child, [])  # a sibling script removes its own partial output; there is none of ours to clean
     if on_start is not None:
         on_start(child)
     report = on_progress
@@ -3480,9 +3773,10 @@ def child_kwargs() -> Dict[str, Any]:
 def _run_captured(cmd: List[str]) -> subprocess.CompletedProcess:
     """Plain run with stdout/stderr captured."""
     limit = _limit_for(cmd)
-    child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                             **child_kwargs())
-    _watch(child, cmd)
+    with _signals_held():  # watched before a stop is handled (#465)
+        child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                                 **child_kwargs())
+        _watch(child, cmd)
     try:
         out, err = child.communicate(timeout=limit)
     except subprocess.TimeoutExpired:
@@ -3517,9 +3811,10 @@ def _run_with_progress(cmd: List[str]) -> subprocess.CompletedProcess:
     full = cmd[:1] + ["-progress", "pipe:1", "-nostats"] + cmd[1:]
     t0 = time.time()
     limit = _limit_for(cmd)
-    proc = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                            **child_kwargs())
-    _watch(proc, cmd)
+    with _signals_held():  # watched before a stop is handled (#465)
+        proc = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                                **child_kwargs())
+        _watch(proc, cmd)
     assert proc.stdout is not None and proc.stderr is not None
     lines: "queue.Queue[Optional[str]]" = queue.Queue()
     err_chunks: List[str] = []
@@ -3822,6 +4117,12 @@ def _drawtext_tmpdir(create: bool = True) -> str:
     if not create:
         # --dry-run names the path it WOULD use and creates nothing (a dry run writes nothing).
         return os.path.join(tempfile.gettempdir(), "ffmpeg-skill-text-%d" % os.getpid())
+    if stage_spec().get("recipe") and stage_spec().get("output"):
+        # a planned stage's text is read by the one-pass export after this process ends: it goes in
+        # render.py's work directory (private, removed by render), not a directory removed at exit
+        _DRAWTEXT_TMPDIR = os.path.join(os.path.dirname(os.path.abspath(stage_spec()["output"])), "drawtext")
+        os.makedirs(_DRAWTEXT_TMPDIR, exist_ok=True)
+        return _DRAWTEXT_TMPDIR
     import atexit
     _DRAWTEXT_TMPDIR = tempfile.mkdtemp(prefix="ffmpeg-skill-text-")
     atexit.register(shutil.rmtree, _DRAWTEXT_TMPDIR, True)
@@ -3968,6 +4269,30 @@ def with_flags(argv: Sequence[str], flags: Sequence[str]) -> List[str]:
         i = argv.index("--")
         return argv[:i] + list(flags) + argv[i:]
     return argv + list(flags)
+
+
+def refuse_unread(ap: argparse.ArgumentParser, args: argparse.Namespace, reads: Sequence[Tuple[str, bool, str]]) -> None:
+    """3.8.5's rule in one step: an option given away from its default that this call does not read
+    is refused, not dropped. `reads` holds (dest, read, need): whether this call reads `dest`, and
+    what makes a call read it ("with --method trim"). tests/test_guards.py runs every option of
+    every tool against it."""
+    for dest, read, need in reads:
+        if not read and getattr(args, dest, None) != ap.get_default(dest):
+            flag = next((o for a in ap._actions if a.dest == dest for o in a.option_strings if o.startswith("--")), dest)
+            fix = f"add {need[5:]}, or leave {flag} out" if need.startswith("with ") else f"leave {flag} out"
+            die(f"{flag} was given, and it is only read {need}: {fix}", kind="input", hint=fix)
+
+
+LANG_TOKEN_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")  # a stream's language tag (BCP 47)
+LANG_HINT_RE = re.compile(r"^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$")  # a hint: the locale form ja_JP too (A71)
+
+
+def refuse_bad_lang(value: Optional[str], flag: str, tag: bool = False) -> None:
+    """A language code a tool reads is refused when it is not one: as a track tag (BCP 47), or as the
+    hint a font pick and the line breaker read, which also take a locale's ja_JP."""
+    if value and not (LANG_TOKEN_RE if tag else LANG_HINT_RE).match(value):
+        die(f"{flag}: '{value}' is not a language code (two or three letters, optionally with a region, e.g. en, ja, pt-BR"
+            + (")" if tag else ", ja_JP)"), kind="input")
 
 
 BUILD_COMPONENT_REASONS = ("filter_missing", "encoder_missing")
@@ -4161,4 +4486,4 @@ def read_json(path: "os.PathLike[str] | str") -> Any:
 # emit needs runner's Context/STATE/ERROR_CODE, so the two form a cycle that has to be cut
 # somewhere: by the time this line runs every name emit reads from runner above is defined, and
 # every name runner reads from emit is only ever read inside a function body, never at import.
-from _common.emit import _plan_at_exit, audit, die, hw_report, info, record_fallback, record_skip, refuse, warn  # noqa: E402
+from _common.emit import _plan_at_exit, audit, die, hw_report, info, internal_error, json_text, record_fallback, record_skip, refuse, start_usage_record, USAGE, warn  # noqa: E402

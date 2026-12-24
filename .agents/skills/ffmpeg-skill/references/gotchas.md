@@ -16,11 +16,11 @@ The one-line form each section below starts from (SKILL.md keeps a shorter line 
 - VFR phone/screen clips: re-encodes go CFR; `cut.py` re-encodes measured VFR (`--vfr-guard average`: 2.x rule); odd rate: `fit.py --fps`. -> [#variable-frame-rate](#variable-frame-rate)
 - Sync/multicam `confidence` under 0.3 (or a huge offset) is suspect — check every camera; these align audio, never lip sync. -> [#sync-multicam-and-drift](#sync-multicam-and-drift)
 - "Normalised" audio can still clip (check true peak); ambience at -40 LUFS or below must never be raised to a speech target. -> [#loudness-and-ambience](#loudness-and-ambience)
-- Captions burned before a crop/resize land off-frame; burned small then upscaled by `export.py` come out soft. -> [#captions-fonts-and-text-order](#captions-fonts-and-text-order)
+- Captions burned before a crop/resize land off-frame; burned small then upscaled by `export.py` come out soft; a source's own burned-in subtitles survive a reframe and no check sees them (look first). -> [#captions-fonts-and-text-order](#captions-fonts-and-text-order)
 - Emoji need `--emoji-assets DIR` (a PNG per glyph) to render in colour; without it they come out monochrome, reported. -> [#emoji](#emoji)
 - Non-Latin text picks a font by script (`graphics.py` shapes Devanagari, Bengali, Tamil, Thai via libass; drawtext cannot); no font = failed job. -> [#fonts-by-script](#fonts-by-script)
 - `--fit crop` 16:9→9:16 throws away 70% of the width; "60 seconds" by speed or by trim are different answers — say which and why. -> [#reframing-fps-and-duration](#reframing-fps-and-duration)
-- TikTok/Reels cover the bottom fifth and right column with their own UI — templates keep text out of those zones; `look.py --safe tiktok` shows them. -> [#platform-safe-zones](#platform-safe-zones)
+- TikTok/Reels/Shorts cover the bottom fifth, the right column and the top eighth with their own UI — templates keep text out of those zones; `look.py --safe tiktok` shows them. -> [#platform-safe-zones](#platform-safe-zones)
 - `scenes.py --highlights` ranks by loudness (or duration), never by meaning: check the sheet before trusting picks. -> [#highlights](#highlights)
 - CPU re-encodes: x264 `medium`. -> [#chaining-and-speed](#chaining-and-speed)
 
@@ -186,10 +186,18 @@ come out soft (a 1280x720 source fit to 9:16 is 406x720 until export scales it t
 1080x1920) — fit to the delivery size first
 (`fit.py --width 1080 --height 1920`), then caption, then export.
 
+A source that already has burned-in subtitles keeps them through a reframe. They are pixels,
+not a track, so `probe.py` and `check.py`'s `subtitles` row (which reads subtitle tracks) do not
+see them, and new captions burned on top show the same line twice while every check passes
+(#902). Look at a frame first (`look.py IN --at T`). If a band at the bottom holds old text,
+crop it away before reframing when the framing allows (`crop.py IN --x 0 --y 0 --width W
+--height H`, then `fit.py`), or cover a known, still box with `redact.py --mode blur` or
+`--mode delogo`. Then caption.
+
 Cue length and timing are handled for you since 1.12: `caption.py` wraps every
 cue to the safe area by measured width at the chosen `--size`, splits a cue past
 `--max-lines` (default 2) into consecutive cues, holds a cue shorter than
-`--min-duration` (default 1.0 s) — never past the next cue — and shifts
+`--min-duration` (default 1.0 s) — never past the next cue or the picture's end — and shifts
 everything by `--offset SECONDS`. It reports what it changed on one `cues:` line
 and writes the adjusted copy next to the output, never over the file you passed
 in. Wrapping needs the input video (the line width comes from its real frame
@@ -325,8 +333,8 @@ directory of PNGs — and on most builds only the second one exists.
 - **`--animate` moves the PNG too.** The overlay gets a matching alpha fade, so
   the emoji arrives and leaves with the line instead of popping in.
 - `overlay.py --text` has no PNG route: `--emoji png|color` there names
-  `caption.py`/`graphics.py` instead. Its `--emoji-assets`, `--emoji-scale` and `--emoji-max` do
-  nothing: deprecated since 4.20.2 (warning `deprecated_option`), removed in 4.22.0.
+  `caption.py`/`graphics.py` instead. It took `--emoji-assets`, `--emoji-scale` and `--emoji-max`
+  without reading them; 4.22.3 removed them, and it refuses them as unknown options.
 
 ### Reframing, fps and duration
 `--fit crop` to reach 9:16 from 16:9 throws away 70 % of the width: a wide shot
@@ -342,9 +350,10 @@ trim it drops two thirds of the words. Ask which, or propose a highlight cut wit
 `scenes.py`.
 
 ### Platform safe zones
-Every vertical app draws its own UI over the delivery: TikTok covers roughly the
-bottom 22 % (description and caption block), the right 14 % (like/comment/share
-column) and the top 10 % (status bar and tabs); Reels 20/12/8 %; Shorts 18/12/6 %.
+Every vertical app draws its own UI over the delivery: on a 1080x1920 frame the
+bottom 22 % (description, caption and sound), the right 15-17 % (like/comment/share
+column) and the top 12.5-15 % (status bar, notch and tabs). Per app, top/bottom/right:
+TikTok 12.5/22/17 %, Reels 13/22/17 %, Shorts 15/22/15 %; the left edge keeps 5-6 %.
 The feed destinations (YouTube, X, LinkedIn, Facebook) have no persistent overlay
 and use the conventional 5 % title-safe border instead. A file can pass every
 `check.py` row and still be unreadable because the caption sits under the
@@ -383,10 +392,13 @@ Anything chained by hand through three re-encodes should be one `render.py`
 project instead, so the plan is one file and the user can change one number.
 Re-encodes use x264 `medium`; for long files add `--preset veryfast` to
 intermediates and keep the default for the final export. `render.py` encodes its intermediates at
-`superfast` by itself since 2.16 (veryfast in 2.15) when its project ends in an encoding export
+`superfast` by itself since 2.16 (veryfast in 2.15) when its project ends in an encoding export,
+and its clip cuts when two or more clips are joined
 (`--intermediate-preset medium` turns it off). On Apple Silicon,
 `--hw` (or `FFMPEG_SKILL_HW=1` for the machine) moves h264/hevc/prores encodes to
-VideoToolbox: 2–7× faster, 1.1–2.9× the bytes at the same quality (1.9–3.5× on HDR). The variable
+VideoToolbox: 2–7× faster, 1.1–2.9× the bytes at the same quality (1.9–3.5× on HDR). Off macOS
+the same flag moves SDR h264/hevc to NVENC where the build lists it (one clip measured, #694:
+2.7× faster, 1.28× the bytes); an HDR source stays on the CPU. The variable
 leaves `export.py`'s delivery presets on the CPU, which is the usual split (GPU
 intermediates, CPU delivery); `render.py --hw` puts the export on the GPU too. A build with no
 libx264/libx265 (an LGPL ffmpeg) has no CPU delivery to keep: its tools and presets use
@@ -435,7 +447,7 @@ commands work with `talk.wav` in place of `talk.mp4`. What changes:
 | "clean up the noise in this M4A" | `audio.py talk.m4a --voice -o talk_clean.m4a` (speech) or `--denoise` |
 | "convert this WAV to MP3" | `audio.py talk.wav -o talk.mp3` |
 | "trim this audio from 00:30 to 02:00" | `cut.py talk.wav --start 0:30 --end 2:00 -o talk_cut.wav` (`--accurate` for sample-exact) |
-| "join these recordings", "intro + episode + outro" | `join.py intro.wav episode.m4a outro.wav -o full.flac` (`--transition none` for a butt join) |
+| "join these recordings", "intro + episode + outro" | `join.py intro.wav episode.m4a outro.wav -o full.flac` (end to end; `--transition fade` crossfades) |
 | "extract the audio from the video" | `audio.py talk.mp4 -o talk.wav` (`--voice -o talk.m4a` to clean it on the way) |
 | "compress / limit / gate the voice" | `audio.py talk.wav --compress --comp-threshold -20 --comp-ratio 4 --limit --limit-ceiling -1 -o talk_dyn.wav` |
 | "is this loud enough for Apple Podcasts?" | `check.py talk.m4a --platform podcast` |

@@ -35,7 +35,8 @@ from typing import Dict, List
 from _common.runner import fail_if_classified, refuse_output_is_input
 from _common import STATE, video_args, add_common, apply_common, emit, aac_args, audio_codec_for, default_output, die, ffmpeg_base, info, probe, run, decode_pcm_mono, rms_envelope
 from _common.emit import record_skip, warn
-from _common.decision import SEEK_MARGIN, frame_rate, grid_at_or_after, length_output_t, silence_filter, stream_starts
+from _common.decision import KEEP_TOP_BAND, number, seek_margin, frame_rate, grid_at_or_after, length_output_t, silence_filter, stream_starts
+from _common.probe import sound_clock
 from _common.timeline import output_timecode_args
 from _common.runner import default_selection_maps
 from _common.emit import input_length
@@ -185,10 +186,9 @@ def refine(ref_s: List[float], oth_s: List[float], coarse_offset: float, fine_st
     centre = int(round(coarse_offset * SR / fine_step))
     span = int(window_s * SR / fine_step)
     best_lag, best_val = centre, -float("inf")
-    n = min(len(ref_e), len(oth_e))
     for lag in range(centre - span, centre + span + 1):
         # ref[i] ~ oth[i - lag]
-        lo, hi = max(0, lag), min(n, n + lag)
+        lo, hi = max(0, lag), min(len(ref_e), len(oth_e) + lag)
         if hi - lo < 10:
             continue
         val = 0.0
@@ -296,12 +296,12 @@ def main() -> int:
                          "confidence, drift_ppm}]}, and --replace-audio/--trim-second refuse: "
                          "each writes ONE synced output and there is more than one source")
     ap.add_argument("-o", "--output", help="output file when writing a synced result (one-source runs only)")
-    ap.add_argument("--max-offset", type=float, default=30.0, help="largest offset to search in seconds (default 30)")
-    ap.add_argument("--analyze-seconds", type=float, default=120.0, help="how much audio to analyse from each file (default 120)")
+    ap.add_argument("--max-offset", type=float, default=30.0, help="largest offset searched in seconds, > 0 (default 30)")
+    ap.add_argument("--analyze-seconds", type=float, default=120.0, help="seconds of audio read per file, > 0 (default 120, at most 900)")
     ap.add_argument("--step-ms", type=float, default=20.0, help="coarse envelope resolution in ms for the FFT search (default 20)")
     ap.add_argument("--fine-ms", type=float, default=1.0, help="fine resolution in ms for the refinement pass, 0 to skip (default 1)")
     ap.add_argument("--fix-drift", action="store_true", help="also measure the offset near the END and correct clock drift by resampling the second file")
-    ap.add_argument("--drift-window", type=float, default=60.0, help="seconds of audio analysed at each end for drift (default 60)")
+    ap.add_argument("--drift-window", type=float, default=60.0, help="seconds read at each end for drift, > 0 (default 60)")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--replace-audio", action="store_true", help="write reference video with the second file's audio, aligned")
     mode.add_argument("--trim-second", action="store_true", help="write the second file shifted so it lines up with the reference")
@@ -309,12 +309,8 @@ def main() -> int:
     add_common(ap)
     args = ap.parse_args()
     apply_common(args)
-    # A190: with a search range of 0 or below no lag is tried, and the run reported an offset
-    # (0.012 s at confidence 0) for a correlation it never made
-    if args.max_offset <= 0:
-        die(f"--max-offset must be more than 0 seconds (the largest offset searched), got {args.max_offset:g}")
-    if args.analyze_seconds <= 0:
-        die(f"--analyze-seconds must be more than 0 seconds, got {args.analyze_seconds:g}")
+    # A190: with a search range of 0 no lag is tried, and the run reported an offset (0.012 s at
+    # confidence 0) for a correlation it never made: --max-offset and --analyze-seconds state "> 0"
     if args.analyze_seconds > 900:
         die(f"--analyze-seconds {args.analyze_seconds:g}: the window is decoded into memory; 900 s is the ceiling")
     args.sources = [args.second] + list(args.more_sources)
@@ -378,18 +374,26 @@ def main() -> int:
         drift_af: List[str] = []
         if abs(drift_ratio - 1.0) > 1e-7:
             # the second file runs long by drift_ratio -> play it faster by that ratio (pitch shift is ~ppm, inaudible)
-            drift_af = [f"asetrate={sec_sr * drift_ratio:.6f}", f"aresample={sec_sr}"]
+            drift_af = [f"asetrate={sec_sr * drift_ratio:.6f}", f"aresample={sec_sr}:{KEEP_TOP_BAND}"]
         # the offset is measured between the files' clocks (decode_pcm_mono pads a late sound), so
         # the second's sound is placed on its own clock first: one that starts 0.3 s after its
         # file's start keeps that 0.3 s instead of being delayed from its first sample (#409).
         # Only then, so the command for an ordinary file is the one it always was.
         on_clock = ["aresample=async=1:first_pts=0"] if stream_starts(second_meta)[1] > 0.0005 else []
+        # --replace-audio reads the sound alone too, so a .ts whose timeline starts late is counted
+        # from its sound unless -copyts keeps the file's timestamps and the shift puts the samples
+        # back on the file's clock (#787, #409). -ss before -i preserves the timestamps too, so a
+        # negative offset's trimmed head is part of the shift: without it first_pts=0 padded the
+        # trimmed 2 s back and an event at 3 s stayed at 3 s
+        second_clock = [sound_clock(second_meta, head_trim)] if (second_meta.get("start_time") or 0) > 0 or on_clock else []
 
         if args.replace_audio:
-            cmd = ffmpeg_base() + ["-i", args.reference]
+            # -copyts is global, so it kept the reference's own start too: a .ts reference at
+            # 1.467 s wrote its picture there beside a sound at 0; -itsoffset puts it back on 0
+            cmd = ffmpeg_base() + (["-itsoffset", number(-(probe(args.reference).get('start_time') or 0.0), ".6f")] if second_clock else []) + ["-i", args.reference]
             if head_trim > 0:
                 cmd += ["-ss", f"{head_trim:.4f}"]
-            cmd += ["-i", args.second, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy"]
+            cmd += (["-copyts"] if second_clock else []) + ["-i", args.second, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy"]
             if os.path.splitext(output)[1].lower() in (".mp4", ".mov", ".m4v"):
                 cmd += ["-movflags", "+faststart"]
             # the reference picture is the deliverable: pad the (possibly trimmed) second audio to
@@ -401,7 +405,7 @@ def main() -> int:
             # one it was; a finer step (0.25 ms: 0.23425 s) or a drift-adjusted offset (kept to
             # 0.1 ms) was rounded to `adelay=234` (silence_filter)
             lead = [silence_filter(sec_sr, lead=offset)] if offset > 0 and round(offset * sec_sr) else []
-            af_parts = on_clock + drift_af + lead + ["apad"]
+            af_parts = second_clock + drift_af + lead + ["apad"]
             cmd += ["-af", ",".join(af_parts)]
             # to the sample of the rate the second's sound is written at, not to the millisecond:
             # the endless apad is ended by this -t alone (length_output_t)
@@ -441,7 +445,7 @@ def main() -> int:
                 cmd = ffmpeg_base()
                 out_seek: List[str] = []
                 if head_trim > 0:
-                    m = min(SEEK_MARGIN, head_trim)
+                    m = seek_margin(second_meta, head_trim)
                     cmd += ["-ss", f"{head_trim - m:.6f}"]
                     if m > 0:
                         out_seek = ["-ss", f"{m / (drift_ratio if drift_af else 1.0):.6f}"]

@@ -424,6 +424,9 @@ Media::setNewOrder([3, 1, 2]); // media IDs in desired order
 ```php
 $media->move($otherModel, 'images');
 $media->copy($otherModel, 'images');
+
+// Media Library 11.25+ only. Poster 11.23.15 uses copy() above.
+$media->copyWithConversions($otherModel, 'images');
 ```
 
 ## Events

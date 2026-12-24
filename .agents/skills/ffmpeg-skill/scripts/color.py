@@ -29,17 +29,18 @@ passes with up to 1 % of one frame's luma or chroma samples out of range.
 import argparse
 import json
 import os
+import re
 import sys
 from typing import List, Optional
 
 from _common.runner import absent_word, carried_stream_maps, fail_if_classified, refuse_outside_roots
-from _common import STATE, add_common, analyze_levels, LEGAL_RANGE_CHOICES, legal_limits, measure_signal_range, apply_common, emit, aac_args, cfr_args, cfr_at_input, with_cfr, default_output, die, escape_filter_path, ffmpeg_base, ffmpeg_bsfs, info, probe, require_tool, run, run_analysis, run_keeping_subtitles, x264_args, X264_PRESETS, fmt_secs
+from _common import STATE, add_common, refuse_unread, analyze_levels, LEGAL_RANGE_CHOICES, legal_limits, measure_signal_range, apply_common, emit, aac_args, cfr_args, cfr_at_input, with_cfr, default_output, die, escape_filter_path, ffmpeg_base, ffmpeg_bsfs, info, probe, require_tool, run, run_analysis, run_keeping_subtitles, x264_args, X264_PRESETS, fmt_secs
 from _common.emit import note, refuse, warn
 from _common.color import is_rgb, rgb_to_bt709_filter
 from _common.alpha import (add_alpha_args, audio_line, check_alpha_args, decoder_args_for, default_ext, finish_chain,
                            matrix_label, report as alpha_report, rgb_line, rgb_to_bt709_line, source_alpha, tag_args,
                            unpremultiply_leg, video_line, wide_merge_leg)
-from _common.decision import keeps_source_tags
+from _common.decision import keeps_source_tags, number
 from _common.color import bt2020_sdr_to_bt709_chain, hdr_to_sdr_chain, is_bt2020_sdr  # noqa: E402,F401
 
 # the curves of FFmpeg's CPU `tonemap` filter (every version from 5.1 to 9). bt2390 was listed
@@ -133,13 +134,14 @@ def correction_chain(args: argparse.Namespace, out_fmt: str = "yuv420p", matrix:
         die(f"--levels-out-black {out_black} must be less than --levels-out-white {out_white}")
 
     gm, rm, bm = -tint, tint / 2.0, tint / 2.0
-    rgb = [f"exposure=exposure={exposure:g}"]
+    rgb = [f"exposure=exposure={number(exposure)}"]
     if temperature != CORRECTION["temperature"][0]:
         # colortemperature at 6500 K is not the identity it is documented as here: it multiplies by
         # its own approximation of that white point, which tinted grey 808080 to 7E7E7B (#410), so
         # "unchanged" adds no term at all
         rgb.append(f"colortemperature=temperature={temperature:g}")
-    rgb.append(f"colorbalance=rs={lift:g}:gs={lift:g}:bs={lift:g}:rm={rm:g}:gm={gm:g}:bm={bm:g}:rh={gain:g}:gh={gain:g}:bh={gain:g}")
+    rgb.append("colorbalance=" + ":".join(f"{k}={number(v)}" for k, v in (("rs", lift), ("gs", lift), ("bs", lift), ("rm", rm), ("gm", gm),
+                                                                         ("bm", bm), ("rh", gain), ("gh", gain), ("bh", gain))))
     terms = [_rgb_stage(rgb, out_fmt, matrix, rgb_in), f"eq=contrast={contrast:g}:saturation={saturation:g}:gamma={gamma:g}"]
     rgb2 = []
     if (in_black, in_white, out_black, out_white) != (0, 255, 0, 255):
@@ -426,7 +428,7 @@ def refuse_bad_cube(path: str) -> None:
     """--lut given a .cube that holds no complete 3D LUT (#404): lut3d failed on it with "Invalid
     data found when processing input", which reads as an unreadable video and got that hint. Only
     .cube is checked (lut3d's other formats are left to it), by what lut3d itself needs: a
-    LUT_3D_SIZE line and size^3 rows that start with three numbers."""
+    LUT_3D_SIZE line and size^3 rows that start with three numbers, in ASCII as lut3d reads them (#765)."""
     if os.path.splitext(path)[1].lower() != ".cube":
         return
     size = rows = 0
@@ -437,11 +439,11 @@ def refuse_bad_cube(path: str) -> None:
                 words = line.split()
                 if not words or words[0].startswith("#"):
                     continue
-                if words[0] == "LUT_3D_SIZE" and len(words) > 1 and words[1].isdigit():
+                if words[0] == "LUT_3D_SIZE" and len(words) > 1 and re.fullmatch(r"[0-9]+", words[1]):
                     size = int(words[1])
                 elif words[0] == "LUT_1D_SIZE":
                     one_d = True
-                elif len(words) >= 3:
+                elif len(words) >= 3 and "".join(words[:3]).isascii():
                     try:
                         [float(w) for w in words[:3]]
                         rows += 1
@@ -466,22 +468,22 @@ def main() -> int:
     mode.add_argument("--lut", help=".cube LUT to apply (3D)")
     mode.add_argument("--retag", choices=["bt709", "bt2020-pq", "bt2020-hlg", "bt601"], help="rewrite colour tags only (no re-encode)")
     mode.add_argument("--strip-dovi", action="store_true", help="remove the Dolby Vision RPU (profile 8.4 iPhone clips) so players use the plain HLG/HDR10 base layer; stream copy")
-    mode.add_argument("--correct", action="store_true", help="typed primary colour correction: --exposure/--contrast/--saturation/--temperature/--tint/--gamma/--lift/--gain/--levels-*/--curves")
+    mode.add_argument("--correct", action="store_true", help="typed primary colour correction, a grade: --exposure/--contrast/--saturation/--temperature/--tint/--gamma/--lift/--gain/--levels-*/--curves")
     ap.add_argument("--legalize", choices=LEGAL_RANGE_CHOICES, default=None,
                     help="with --to-sdr, --lut or --correct: clamp luma and chroma into the bt709 (16-235 / 16-240) or ebu-r103 "
                          "(luma 14-241, chroma 5-251) legal range after the 8-bit 4:2:0 conversion, then measure the written "
                          "file's out-of-range share (JSON legalize). --correct with no correction values clamps only")
     ap.add_argument("--tonemap", choices=TONEMAPS, default="hable", help="tone-mapping curve (default hable)")
-    ap.add_argument("--peak", type=float, default=1000.0, help="the PQ source's peak brightness in nits, the level the tone map takes to SDR white (default 1000; an HLG source peaks at 1000 by definition, so it does not apply there)")
+    ap.add_argument("--peak", type=float, default=1000.0, help="the PQ source's peak luminance in nits, the level the tone map takes to SDR white (default 1000; an HLG source peaks at 1000 by definition, so it does not apply there)")
     ap.add_argument("--desat", type=float, default=0.0, help="tonemap desaturation strength (default 0)")
     ap.add_argument("--lut-strength", type=float, default=1.0, help="blend LUT result with the original, 0..1 (default 1)")
     ap.add_argument("--force", action="store_true", help="run --to-sdr even if the file is tagged neither HDR nor BT.2020 (tone-mapped as PQ; a BT.2020 SDR file never needs it)")
-    ap.add_argument("--exposure", type=float, default=CORRECTION["exposure"][0], help="--correct: exposure in stops, -3..3 (default 0)")
+    ap.add_argument("--exposure", type=float, default=CORRECTION["exposure"][0], help="--correct: exposure (brightness) in stops, -3..3 (default 0)")
     ap.add_argument("--contrast", type=float, default=CORRECTION["contrast"][0], help="--correct: contrast, 0..2, 1=unchanged (default 1)")
     ap.add_argument("--saturation", type=float, default=CORRECTION["saturation"][0], help="--correct: saturation, 0..2, 1=unchanged (default 1)")
     ap.add_argument("--temperature", type=float, default=CORRECTION["temperature"][0], help="--correct: white-balance temperature in Kelvin, 2000..12000, 6500=unchanged (default 6500)")
     ap.add_argument("--tint", type=float, default=CORRECTION["tint"][0], help="--correct: green(-1)/magenta(+1) tint, 0=unchanged (default 0)")
-    ap.add_argument("--gamma", type=float, default=CORRECTION["gamma"][0], help="--correct: master gamma (eq filter's own gamma), 0.1..10, 1=unchanged (default 1)")
+    ap.add_argument("--gamma", type=float, default=CORRECTION["gamma"][0], help="--correct: master gamma, the midtones' brightness (eq filter's own gamma), 0.1..10, 1=unchanged (default 1)")
     ap.add_argument("--lift", type=float, default=CORRECTION["lift"][0], help="--correct: shadows lift (colorbalance rs/gs/bs), -1..1, 0=unchanged (default 0)")
     ap.add_argument("--gain", type=float, default=CORRECTION["gain"][0], help="--correct: highlights gain (colorbalance rh/gh/bh), -1..1, 0=unchanged (default 0)")
     ap.add_argument("--levels-in-black", type=int, default=LEVELS["levels_in_black"][0], help="--correct: colorlevels input black point, 0..255 (default 0, unchanged)")
@@ -499,16 +501,15 @@ def main() -> int:
     ap.add_argument("--preset", default="medium", choices=X264_PRESETS, help="x264 preset")
     add_alpha_args(ap)
     ap.add_argument("--source-alpha-mode", choices=["straight", "premultiplied"], default=None,
-                    help="--keep-alpha: premultiplied grades the straight colour (default straight)")
+                    help="--keep-alpha: premultiplied corrects the straight colour (default straight)")
     add_common(ap)
     args = ap.parse_args()
     apply_common(args)
+    refuse_unread(ap, args, [(d, args.to_sdr, "with --to-sdr") for d in ("tonemap", "peak", "desat")] + [("lut_strength", args.lut, "with --lut FILE")])
     # A165: a peak of 0 or below and a negative desaturation reached zscale/tonemap, which refused
     # them as an ffmpeg failure (kind ffmpeg, as if the build were at fault)
     if args.peak <= 0:
         die(f"--peak must be more than 0 nits, got {args.peak:g}")
-    if args.desat < 0:
-        die(f"--desat must be 0 or more, got {args.desat:g}")
 
     meta = probe(args.input)
     if not meta.get("video"):
@@ -618,8 +619,6 @@ def main() -> int:
             die(f"LUT {absent_word(args.lut)}: {args.lut}")
         refuse_outside_roots(args.lut)  # read by lut3d inside the graph, not as an -i (#572)
         refuse_bad_cube(args.lut)
-        if not (0.0 <= args.lut_strength <= 1.0):
-            die(f"--lut-strength {args.lut_strength:g} is outside 0..1")
         lut = f"lut3d=file={escape_filter_path(args.lut)}:interp=tetrahedral"
         to_rgb, to_yuv = lut_legs(meta, out_fmt)
         if args.lut_strength == 0.0:
