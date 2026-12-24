@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Actions\Shots\InspectArchiveVideoAction;
+use App\Classes\Story\ArchivePerformance;
 use App\Data\Shots\TakeTranscriptData;
 use Illuminate\Console\Command;
 use Illuminate\Validation\ValidationException;
@@ -19,6 +20,7 @@ final class InspectArchive extends Command
         {--inspection=* : Сохранённый JSON инспектора с SHA-256 видео}
         {--plan= : JSON с dialogue для одного видео}
         {--transcript= : JSON с transcript для указанного плана}
+        {--performance= : Локальные замеры внешности и интонации в JSONL}
         {--reference= : CSV замеров готовых серий для сравнения монтажа}';
 
     protected $description = 'Проверить архивные видео без обращения к провайдерам, по одной строке JSON на файл';
@@ -83,6 +85,8 @@ final class InspectArchive extends Command
                 }
             }
 
+            $measurements = $this->option('performance');
+            $performance = is_string($measurements) ? ArchivePerformance::read($this->local($measurements), $files) : [];
             $reference = $this->option('reference');
             $ranges = is_string($reference) ? $this->ranges($this->local($reference)) : [];
         } catch (RuntimeException|JsonException|ValidationException $error) {
@@ -96,6 +100,10 @@ final class InspectArchive extends Command
         foreach ($files as $path => $hash) {
             try {
                 $result = $action->run($path, $hash, $reports[$hash] ?? [], $ranges, $plan, $transcript);
+
+                if (isset($performance[$hash])) {
+                    $result = ArchivePerformance::attach($result, $performance[$hash]);
+                }
             } catch (RuntimeException|ValidationException $error) {
                 $failed = true;
                 $result = ['error' => $error->getMessage()];

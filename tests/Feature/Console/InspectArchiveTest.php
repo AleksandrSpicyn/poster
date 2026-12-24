@@ -95,3 +95,72 @@ test('пересчитывает опоздание из слов и откло�
         ->and(data_get($report, 'quality.speech.near_silent'))->toBe([1])
         ->and($foreign)->toBe(1);
 });
+
+test('прикладывает локальное сравнение без заключения модели только к исходному видео и эталону', function (string $case): void {
+    $disk = Storage::fake('local');
+    $video = $disk->path('take.mp4');
+    $disk->put('take.mp4', (string) file_get_contents(base_path('tests/Fixtures/shot.mp4')));
+    $disk->put('portrait.png', (string) file_get_contents(base_path('tests/Fixtures/portrait.png')));
+    $report = [
+        'file' => 'take.mp4', 'media_sha256' => hash_file('sha256', $video),
+        'references' => [['image' => $case === 'outside' ? '../portrait.png' : 'portrait.png',
+            'sha256' => hash_file('sha256', $disk->path('portrait.png'))]],
+        'characters' => [['character' => 'Актёр', 'candidate_frames' => 1]],
+        'samples' => [['frame_ms' => 0]],
+        'delivery' => ['status' => 'no_audio', 'segments' => []],
+    ];
+    $json = json_encode($report, JSON_THROW_ON_ERROR);
+    $disk->put('measurements.jsonl', $case === 'duplicate' ? $json . "\n" . $json : $json);
+
+    if ($case === 'changed') {
+        $disk->put('portrait.png', 'changed');
+    }
+
+    if ($case === 'wrong') {
+        $disk->put('take.mp4', 'changed');
+    }
+
+    $status = Artisan::call('quality:archive', ['videos' => [$video], '--performance' => $disk->path('measurements.jsonl')]);
+
+    if ($case !== 'valid') {
+        expect($status)->toBe(1);
+
+        return;
+    }
+
+    $result = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
+    expect($status)->toBe(0)
+        ->and(data_get($result, 'quality.characters.local_comparison.0.candidate_frames'))->toBe(1)
+        ->and(data_get($result, 'quality.speech.intonation.status'))->toBe('no_audio')
+        ->and(data_get($result, 'inspection'))->toBeNull();
+})->with(['valid', 'outside', 'changed', 'wrong', 'duplicate']);
+
+test('сводка связывает контур только с распознанной речью', function (): void {
+    $disk = Storage::fake('local');
+    $path = $disk->path('take.mp4');
+    Process::run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=32x32:r=25:d=2', '-f', 'lavfi', '-i', 'anullsrc=d=2', '-threads', '1', $path])
+        ->throw();
+    $disk->put('portrait.png', (string) file_get_contents(base_path('tests/Fixtures/portrait.png')));
+    $hash = hash_file('sha256', $path);
+    $disk->put('inspection.json', json_encode(['media_sha256' => $hash, 'findings' => [], 'dialogue_timing' => [
+        ['line' => 1, 'planned_start_ms' => 0, 'planned_end_ms' => 500, 'observed_start_ms' => 600, 'observed_end_ms' => 1500],
+    ]], JSON_THROW_ON_ERROR));
+    $disk->put('analysis.jsonl', json_encode([
+        'file' => 'take.mp4', 'media_sha256' => $hash, 'references' => [
+            ['image' => 'portrait.png', 'sha256' => hash_file('sha256', $disk->path('portrait.png'))],
+        ], 'characters' => [], 'samples' => [['frame_ms' => 0]],
+        'delivery' => ['status' => 'words_detected', 'segments' => [
+            ['start_ms' => 0, 'end_ms' => 600, 'direction' => 'rising', 'words' => []],
+            ['start_ms' => 800, 'end_ms' => 1400, 'direction' => 'falling', 'words' => [['text' => 'Hi']]],
+        ]],
+    ], JSON_THROW_ON_ERROR));
+
+    $status = Artisan::call('quality:archive', ['videos' => [$path], '--performance' => $disk->path('analysis.jsonl'), '--inspection' => [$disk->path('inspection.json')]]);
+    $result = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
+
+    expect($status)->toBe(0)
+        ->and(data_get($result, 'quality.speech.intonation.segments.0.direction'))->toBeNull()
+        ->and(data_get($result, 'quality.speech.intonation.segments.0.overlapping_lines'))->toBe([])
+        ->and(data_get($result, 'quality.speech.intonation.segments.1.direction'))->toBe('falling')
+        ->and(data_get($result, 'quality.speech.intonation.segments.1.overlapping_lines'))->toBe([1]);
+});
