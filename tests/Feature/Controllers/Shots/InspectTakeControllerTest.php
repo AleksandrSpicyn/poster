@@ -32,6 +32,8 @@ test('инспектор связывает замечание с кадром �
 
     $response = actingAs($ctx['user'])->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $take]))
         ->assertOk()->assertJsonPath('source', 'recommendation')->assertJsonPath('duration_ms', 1000)
+        ->assertJsonPath('quality.staging.finding_indexes', [0])
+        ->assertJsonPath('quality.characters.portrait_count', 0)
         ->assertJsonCount($count, 'frame_times_ms')->assertJsonPath('findings.0.frame_ms', $sampled ? $time : 0);
 
     if ($time !== null) {
@@ -462,11 +464,16 @@ test('инспектор получает только использованн�
             'video_references' => $case === 'video' ? [['media_id' => $portrait->id, 'sha256' => $hash]] : [],
         ]]);
     $take->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
-    Process::fake(['*codex*' => function (PendingProcess $process) use ($attached, $hash) {
+    Process::fake(['*codex*' => function (PendingProcess $process) use ($attached, $hash, $case) {
         $files = File::files($process->path . '/references');
         $received = array_map(static fn(SplFileInfo $file): string|false => hash_file('sha256', $file->getPathname()), $files);
         expect(in_array($hash, $received, true))->toBe($attached);
-        File::put($process->path . '/result.json', '{"findings":[],"action_order":null}');
+        $frames = match ($case) {
+            'invalid' => [9999], 'duplicate' => [0, 0], 'video' => [], default => [0, 900],
+        };
+        File::put($process->path . '/result.json', json_encode(['findings' => [], 'action_order' => null, 'portrait_observations' => [
+            ['readable_frames_ms' => $frames, 'evidence' => $frames === [] ? 'Лицо скрыто.' : 'Виден шрам над бровью.'],
+        ]], JSON_THROW_ON_ERROR));
 
         return Process::result();
     }]);
@@ -474,12 +481,19 @@ test('инспектор получает только использованн�
     $response = actingAs($ctx['user'])
         ->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $take]));
 
+    if (in_array($case, ['invalid', 'duplicate'], true)) {
+        $response->assertUnprocessable()->assertJsonValidationErrors('inspection');
+
+        return;
+    }
+
     $response->assertOk()
+        ->assertJsonPath('quality.characters.coverage', $attached ? [['media_id' => $portrait->id, 'readable_frames' => $case === 'video' ? 0 : 2]] : [])
         ->assertJsonCount($case === 'full' ? 10 : 6, 'frame_times_ms')
         ->assertJsonPath('identity_reference_ids', $attached ? [$portrait->id] : []);
     expect(TakeReview::query()->count())->toBe(0);
 })->with([
-    ['opening', true], ['video', true], ['unused', false], ['changed', false],
+    ['opening', true], ['invalid', true], ['duplicate', true], ['video', true], ['unused', false], ['changed', false],
     ['revoked', false], ['foreign', false], ['full', false],
 ]);
 

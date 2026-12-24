@@ -7,6 +7,7 @@ namespace App\Actions\Shots;
 use App\Classes\Media\ReadableMediaFile;
 use App\Classes\Story\ContinuousTakeIntent;
 use App\Classes\Story\InspectionFrames;
+use App\Classes\Story\TakeQualityReport;
 use App\Data\Shots\TakeIntervalData;
 use App\Data\Shots\TakeTranscriptData;
 use App\Enums\SeriesAudioMode;
@@ -124,7 +125,10 @@ final readonly class InspectTakeAction
                 Cache::put($transcriptKey, $transcript->toArray(), now()->addDays(30));
             }
 
-            return [...$evidence, 'frame_times_ms' => array_keys($frames), 'source' => 'recommendation', ...$visual];
+            $report = [...$evidence, 'frame_times_ms' => array_keys($frames), 'source' => 'recommendation', ...$visual];
+            $changes = TakeQualityReport::changes(is_array($candidates) ? $candidates : null);
+
+            return [...$report, 'quality' => TakeQualityReport::summarize($report, $changes)];
         } finally {
             File::deleteDirectory($path);
         }

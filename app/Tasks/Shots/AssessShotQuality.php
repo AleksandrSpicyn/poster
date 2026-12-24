@@ -33,7 +33,7 @@ final readonly class AssessShotQuality
      * @param array<string,mixed> $intent
      * @param array<int,LocalImage> $samples Indexed by source time in milliseconds
      * @param array<int,Image> $portraits
-     * @return array{findings:list<array{kind:string,evidence:string,confidence:float,frame_ms:int|null}>,action_order:array<string,mixed>|null,opening_framing?:array{near_match:bool,mean_rgb_difference:float,max_tile_rgb_difference:float,peak_rgb_difference:int}}
+     * @return array{findings:list<array{kind:string,evidence:string,confidence:float,frame_ms:int|null}>,action_order:array<string,mixed>|null,portrait_observations?:list<array{media_id:int,readable_frames_ms:list<int>,evidence:string}>,opening_framing?:array{near_match:bool,mean_rgb_difference:float,max_tile_rgb_difference:float,peak_rgb_difference:int}}
      */
     public function inspect(array $intent, array $samples, ?Image $reference = null, ?Image $opening = null, array $portraits = []): array
     {
@@ -55,7 +55,7 @@ final readonly class AssessShotQuality
 
         if ($portraits !== []) {
             array_push($attachments, ...array_values($portraits));
-            $instruction .= ' The next ' . count($portraits) . ' attachments after the timed frames are labeled character appearance references, not video frames. Compare visible facial structure, hair, clothing and permanent details with the corresponding character across close-ups, reactions and wider views. Respect scripted changes and differences of expression, angle and lighting. Cite the specific visible mismatch and actual video time. Do not infer a mismatch from a hidden or blurred face.';
+            $instruction .= ' The next ' . count($portraits) . ' attachments after the timed frames are labeled character appearance references, not video frames. Compare visible facial structure, hair, clothing and permanent details with the corresponding character across close-ups, reactions and wider views. Respect scripted changes and differences of expression, angle and lighting. Cite the specific visible mismatch and actual video time. Do not infer a mismatch from a hidden or blurred face. Return one portrait_observations entry per portrait in attachment order. For each portrait list only sampled video timestamps where the corresponding face is readable enough to compare. Describe concrete distinguishing features, including changes between views, or why the list is empty. Include any visible contradictions in findings as well.';
         }
 
         if ($reference instanceof Image) {
@@ -83,7 +83,12 @@ final readonly class AssessShotQuality
                 'confidence' => $schema->number()->min(0)->max(1)->required(),
                 'frame_ms' => $schema->integer()->nullable()->required(),
                 ...($nearMatch ? ['opening_framing_only' => $schema->boolean()->required()] : []),
-            ])->withoutAdditionalProperties())->required(), ...($samples === [] ? [] : ['action_order' => ShotActionOrder::schema($schema, $times)])],
+            ])->withoutAdditionalProperties())->required(),
+                ...($portraits === [] ? [] : ['portrait_observations' => $schema->array()->max(count($portraits))->items($schema->object([
+                    'readable_frames_ms' => $schema->array()->max(count($times))->items($schema->integer()->enum($times))->required(),
+                    'evidence' => $schema->string()->max(1000)->required(),
+                ])->withoutAdditionalProperties())->required()]),
+                ...($samples === [] ? [] : ['action_order' => ShotActionOrder::schema($schema, $times)])],
         )->prompt(
             json_encode(['intent' => $intent, 'frame_times_ms' => $times], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             attachments: $attachments,
@@ -115,7 +120,36 @@ final readonly class AssessShotQuality
                 'frame_ms' => $times !== [] ? $item['frame_ms'] : null];
         }
 
-        return ['findings' => $validated, 'action_order' => ShotActionOrder::report($report['action_order'] ?? null, $intent, $samples),
+        $observations = [];
+
+        if ($portraits !== []) {
+            $rows = $report['portrait_observations'] ?? null;
+
+            if (! is_array($rows) || ! array_is_list($rows) || count($rows) !== count($portraits)) {
+                throw ValidationException::withMessages(['inspection' => 'Нужны наблюдения по каждому портрету.']);
+            }
+
+            foreach (array_keys($portraits) as $index => $id) {
+                $row = $rows[$index];
+
+                if (! is_array($row) || ! is_array($frames = $row['readable_frames_ms'] ?? null) || ! array_is_list($frames)
+                    || ! is_string($detail = $row['evidence'] ?? null) || trim($detail) === '' || mb_strlen($detail) > 1000) {
+                    throw ValidationException::withMessages(['inspection' => 'Некорректное описание внешности.']);
+                }
+                $seen = [];
+
+                foreach ($frames as $ms) {
+                    if (! is_int($ms) || ! isset($samples[$ms]) || isset($seen[$ms])) {
+                        throw ValidationException::withMessages(['inspection' => 'Портрет должен сопоставляться с уникальными кадрами дубля.']);
+                    }
+                    $seen[$ms] = true;
+                }
+                ksort($seen);
+                $observations[] = ['media_id' => $id, 'readable_frames_ms' => array_keys($seen), 'evidence' => $detail];
+            }
+        }
+
+        return [...($portraits === [] ? [] : ['portrait_observations' => $observations]), 'findings' => $validated, 'action_order' => ShotActionOrder::report($report['action_order'] ?? null, $intent, $samples),
             ...($comparison === null ? [] : ['opening_framing' => ['near_match' => $nearMatch,
                 'mean_rgb_difference' => round($comparison->meanDifference, 3), 'max_tile_rgb_difference' => round($comparison->maxTileDifference, 3),
                 'peak_rgb_difference' => $comparison->peakDifference]])];

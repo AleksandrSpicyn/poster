@@ -44,6 +44,15 @@ final class InspectTakeController
      * @responseField frame_times_ms integer[] Моменты воспроизведения выбранных кадров.
      * @responseField source string Происхождение автоматической рекомендации.
      * @responseField identity_reference_ids integer[] Закреплённые изображения персонажей, переданные для сверки внешности.
+     * @responseField portrait_observations object[] Наблюдения по каждому приложенному портрету, если портреты доступны.
+     * @responseField portrait_observations[].media_id integer Материал из входов дубля.
+     * @responseField portrait_observations[].readable_frames_ms integer[] Моменты, когда можно различить черты лица.
+     * @responseField portrait_observations[].evidence string Видимые детали или причина невозможности сравнения.
+     * @responseField quality object Сводка по дублю. Индексы от нуля отсылают к findings, null означает отсутствие данных.
+     * @responseField quality.staging object Постановка, непрерывность и наблюдаемый порядок действий.
+     * @responseField quality.characters object Замечания о персонажах и число доступных портретов.
+     * @responseField quality.speech object Тайминг, повторы, тихие окна и замечания о звуке и артикуляции.
+     * @responseField quality.editing object Возможные переходы без вспышек, в том числе внутри распознанной речи. Требуют проверки.
      * @responseField findings object[] Замечания по изображению и звуку.
      * @responseField findings[].kind string Тип дефекта.
      * @responseField findings[].frame_ms integer Момент проверенного кадра.
