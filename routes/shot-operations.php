@@ -40,7 +40,7 @@ Route::prefix('series/{series}/episodes/{episode}/revisions/{revision}/scenes/{s
             Route::get('video-request', TakeRequestController::class)->name('shots.takes.request');
             Route::post('inspection', InspectTakeController::class)->middleware('throttle:6,1')->name('shots.inspection');
             Route::post('reviews/{version}/fragments/{interval}', ExportFragmentController::class)
-                ->whereNumber(['version', 'interval'])->name('shots.fragments.store');
+                ->whereNumber('version')->where('interval', '[0-9]+|all')->name('shots.fragments.store');
             Route::post('reviews', RecordReviewController::class)->name('shots.reviews.store');
             Route::post('download-retry', RetryDownloadController::class)->name('shots.download.retry');
         });

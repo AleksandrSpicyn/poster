@@ -7,6 +7,7 @@ namespace App\Classes\Story;
 use App\Enums\DialogueTimingStatus;
 use App\Enums\ShotActionOrderStatus;
 use App\Enums\ShotDefectKind;
+use App\Enums\TakeRepairMethod;
 
 final class TakeQualityReport
 {
@@ -47,14 +48,21 @@ final class TakeQualityReport
     {
         $groups = ['staging' => [], 'characters' => [], 'speech' => [], 'other' => []];
 
+        $repairs = [];
+
         foreach (self::rows($inspection, 'findings') as $index => $finding) {
-            $group = match (is_string($kind = $finding['kind'] ?? null) ? ShotDefectKind::tryFrom($kind) : null) {
+            $kind = is_string($value = $finding['kind'] ?? null) ? ShotDefectKind::tryFrom($value) : null;
+            $group = match ($kind) {
                 ShotDefectKind::IDENTITY, ShotDefectKind::ANATOMY => 'characters',
                 ShotDefectKind::STAGING, ShotDefectKind::CONTINUITY, ShotDefectKind::MOTION => 'staging',
                 ShotDefectKind::ARTICULATION, ShotDefectKind::AUDIO => 'speech',
                 default => 'other',
             };
             $groups[$group][] = $index;
+
+            if ($kind !== null && is_int($frame = $finding['frame_ms'] ?? null)) {
+                $repairs[] = ['method' => TakeRepairMethod::forDefect($kind)->value, 'reason' => $kind->value, 'frame_ms' => $frame, 'finding_index' => $index];
+            }
         }
 
         $lines = self::rows($inspection, 'dialogue_timing');
@@ -76,6 +84,12 @@ final class TakeQualityReport
 
             $start = $line['observed_start_ms'] ?? null;
             $end = $line['observed_end_ms'] ?? null;
+
+            if ($status === DialogueTimingStatus::OUTSIDE_WINDOW->value && is_int($start) && is_int($end)
+                && is_int($target = $line['planned_start_ms'] ?? null) && is_int($targetEnd = $line['planned_end_ms'] ?? null)) {
+                $repairs[] = ['method' => TakeRepairMethod::RETIME_DIALOGUE->value, 'reason' => $status, 'line' => $line['line'] ?? null,
+                    'start_ms' => $start, 'end_ms' => $end, 'target_start_ms' => $target, 'target_end_ms' => $targetEnd];
+            }
 
             foreach ($stills ?? [] as $still) {
                 if (is_int($start) && is_int($end) && $start < $still['end_ms'] && $end > $still['start_ms']) {
@@ -104,14 +118,33 @@ final class TakeQualityReport
         }
         $silent = array_filter(self::rows($inspection, 'dialogue_acoustics'), fn(array $row): bool => ($row['near_silent'] ?? null) === true);
 
+        foreach (self::rows($inspection, 'dialogue_repetitions') as $index => $repeat) {
+            if (is_int($start = $repeat['start_ms'] ?? null) && is_int($end = $repeat['end_ms'] ?? null) && $start >= 0 && $end > $start) {
+                $repairs[] = ['method' => TakeRepairMethod::REPLACE_AUDIO->value, 'reason' => 'repeated_word',
+                    'start_ms' => $start, 'end_ms' => $end, 'repetition_index' => $index];
+            }
+        }
+
+        $continuous = data_get($inspection, 'shot_transitions.continuous_take') === true;
+
+        foreach ($changes ?? [] as $time) {
+            $inside = in_array($time, array_column($interruptions, 'frame_ms'), true);
+
+            if ($continuous || $inside) {
+                $repairs[] = ['method' => TakeRepairMethod::CHECK_TRANSITION->value,
+                    'reason' => $continuous ? 'continuous_take' : 'during_speech', 'frame_ms' => $time];
+            }
+        }
+
         return [
+            'repair_suggestions' => $repairs,
             'staging' => ['still_during_speech' => $stills === null || count($lines) === count($unresolved) ? null : $holds, 'finding_indexes' => $groups['staging'], 'action_order' => is_string($order) ? ShotActionOrderStatus::tryFrom($order)?->value : null],
             'characters' => ['finding_indexes' => $groups['characters'], 'portrait_count' => is_array($portraits) ? count($portraits) : null, 'coverage' => $coverage],
             'speech' => ['finding_indexes' => $groups['speech'], 'timed_lines' => count($lines) - count($unresolved),
                 'outside_window' => $outside, 'unresolved' => $unresolved, 'near_silent' => array_column($silent, 'line'),
                 'repetitions' => isset($inspection['dialogue_repetitions']) && data_get($inspection, 'speech_evidence.transcript_available') !== false ? count(self::rows($inspection, 'dialogue_repetitions')) : null],
             'editing' => ['changes_ms' => $changes, 'during_speech' => $changes === null || count($lines) === count($unresolved) ? null : $interruptions,
-                'continuous_take_conflict' => $changes !== null && data_get($inspection, 'shot_transitions.continuous_take') === true ? $changes !== [] : null],
+                'continuous_take_conflict' => $changes !== null && $continuous ? $changes !== [] : null],
             'other_finding_indexes' => $groups['other'],
         ];
     }

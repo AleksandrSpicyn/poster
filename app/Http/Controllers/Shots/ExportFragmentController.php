@@ -17,9 +17,14 @@ use Illuminate\Http\JsonResponse;
 
 final class ExportFragmentController
 {
-    public function __invoke(Series $series, Episode $episode, EpisodeRevision $revision, Scene $scene, Shot $shot, Prompt $prompt, int $version, int $interval, #[CurrentUser] User $owner, ExportReviewedFragmentAction $action): JsonResponse
+    /**
+     * Сохранить выбранный интервал или склеить все пригодные интервалы одной оценки.
+     *
+     * @urlParam interval string required Индекс от нуля или all для всех интервалов. Example: all
+     */
+    public function __invoke(Series $series, Episode $episode, EpisodeRevision $revision, Scene $scene, Shot $shot, Prompt $prompt, int $version, string $interval, #[CurrentUser] User $owner, ExportReviewedFragmentAction $action): JsonResponse
     {
-        $media = $action->run($prompt, $version, $interval, $owner);
+        $media = $action->run($prompt, $version, $interval === 'all' ? null : (int) $interval, $owner);
 
         return response()->json(['media_id' => $media->id, 'preview' => route('episodes.media.preview', $media)]);
     }

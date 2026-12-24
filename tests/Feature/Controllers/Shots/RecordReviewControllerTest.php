@@ -51,7 +51,8 @@ test('владелец сохраняет пригодный интервал и
 
     PosterServer::tool(ProposeRepair::class, $args)
         ->assertStructuredContentPath('source', 'human')
-        ->assertStructuredContentPath('review_version', 2);
+        ->assertStructuredContentPath('review_version', 2)
+        ->assertStructuredContentPath('export_interval', 'all');
     PosterServer::tool(ListTakes::class, ['project_id' => $series->project_id, 'series_id' => $series->id, 'shot_id' => $shot->id])
         ->assertStructuredContentPath('takes.0.review_version', 3)
         ->assertStructuredContentPath('takes.0.defects_review_version', 2)
@@ -95,6 +96,8 @@ test('владелец сохраняет пригодный интервал и
         ->assertStructuredContentPath('metrics.original_video_defects.reviewed', 2)
         ->assertStructuredContentPath('metrics.original_video_defects.with_identity_or_continuity_defect', 1)
         ->assertStructuredContentPath('metrics.original_video_defects.rate', 0.5);
+    file_put_contents($media->getPath(), 'changed');
+    PosterServer::tool(ProposeRepair::class, $args)->assertHasErrors(['review_source_changed']);
     Http::assertNothingSent();
 });
 

@@ -35,6 +35,8 @@ test('архив связывает смену кадра с речью и от�
         ->and(data_get($report, 'metrics.has_audio'))->toBeTrue()
         ->and(data_get($report, 'quality.editing.during_speech'))->toBe([['line' => 1, 'frame_ms' => 1200]])
         ->and(data_get($report, 'quality.editing.continuous_take_conflict'))->toBeTrue()
+        ->and(data_get($report, 'quality.repair_suggestions.1'))->toBe(['method' => 'check_transition', 'reason' => 'continuous_take', 'frame_ms' => 1200])
+        ->and(data_get($other, 'quality.repair_suggestions'))->toBe([])
         ->and(data_get($report, 'quality.staging.still_during_speech.0'))->toBe(['line' => 1, 'start_ms' => 800, 'end_ms' => 1200])
         ->and(data_get($report, 'quality.staging.finding_indexes'))->toBe([1])
         ->and(data_get($report, 'quality.staging.action_order'))->toBe('response_before_prerequisite')

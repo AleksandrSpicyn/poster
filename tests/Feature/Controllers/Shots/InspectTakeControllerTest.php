@@ -373,6 +373,10 @@ test('привязывает распознанное время к видео �
         ->assertOk()
         ->assertJsonPath('dialogue_timing.0.status', 'outside_window')
         ->assertJsonPath('dialogue_repetitions.0', ['after_line' => 1, 'word' => 'Stop', 'start_ms' => 920, 'end_ms' => 980, 'probability' => 0.98])
+        ->assertJsonPath('quality.repair_suggestions.0', ['method' => 'retime_dialogue', 'reason' => 'outside_window', 'line' => 1,
+            'start_ms' => 600, 'end_ms' => 900, 'target_start_ms' => 100, 'target_end_ms' => 450])
+        ->assertJsonPath('quality.repair_suggestions.1', ['method' => 'replace_audio', 'reason' => 'repeated_word',
+            'start_ms' => 920, 'end_ms' => 980, 'repetition_index' => 0])
         ->assertJsonPath('dialogue_timing.0.start_delta_ms', 500)
         ->assertJsonPath('dialogue_timing.0.end_delta_ms', 450);
 
@@ -385,6 +389,7 @@ test('привязывает распознанное время к видео �
     actingAs($ctx['user'])->postJson(route('shots.inspection', [...$ctx['params'], 'prompt' => $otherTake]))
         ->assertOk()
         ->assertJsonCount(0, 'dialogue_repetitions')
+        ->assertJsonCount(0, 'quality.repair_suggestions')
         ->assertJsonPath('speech_evidence.transcript_available', false)
         ->assertJsonPath('dialogue_timing.0.status', 'transcript_unavailable');
 });

@@ -49,6 +49,9 @@ final class InspectTakeController
      * @responseField portrait_observations[].readable_frames_ms integer[] Моменты, когда можно различить черты лица.
      * @responseField portrait_observations[].evidence string Видимые детали или причина невозможности сравнения.
      * @responseField quality object Сводка по дублю. Индексы от нуля отсылают к findings, null означает отсутствие данных.
+     * @responseField quality.repair_suggestions object[] Возможные локальные исправления с привязкой к исходной шкале времени. Ничего не запускают.
+     * @responseField quality.repair_suggestions[].method string Метод ремонта или дополнительной проверки.
+     * @responseField quality.repair_suggestions[].reason string Основание рекомендации.
      * @responseField quality.staging object Постановка, непрерывность и наблюдаемый порядок действий.
      * @responseField quality.characters object Замечания о персонажах и число доступных портретов.
      * @responseField quality.speech object Тайминг, повторы, тихие окна и замечания о звуке и артикуляции.

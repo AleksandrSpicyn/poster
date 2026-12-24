@@ -19,7 +19,7 @@ final readonly class ExportReviewedFragmentAction
 {
     public function __construct(private PromptRepository $prompts, private TakeReviewRepository $reviews, private ExportReviewedFragment $export) {}
 
-    public function run(Prompt $take, int $version, int $index, User $owner): Media
+    public function run(Prompt $take, int $version, ?int $index, User $owner): Media
     {
         return DB::transaction(function () use ($take, $version, $index, $owner): Media {
             $take = $this->prompts->findLockedOrFail($take->id);
