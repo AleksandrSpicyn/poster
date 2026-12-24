@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Actions\Production;
 
 use App\Actions\Shots\PrepareShotGenerationInputSubAction;
+use App\Classes\Story\TakeSelection;
 use App\Data\Episodes\AssemblyManifestData;
 use App\Data\Episodes\AssemblyShotData;
 use App\Enums\AssemblyStatus;
@@ -23,6 +24,7 @@ use App\Tasks\Episodes\SaveEpisodeAssembly;
 use App\Tasks\Production\UpdateProductionRun;
 use App\Tasks\Shots\AssertShotGenerationContext;
 use App\Tasks\Shots\CreateShotGeneration;
+use App\Tasks\Shots\InspectTakeMedia;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -34,6 +36,7 @@ readonly class ProduceSeriesMediaSubAction
         private PrepareShotGenerationInputSubAction $shotInput,
         private CreateShotGeneration $createTake,
         private SaveEpisodeAssembly $saveAssembly,
+        private InspectTakeMedia $media,
     ) {}
 
     public function run(ProductionRun $run, User $actor): void
@@ -55,15 +58,27 @@ readonly class ProduceSeriesMediaSubAction
                 return;
             }
 
-            $takes = $shot->prompts->where('generated', true);
+            $takes = $shot->prompts->where('project_id', $run->project_id)->where('generated', true);
             $clip = $chosen[$shot->id] ?? null;
-            $ready = $clip !== null ? $takes->firstWhere('id', $clip['prompt_id']) : $takes->sortByDesc('take_number')->first();
+            $ready = $clip !== null ? $takes->firstWhere('id', $clip['prompt_id']) : TakeSelection::preferred($takes)->sortByDesc('take_number')->first();
+
+            if ($clip === null && $ready?->humanReview !== null && ! $this->media->matchesReview($ready, $ready->humanReview)) {
+                $this->update->run($run, ProductionStatus::NEEDS_ATTENTION, message: 'Не удалось сверить видео принятого дубля. Проверьте исходный файл.');
+
+                return;
+            }
 
             if ($ready !== null) {
                 $selections[] = new AssemblyShotData($ready->id, $clip['trim_start_ms'] ?? 0, $clip['trim_end_ms'] ?? $shot->duration_ms, $clip['dialogue_offset_ms'] ?? 0);
                 $previousPromptId = $ready->id;
 
                 continue;
+            }
+
+            if ($latest?->generated) {
+                $this->update->run($run, ProductionStatus::NEEDS_ATTENTION, message: ($shot->title ?: 'План ' . $shot->position) . ' — для монтажа нужен другой дубль или пригодный фрагмент.');
+
+                return;
             }
 
             if ($latest !== null) {

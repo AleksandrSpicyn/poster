@@ -35,6 +35,7 @@ use App\Models\Prompt;
 use App\Models\Scene;
 use App\Models\Series;
 use App\Models\Shot;
+use App\Models\TakeReview;
 use App\Models\User;
 use App\Support\Integrations\Payload;
 use App\Tasks\Episodes\BuildEpisodeContext;
@@ -144,12 +145,12 @@ test('завершённый дубль хранится приватно без
     $bytes = File::get(base_path('tests/Fixtures/shot.mp4'));
     expect(Storage::disk($disk)->get($saved->getPathRelativeToRoot()))->toBe($bytes);
     expect($saved->getCustomProperty('checksum'))->toBe(hash('sha256', $bytes));
-    expect(app(DownloadShotVideo::class)->run($download->fresh())->id)->toBe($saved->id);
+    expect(app(DownloadShotVideo::class)->run($download->refresh())->id)->toBe($saved->id);
 
     if ($disk === 's3') {
         Storage::disk('local')->assertMissing($saved->getPathRelativeToRoot());
         Storage::disk('s3')->put($saved->getPathRelativeToRoot(), str_repeat('x', strlen($bytes)));
-        expect(fn() => app(DownloadShotVideo::class)->run($download->fresh()))->toThrow(RuntimeException::class, 'no longer matches its checksum');
+        expect(fn() => app(DownloadShotVideo::class)->run($download->refresh()))->toThrow(RuntimeException::class, 'no longer matches its checksum');
         Storage::disk('s3')->put($saved->getPathRelativeToRoot(), $bytes);
     }
 
@@ -237,6 +238,66 @@ test('отмена запланированного дубля предотвр�
     Http::assertNothingSent();
 });
 
+test('продолжение учитывает последний выбор монтажёра', function (array $history, ?int $expected, ?int $manual = null, bool $changed = false): void {
+    ['shot' => $previous, 'actor' => $actor] = serialShotFixture();
+    $scene = $previous->scene ?? throw new RuntimeException('Scene missing.');
+    $shot = Shot::factory()->for($scene)->create(['position' => 2, 'transition_mode' => TransitionMode::CONTINUE_SCENE]);
+    $sources = [];
+    Bus::fake();
+    Http::fake();
+
+    /** @var list<list<string>> $history */
+    foreach ($history as $index => $decisions) {
+        $source = Prompt::factory()
+            ->recycle(workspaceOwner())
+            ->create(['project_id' => $scene->episodeRevision?->episode?->series?->project_id,
+                'shot_id' => $previous->id, 'take_number' => $index + 1, 'generated' => true]);
+        $sources[] = $source->id;
+        $bytes = "video-$index";
+        $media = $source->addMediaFromString($bytes)
+            ->usingFileName('source.mp4')
+            ->toMediaCollection(Prompt::SHOT_VIDEO, 'local');
+
+        foreach ($decisions as $version => $decision) {
+            TakeReview::create([
+                'prompt_id' => $source->id, 'version' => $version + 1,
+                'user_id' => $decision === 'machine' ? null : $actor->id,
+                'decision' => $decision === 'machine' ? 'accepted' : $decision,
+                'request_id' => (string) Str::uuid(), 'request_hash' => hash('sha256', $decision),
+                'media_id' => $media->id, 'media_sha256' => hash('sha256', $changed ? 'old' : $bytes),
+                'duration_ms' => 5000, 'usable_ms' => $decision === 'accepted' ? 5000 : 0,
+                'observations' => ['defects' => [], 'usable_intervals' => [], 'observed_state' => []],
+            ]);
+        }
+    }
+
+    $launch = fn(): Prompt => app(RequestShotGenerationAction::class)->run($shot, $actor, $sources[$manual] ?? null, 'auto-source');
+
+    if ($expected === null) {
+        expect($launch)->toThrow(ValidationException::class);
+        expect($shot->prompts()->exists())->toBeFalse();
+        Bus::assertNothingDispatched();
+    } else {
+        $take = $launch();
+
+        expect(data_get($take->input_snapshot, 'source_prompt_id'))->toBe($sources[$expected]);
+        Bus::assertDispatchedTimes(SubmitShotGenerationJob::class, 1);
+    }
+
+    Http::assertNothingSent();
+})->with([
+    'принят первый из трёх' => [[['accepted'], [], ['rejected']], 0],
+    'решение пересмотрено' => [[['accepted', 'rejected'], []], 1],
+    'машина не меняет выбор человека' => [[['rejected', 'machine'], ['accepted']], 1],
+    'нужен выбор между двумя принятыми' => [[['accepted'], ['accepted']], null],
+    'несколько без оценки' => [[[], []], null],
+    'оценка машины не определяет выбор' => [[['machine'], []], null],
+    'отклонённый дубль' => [[['rejected']], null],
+    'принят только фрагмент' => [[['partial']], null],
+    'файл заменён после приёмки' => [[['accepted']], null, null, true],
+    'явный источник важнее автовыбора' => [[['accepted'], []], 1, 1],
+]);
+
 test('продолжение использует финальный кадр готового предыдущего дубля', function (bool $native, string $disk, bool $tamper = false): void {
     ['shot' => $firstShot, 'actor' => $actor] = serialShotFixture();
     $scene = $firstShot->scene ?? throw new RuntimeException('Scene missing.');
@@ -264,13 +325,15 @@ test('продолжение использует финальный кадр г
         }
 
         $offset = array_search('-i', $command, true);
-        expect($offset)->not->toBeFalse();
+
+        if (! is_int($offset) || ! is_string($command[$offset + 1] ?? null)) {
+            throw new RuntimeException('Missing FFmpeg input path.');
+        }
+
         expect(File::get($command[$offset + 1]))->toBe('synthetic previous video');
         $output = end($command);
 
-        if (! is_string($output)) {
-            throw new RuntimeException('Frame output path missing.');
-        }
+        expect($output)->not->toBe('');
 
         File::copy(base_path('tests/Fixtures/portrait.png'), $output);
 
@@ -291,7 +354,7 @@ test('продолжение использует финальный кадр г
 
     if ($tamper) {
         expect($operation->refresh()->status)->toBe(GenerationOperationStatus::FAILED);
-        expect($prompt->fresh()->getFirstMedia(Prompt::SHOT_IMAGE))->toBeNull();
+        expect($prompt->refresh()->getFirstMedia(Prompt::SHOT_IMAGE))->toBeNull();
         expect(Storage::disk('local')->allFiles('shot-work'))->toBe([]);
         expect(Storage::disk('local')->allFiles('media-work'))->toBe([]);
         Process::assertNothingRan();
@@ -405,7 +468,7 @@ test('сбой скачивания повторяет только загруз
     assertDatabaseHas('generation_reservations', ['prompt_id' => $prompt->id, 'status' => 'held']);
 
     if ($diskFailure) {
-        expect($prompt->fresh()->getFirstMedia(Prompt::SHOT_VIDEO))->toBeNull();
+        expect($prompt->refresh()->getFirstMedia(Prompt::SHOT_VIDEO))->toBeNull();
         Storage::set('s3', $remote);
     }
 
@@ -418,7 +481,7 @@ test('сбой скачивания повторяет только загруз
     expect($download->refresh()->check_count)->toBe(2);
     Http::assertSentCount(4);
     expect(Http::recorded(fn(Request $request): bool => $request->method() === 'POST')->count())->toBe(1);
-    expect($prompt->fresh()->getFirstMedia(Prompt::SHOT_VIDEO)?->disk)->toBe($diskFailure ? 's3' : 'local');
+    expect($prompt->refresh()->getFirstMedia(Prompt::SHOT_VIDEO)?->disk)->toBe($diskFailure ? 's3' : 'local');
 })->with(['ошибка CDN' => false, 'ошибка записи S3' => true]);
 
 test('реплики и голос персонажа фиксируются в сценарном промпте', function (): void {
@@ -1198,6 +1261,7 @@ test('передаёт закреплённый портрет в видео и 
     Bus::fake();
     mock(ImageGenerator::class)->shouldReceive('generate')->once()->andReturnUsing(function (string $prompt, array $references) use ($propBytes, $portraitBytes): string {
         expect($prompt)->toContain('series visual style');
+        /** @var list<ImageReferenceData> $references */
         expect(array_map(static fn(ImageReferenceData $reference): string => File::get($reference->path), $references))->toBe([$propBytes, $portraitBytes]);
         Storage::disk('public')->put('generated-images/serial-frame.png', File::get(base_path('tests/Fixtures/portrait.png')));
 
@@ -1519,7 +1583,7 @@ test('Loopling отправляет закреплённый кадр с нео�
     expect($url)->toStartWith('https://')->toContain($remote ? '/generation-objects/' : '/generation-inputs/', 'signature=');
 
     if ($remote) {
-        $pins = $video->result_snapshot['loopling_media_inputs'];
+        $pins = $video->result_snapshot['loopling_media_inputs'] ?? [];
         expect($pins)->toHaveCount($withAnimatic ? 2 : 1);
 
         get(explode('?', $url, 2)[0])->assertForbidden();
@@ -1677,9 +1741,11 @@ test('Loopling получает из S3 именно закреплённый о
     $requests = Http::recorded(fn(Request $request): bool => $request->method() === 'POST')->values();
     expect($video->refresh()->status)->toBe(GenerationOperationStatus::SUBMITTED);
     expect($requests)->toHaveCount(2);
-    expect($requests[0][0]->data())->toBe($requests[1][0]->data());
-    expect($requests[0][0]->header('Idempotency-Key'))->toBe($requests[1][0]->header('Idempotency-Key'));
-    $url = Payload::string(data_get($requests[0][0]->data(), 'reference_audio_urls.0'), 'voice');
+    $firstRequest = $requests->get(0)[0] ?? throw new RuntimeException('Missing first request.');
+    $retry = $requests->get(1)[0] ?? throw new RuntimeException('Missing retry.');
+    expect($firstRequest->data())->toBe($retry->data());
+    expect($firstRequest->header('Idempotency-Key'))->toBe($retry->header('Idempotency-Key'));
+    $url = Payload::string(data_get($firstRequest->data(), 'reference_audio_urls.0'), 'voice');
     $response = get($url)->assertOk()->assertHeader('Content-Length', (string) strlen($expected));
     ob_start();
 

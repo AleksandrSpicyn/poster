@@ -39,6 +39,7 @@ readonly class ProductionRunRepository extends EloquentRepository
             'episode.acceptedAssembly',
             'episode.currentRevision.scenes.shots.prompts.operations',
             'episode.currentRevision.scenes.shots.prompts.media',
+            'episode.currentRevision.scenes.shots.prompts.humanReview',
             'seriesAssembly.media',
             'assembly.media',
             'assembly.publications',

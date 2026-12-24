@@ -169,7 +169,7 @@ readonly class PromptRepository extends EloquentRepository
     {
         return $shot->prompts()->where('project_id', $projectId)->where('generated', true)
             ->whereHas('media', fn($query) => $query->where('collection_name', Prompt::SHOT_VIDEO))
-            ->orderByDesc('take_number')->limit(2)->get(['id']);
+            ->with('humanReview')->get(['id']);
     }
 
     public function forContinuation(int $sourcePromptId, int $projectId, int $episodeId): ?Prompt

@@ -6,6 +6,7 @@ namespace App\Tasks\Shots;
 
 use App\Classes\Media\ReadableMediaFile;
 use App\Models\Prompt;
+use App\Models\TakeReview;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -14,6 +15,22 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 final class InspectTakeMedia
 {
     public function __construct(private readonly ReadableMediaFile $files) {}
+
+    public function matchesReview(Prompt $take, TakeReview $review): bool
+    {
+        $media = $take->getFirstMedia(Prompt::SHOT_VIDEO);
+
+        if ($media === null || $review->prompt_id !== $take->id || $media->id !== $review->media_id) {
+            return false;
+        }
+
+        // Continuation and assembly verify the actual bytes against this checksum before use.
+        try {
+            return $review->media_sha256 === ($media->getCustomProperty('checksum') ?? $this->files->checksum($media));
+        } catch (RuntimeException) {
+            return false;
+        }
+    }
 
     /** @return array{media_id:int,media_sha256:string,duration_ms:int} */
     public function run(Prompt $take): array

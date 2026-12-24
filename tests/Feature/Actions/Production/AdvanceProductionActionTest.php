@@ -22,6 +22,7 @@ use App\Enums\ProjectContentMode;
 use App\Enums\PublicationStatus;
 use App\Enums\RevisionStatus;
 use App\Events\PostCreated;
+use App\Jobs\BuildEpisodeAssemblyJob;
 use App\Jobs\GenerateEpisodeScriptJob;
 use App\Models\Channel;
 use App\Models\Character;
@@ -34,6 +35,7 @@ use App\Models\Project;
 use App\Models\Prompt;
 use App\Models\PublicationRequest;
 use App\Models\Series;
+use App\Models\TakeReview;
 use App\Tasks\Publications\ClaimPublication;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Bus;
@@ -42,6 +44,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\StructuredAnonymousAgent;
 
@@ -77,6 +80,78 @@ test('очередь останавливает выпуск выключенн�
     Process::assertNothingRan();
     Http::assertNothingSent();
 })->with([ProjectContentMode::SHORT, ProjectContentMode::SERIES]);
+
+test('автомонтаж учитывает решение по дублю без повторной генерации', function (string $decision, bool $changed, bool $canAssemble, bool $legacy = false): void {
+    Storage::fake('local');
+    $fixture = episodeHttpFixture();
+    $series = $fixture['episode']->series()->firstOrFail();
+    $project = $series->project()->firstOrFail();
+    $project->update(['content_mode' => ProjectContentMode::SERIES]);
+    $series->update(['automation_enabled' => true, 'automation_user_id' => $fixture['user']->id]);
+    Channel::factory()->recycle(workspaceOwner())->for($project)->create(['type' => ChannelType::YOUTUBE, 'credentials' => ['access_token' => 'test']]);
+    $revision = $fixture['revision'];
+    $sources = [];
+
+    foreach ([$decision, 'rejected'] as $index => $status) {
+        $take = Prompt::factory()
+            ->recycle(workspaceOwner())
+            ->for($project)
+            ->create([
+                'shot_id' => $fixture['shot']->id, 'generated' => true, 'take_number' => $index + 1,
+                'input_snapshot' => ['context_hash' => $revision->context_hash,
+                    'specification_version' => $revision->context_snapshot['specification_version'] ?? null,
+                    'continuity_version' => $revision->base_continuity_version],
+            ]);
+        $sources[] = $take->id;
+        $hash = hash('sha256', "clip-$index");
+        $media = $take->addMediaFromString("clip-$index")
+            ->usingFileName('clip.mp4')
+            ->withCustomProperties($legacy ? [] : ['checksum' => $hash])
+            ->toMediaCollection(Prompt::SHOT_VIDEO, 'local');
+
+        if ($status !== 'unreviewed') {
+            TakeReview::create([
+                'prompt_id' => $take->id, 'version' => 1, 'user_id' => $fixture['user']->id,
+                'decision' => $status, 'request_id' => (string) Str::uuid(), 'request_hash' => $hash,
+                'media_id' => $media->id, 'media_sha256' => $changed ? hash('sha256', 'old') : $hash,
+                'duration_ms' => 5000, 'usable_ms' => $status === 'accepted' ? 5000 : 0,
+                'observations' => ['defects' => [], 'usable_intervals' => [], 'observed_state' => []],
+            ]);
+        }
+    }
+
+    $run = ProductionRun::factory()
+        ->recycle(workspaceOwner())
+        ->for($project)
+        ->for($series)
+        ->create(['actor_id' => $fixture['user']->id, 'episode_id' => $fixture['episode']->id,
+            'status' => ProductionStatus::WAITING, 'stage' => ProductionStage::MEDIA]);
+    Bus::fake();
+
+    app(AdvanceProductionAction::class)->run($run->id);
+
+    $run->refresh();
+    expect($fixture['shot']->prompts()->count())->toBe(2);
+
+    if ($canAssemble) {
+        expect($run->stage)->toBe(ProductionStage::MONTAGE);
+        expect($run->assembly?->selection()[0]['prompt_id'] ?? null)->toBe($sources[0]);
+        Bus::assertDispatchedTimes(BuildEpisodeAssemblyJob::class, 1);
+    } else {
+        expect($run->status)->toBe(ProductionStatus::NEEDS_ATTENTION);
+        expect($run->episode_assembly_id)->toBeNull();
+        Bus::assertNothingDispatched();
+    }
+    Http::assertNothingSent();
+})->with([
+    'старый файл без метки проверяется по содержимому' => ['accepted', false, true, true],
+    'старый файл заменён' => ['accepted', true, false, true],
+    'выбран принятый' => ['accepted', false, true],
+    'единственный без оценки' => ['unreviewed', false, true],
+    'все отклонены' => ['rejected', false, false],
+    'годен лишь фрагмент' => ['partial', false, false],
+    'изменён принятый файл' => ['accepted', true, false],
+]);
 
 test('неизвестный результат дубля останавливает конвейер без повторной оплаты', function (): void {
     $fixture = episodeHttpFixture();

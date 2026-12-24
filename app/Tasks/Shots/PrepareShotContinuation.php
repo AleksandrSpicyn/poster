@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tasks\Shots;
 
 use App\Classes\Media\ReadableMediaFile;
+use App\Classes\Story\TakeSelection;
 use App\Data\Shots\PinnedReferenceData;
 use App\Data\Shots\ShotContinuationData;
 use App\Enums\AssemblyStatus;
@@ -35,6 +36,7 @@ readonly class PrepareShotContinuation
         $lastFrame = null;
         $trimEndMs = null;
         $sourceChecksum = null;
+        $selectedReview = null;
         $locationWarning = null;
 
         if ($sourcePromptId !== null && $shot->transition_mode === TransitionMode::NEW_SCENE) {
@@ -57,13 +59,9 @@ readonly class PrepareShotContinuation
                 $sourcePromptId = $selection[$previous->id]['prompt_id'] ?? null;
 
                 if ($sourcePromptId === null) {
-                    $ready = $this->prompts->readyContinuationTakes($previous, $series->project_id);
-
-                    if ($ready->count() > 1) {
-                        throw ValidationException::withMessages(['source_prompt_id' => 'У предыдущего кадра несколько готовых дублей. Выберите источник продолжения.']);
-                    }
-
-                    $sourcePromptId = $ready->first()?->id;
+                    $candidate = $this->automaticSource($previous, $series->project_id);
+                    $sourcePromptId = $candidate?->id;
+                    $selectedReview = $candidate?->humanReview;
                 }
 
                 if ($sourcePromptId !== null && $shot->transition_mode === TransitionMode::NEW_SHOT) {
@@ -77,7 +75,7 @@ readonly class PrepareShotContinuation
 
             if ($sourcePromptId !== null) {
                 $source = $this->prompts->forContinuation($sourcePromptId, $series->project_id, $episode->id)
-                    ?? throw ValidationException::withMessages(['source_prompt_id' => 'Select a ready take from an earlier shot of this episode.']);
+                    ?? throw ValidationException::withMessages(['source_prompt_id' => 'Выберите готовый дубль из предыдущих планов этой серии.']);
                 $sourceShot = $source->shot;
                 $sourceScene = $sourceShot?->scene;
 
@@ -85,7 +83,7 @@ readonly class PrepareShotContinuation
                     || $sourceScene->episodeRevision?->episode_id !== $episode->id
                     || $sourceScene->position > $scene->position
                     || ($sourceScene->position === $scene->position && $sourceShot->position >= $shot->position)) {
-                    throw ValidationException::withMessages(['source_prompt_id' => 'Select a ready take from an earlier shot of this episode.']);
+                    throw ValidationException::withMessages(['source_prompt_id' => 'Выберите готовый дубль из предыдущих планов этой серии.']);
                 }
 
                 if ($shot->transition_mode === TransitionMode::CONTINUE_SCENE && $sourceScene->id !== $scene->id && $sourceScene->is_closed) {
@@ -131,7 +129,7 @@ readonly class PrepareShotContinuation
             }
 
             if ($shot->transition_mode === TransitionMode::CONTINUE_SCENE && ! $media instanceof Media) {
-                throw ValidationException::withMessages(['source_prompt_id' => 'A continued scene requires an earlier ready take or an accepted predecessor video.']);
+                throw ValidationException::withMessages(['source_prompt_id' => 'Для продолжения нужен готовый дубль. Создайте его в предыдущем плане или выберите источник в настройках генерации.']);
             }
 
             if ($media instanceof Media) {
@@ -141,6 +139,10 @@ readonly class PrepareShotContinuation
 
                 $sourceMediaId = $media->id;
                 $sourceChecksum = $this->checksum($media);
+
+                if ($selectedReview !== null && ($selectedReview->media_id !== $media->id || $selectedReview->media_sha256 !== $sourceChecksum)) {
+                    throw ValidationException::withMessages(['source_prompt_id' => 'Видео принятого дубля изменилось. Выберите источник в настройках генерации.']);
+                }
 
                 $recorded = $media->getCustomProperty('checksum');
 
@@ -155,6 +157,17 @@ readonly class PrepareShotContinuation
         }
 
         return new ShotContinuationData($sourceMediaId, $sourceChecksum, $sourcePromptId, $sourceAssemblyId, $lastFrame, $trimEndMs, $sourceMediaId === null ? null : $locationWarning);
+    }
+
+    private function automaticSource(Shot $previous, int $projectId): ?Prompt
+    {
+        $candidates = TakeSelection::preferred($this->prompts->readyContinuationTakes($previous, $projectId));
+
+        if ($candidates->count() > 1) {
+            throw ValidationException::withMessages(['source_prompt_id' => 'Подходят несколько дублей. В настройках генерации выберите, откуда начать.']);
+        }
+
+        return $candidates->first();
     }
 
     private function checksum(Media $media): string|false
