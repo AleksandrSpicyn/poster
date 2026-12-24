@@ -28,14 +28,14 @@ def decode(path):
         if len(source.streams) != 2 or len(source.streams.audio) != 1 or len(source.streams.video) != 1:
             raise ValueError("Expected one audio and one video track")
         audio, video = source.streams.audio[0], source.streams.video[0]
-        rate = audio.rate
+        rate = audio.codec_context.rate
         if (audio.start_time != 0 or video.start_time != 0 or rate not in (44100, 48000)
-                or audio.layout.name not in ("mono", "stereo") or not audio.duration):
+                or audio.codec_context.layout.name not in ("mono", "stereo") or not audio.duration):
             raise ValueError("Unsupported track layout or clock")
         size = round(audio.duration * audio.time_base * rate)
         if not 0 < size <= 120 * rate:
             raise ValueError("Expected a short take")
-        pcm = np.empty((audio.channels, size), dtype=np.float32)
+        pcm = np.empty((audio.codec_context.channels, size), dtype=np.float32)
         position = 0
         for frame in source.decode(audio=0):
             if (frame.format.name != "fltp" or frame.sample_rate != rate or frame.pts is None
@@ -205,15 +205,15 @@ def mux(path, output, pcm, rate):
     with open_video(path) as source, av.open(str(output), "w", format="mp4") as dest:
         video = dest.add_stream_from_template(source.streams.video[0])
         audio = dest.add_stream("aac", rate=rate)
-        audio.layout = source.streams.audio[0].layout.name
-        audio.bit_rate = 192000
+        audio.codec_context.layout = {1: "mono", 2: "stereo"}[len(pcm)]
+        audio.codec_context.bit_rate = 192000
         for packet in source.demux(video=0):
             if packet.size:
                 packet.stream = video
                 dest.mux(packet)
         for offset in range(0, pcm.shape[1], 1024):
             frame = av.AudioFrame.from_ndarray(np.ascontiguousarray(pcm[:, offset:offset+1024]),
-                                               format="fltp", layout=audio.layout.name)
+                                               format="fltp", layout=audio.codec_context.layout.name)
             frame.sample_rate, frame.time_base, frame.pts = rate, Fraction(1, rate), offset
             dest.mux(audio.encode(frame))
         dest.mux(audio.encode(None))
