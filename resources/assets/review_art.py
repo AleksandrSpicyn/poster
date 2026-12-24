@@ -10,6 +10,7 @@ import numpy as np
 
 from inspect_performance import digest, local, soundtrack
 from measure_art import records
+from natural_montage import check_cue
 from repair_dialogue import token
 from retime_archive import resolve_script
 
@@ -101,29 +102,6 @@ def diagnosis(lines, timing):
     return issues or [{"reason": timing["reason"], "action": "inspect_source"}]
 
 
-def check_cue(samples, cue):
-    """Locate a distinct sound onset near an observed event, on the same rendered clock."""
-    frame, tolerance = cue["ms"], cue["tolerance_ms"]
-    if samples is None or not 0 <= frame < len(samples) / 16 or not 0 < tolerance <= 500:
-        raise ValueError("Invalid sound cue")
-    left = max(0, frame // 10 - 60)
-    right = min(len(samples) // 160, frame // 10 + 51)
-    blocks = samples[left*160:right*160].reshape(-1, 160)
-    db = 10 * np.log10(1e-10 + np.mean(blocks**2, axis=1))
-    hits = []
-    for i in range(10, len(db)):
-        rise = db[i] - np.median(db[i-10:i])
-        if rise >= 10 and db[i] >= -40:
-            ms = (left + i) * 10
-            if not hits or ms - hits[-1] > 100:
-                hits.append(ms)
-    result = dict(cue, candidates_ms=hits)
-    if len(hits) != 1:
-        return dict(result, status="unclear")
-    delta = hits[0] - frame
-    return dict(result, delta_ms=delta, status="aligned" if abs(delta) <= tolerance else "offset")
-
-
 def evaluate(row, timing, lines, profile, ranges):
     cut = row["variant"] == "cut"
     continuity = row["continuity"]
@@ -148,6 +126,9 @@ def evaluate(row, timing, lines, profile, ranges):
         if decision["status"] != "accepted" or decision["inspection"]["media_sha256"] != row["media_sha256"]:
             flag("speech", "timing_not_verified", decision.get("reason"))
         trim = timing["timeline_ms"][0][0]
+        for beat in timing.get("preserved_beats", []):
+            if beat["cut_ms"][1] <= beat["cut_ms"][0]:
+                flag("staging", "lost_beat", beat, "repair")
         if trim and not profile.get("beats"):
             flag("staging", "unchecked_opening_trim", [0, trim])
         for beat in profile.get("beats", []):
@@ -232,6 +213,11 @@ def main():
     for key in ("root", "cast", "timing", "measurements", "episodes", "references"):
         parser.add_argument(key, type=Path)
     args = parser.parse_args()
+    for result in review_archive(args):
+        print(json.dumps(result, ensure_ascii=False))
+
+
+def review_archive(args):
     root = args.root.resolve(strict=True)
     cast = json.loads(args.cast.read_text())
     profiles = {p["series"]: p for p in cast}
@@ -273,6 +259,8 @@ def main():
         if brief and (brief["source_sha256"] != t["source_sha256"] or brief["script_sha256"] != t["script_sha256"]):
             raise ValueError("Stale direction")
         cues = brief.get("sound_cues", {}).get(row["media_sha256"], [])
+        if not cues:
+            cues = t.get("sound_cues" if cut else "source_cues", [])
         if cues:
             path = local(args.timing.resolve(), key) if cut else source
             samples = soundtrack(path, 0)
@@ -282,8 +270,7 @@ def main():
         results.append(evaluate(row, t, lines, brief, ranges))
     if expected or briefs.keys() - timing.keys():
         raise ValueError("Missing measurements")
-    for result in results:
-        print(json.dumps(result, ensure_ascii=False))
+    return results
 
 
 if __name__ == "__main__":

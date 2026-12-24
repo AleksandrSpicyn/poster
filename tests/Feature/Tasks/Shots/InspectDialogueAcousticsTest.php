@@ -34,6 +34,8 @@ test('оставляет границу неопределённой при фо
 })->with([
     'постоянный шум' => ['anoisesrc=d=1:s=16000:seed=52', [['start_ms' => 100, 'end_ms' => 600]]],
     'тишина' => ['anullsrc=r=16000:cl=mono:d=1', [['start_ms' => 100, 'end_ms' => 600]]],
+    'одиночный пик после тишины' => ['aevalsrc=0.3*sin(2*PI*220*t)*between(t\,0.6\,0.615):d=1:s=16000',
+        [['start_ms' => 100, 'end_ms' => 650]]],
     'два одновременных голоса' => ['aevalsrc=0.3*sin(2*PI*220*t)*between(t\,0.2\,0.62):d=1:s=16000',
         [['start_ms' => 100, 'end_ms' => 580], ['start_ms' => 450, 'end_ms' => 600]]],
 ]);
@@ -61,3 +63,19 @@ test('сохраняет смещение дорожки относительн�
     expect($result[0]['status'])->toBe('candidate')
         ->and($result[0]['candidate_end_ms'])->toBeGreaterThanOrEqual(740)->toBeLessThanOrEqual(780);
 });
+
+test('сохраняет короткий хвост фразы до наступления тишины', function (string $tail, ?int $expected): void {
+    $path = Storage::fake('local')->path('ending.mp4');
+    $input = 'aevalsrc=0.3*sin(2*PI*220*t)*(between(t\,0.2\,0.5)+between(t\,'.$tail.')):d=1:s=16000';
+    Process::run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', $input, '-f', 'lavfi', '-i', 'color=s=16x16:d=1',
+        '-c:a', 'aac', '-c:v', 'libx264', '-threads', '1', $path])
+        ->throw();
+
+    $result = app(InspectDialogueAcoustics::class)
+        ->run($path, 1000, [['start_ms' => 100, 'end_ms' => 720]]);
+
+    expect($result[0]['candidate_end_ms'])->toBe($expected);
+})->with([
+    'пауза внутри фразы' => ['0.6\,0.615', 620],
+    'отдельный щелчок после фразы' => ['0.68\,0.695', null],
+]);

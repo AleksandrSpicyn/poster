@@ -68,12 +68,21 @@ def metrics(path):
     return row["metrics"]
 
 
-def fresh(path, profile, bank, appearance, engine, timing):
+def variant_words(report, original):
+    if original:
+        return report["source_review"].get("full_mix_words", [])
+    transcript = report.get("transcript", {})
+    if not report.get("media_sha256") or transcript.get("media_sha256") != report["media_sha256"]:
+        raise ValueError("Wrong dialogue clock")
+    return transcript["words"]
+
+
+def fresh(path, profile, bank, appearance, engine, words):
     refs = profile["references"]
     origin, samples = appearances(path, appearance, refs, bank, 500)
     voice = delivery(soundtrack(path, origin))
     for segment in voice["segments"]:
-        speech_support(segment, timing.get("transcript", {}).get("words", []))
+        speech_support(segment, words)
     row = {"references": refs, "samples": samples, "delivery": voice}
     activity = inspect_continuity.inspect(path, row, engine)
     activity["deformations"] = list(find_regions(path, deformation=True))
@@ -117,7 +126,8 @@ def archive(args):
                     else:
                         if bank is None:
                             bank = np.concatenate([appearance.reference(folder, ref) for ref in profile["references"]])
-                        cast, continuity, motion, measured = fresh(path, profile, bank, appearance, engine, report)
+                        cast, continuity, motion, measured = fresh(
+                            path, profile, bank, appearance, engine, variant_words(report, path == source))
                     windows = picture(path)
                     if digest(path) != sha:
                         raise ValueError("Media changed during measurement")

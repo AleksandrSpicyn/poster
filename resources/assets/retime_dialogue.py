@@ -12,6 +12,7 @@ import av
 import numpy as np
 from faster_whisper import WhisperModel
 
+import natural_montage
 from accept_dialogue import assess
 from inspect_performance import digest, open_video
 from repair_dialogue import decode, mux, token
@@ -149,7 +150,7 @@ def checked_words(lines, assessment):
     return words
 
 
-def process(source, script, output, model, language, report, selector=()):
+def process(source, script, output, model, language, report, selector=(), brief=None, previous=None):
     checksum = report["source_sha256"]
     lines = None
     if script:
@@ -170,33 +171,60 @@ def process(source, script, output, model, language, report, selector=()):
     if not before or not lines:
         report["status"] = "missing_script" if before else assessment["status"]
         return
-    if len(lines) == len(before) and all(span["boundaries"]["within_tolerance"] for span in before):
+    natural = brief is not None
+    if natural and brief and (brief["source_sha256"] != checksum or brief["script_sha256"] != report["script_sha256"]):
+        raise ValueError("Stale editing brief")
+    if (not natural or not brief.get("sound_cues")) and len(lines) == len(before) and all(
+            span["boundaries"]["within_tolerance"] for span in before):
         check_lines(lines, before, [w for span in before for w in span["words"]])
         report["status"] = "already_aligned" if assessment["status"] == "consistent" else "needs_review"
         return
-    checked_words(lines, assessment)
-    if assessment["asr_disagreement"] and not assessment["unconfirmed_edge"]:
-        raise ValueError("Source words disputed by full mix")
+    if natural:
+        reliable = natural_montage.prepare(lines, assessment)
+    else:
+        checked_words(lines, assessment)
+        if assessment["asr_disagreement"] and not assessment["unconfirmed_edge"]:
+            raise ValueError("Source words disputed by full mix")
     pcm, rate = decode(source)
-    points = timeline(lines, before, round(pcm.shape[1] * 1000 / rate))
+    duration = round(pcm.shape[1] * 1000 / rate)
+    if natural:
+        report.update(natural_montage.plan(source, lines, before, duration, brief, previous))
+        points, visual = report["timeline_ms"], report["picture_ms"]
+    else:
+        points = visual = timeline(lines, before, duration)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         video, cut = Path(folder) / "video.mp4", Path(folder) / "cut.mp4"
         audio = stretch(pcm, rate, points)
-        picture(source, video, points)
+        picture(source, video, visual)
         mux(video, cut, audio, rate)
-        count = verify_picture(source, cut, points)
+        count = verify_picture(source, cut, visual)
         post = review(cut, model, language, lines, before)
         report["cut_review"] = post
         after = post["segments"]
-        isolated = checked_words(lines, post)
-        if not all(span["boundaries"]["within_tolerance"] for span in after):
-            raise ValueError("Speech outside tolerance after edit")
+        pending = None
+        if natural:
+            cues, scores = natural_montage.verify(source, cut, report, before, after)
+            report.update(sound_cues=cues, speech_correlation=scores)
+            isolated = [word for span in after for word in span["words"]]
+            try:
+                checked_words(lines, post)
+            except ValueError as error:
+                pending = str(error)
+            if not reliable:
+                pending = "Source recognition needs review"
+            elif not all(s["boundaries"]["within_tolerance"] for s in after):
+                pending = "Preserving performance requires different script windows"
+        else:
+            isolated = checked_words(lines, post)
+            if not all(span["boundaries"]["within_tolerance"] for span in after):
+                raise ValueError("Speech outside tolerance after edit")
         if digest(source) != checksum or report["script_sha256"] != digest(script):
             raise ValueError("Source or script changed during processing")
         media_hash = digest(cut)
         errors = [span[key] - line[key] for line, span in zip(lines, after) for key in ("start_ms", "end_ms")]
         transcript = {"media_sha256": media_hash, "words": isolated, "gaps_rechecked": True}
-        decision = assess(cut, points, post, model, language, stretch, lines, transcript)
+        decision = ({"status": "review", "reason": pending} if pending else
+                    assess(cut, points, post, model, language, stretch, lines, transcript))
         if digest(cut) != media_hash or digest(source) != checksum or digest(script) != report["script_sha256"]:
             raise ValueError("Media or script changed during acceptance")
         os.link(cut, output)
@@ -212,13 +240,15 @@ def main():
         parser.add_argument(name, type=Path)
     parser.add_argument("--model-dir", type=Path, required=True)
     parser.add_argument("--language")
+    parser.add_argument("--montage", type=Path, help="Single shot brief with source-clock cues")
     args = parser.parse_args()
     if args.output.exists() or args.output.suffix != ".mp4":
         parser.error("Choose an unused MP4 path")
     model = WhisperModel(str(args.model_dir.resolve(strict=True)), device="cpu", compute_type="int8",
                          cpu_threads=4, local_files_only=True)
     report = {"source_sha256": digest(args.source)}
-    process(args.source, args.script, args.output, model, args.language, report)
+    brief = json.loads(args.montage.read_text()) if args.montage else None
+    process(args.source, args.script, args.output, model, args.language, report, brief=brief)
     print(json.dumps(report, ensure_ascii=False))
 
 

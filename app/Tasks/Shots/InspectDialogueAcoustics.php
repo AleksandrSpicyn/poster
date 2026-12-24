@@ -151,8 +151,18 @@ final class InspectDialogueAcoustics
 
         $activeBins = 1;
 
-        for ($i = $anchor - 1; $i >= $first && $levels[$i] >= $threshold; $i--) {
-            $activeBins++;
+        // A short final consonant can follow a gap shorter than the required silence.
+        $next = $anchor;
+        $consecutive = 1;
+
+        for ($i = $anchor - 1; $i >= $first && $activeBins < 3; $i--) {
+            if ($levels[$i] >= $threshold) {
+                $consecutive = $next === $i + 1 ? $consecutive + 1 : 1;
+                $activeBins = max($activeBins, $consecutive);
+                $next = $i;
+            } elseif (($next - $i) * self::BIN_MS >= self::QUIET_MS) {
+                break;
+            }
         }
 
         for ($i = $anchor + 1; $i < $last; $i++) {
