@@ -16,12 +16,56 @@ def resolve_script(folder, folders, binding, checksum):
     if binding["media_sha256"] != checksum:
         raise ValueError("Stale media binding")
     script = local(folder, binding["script"])
-    if script.suffix != ".json" or any(root != folder and root.is_relative_to(folder)
+    mode = binding.get("dialogue_mode", "script")
+    if mode not in ("script", "nonverbal"):
+        raise ValueError("Unknown script dialogue mode")
+    extensions = (".json", ".md") if mode == "nonverbal" else (".json",)
+    if script.suffix not in extensions or any(root != folder and root.is_relative_to(folder)
                                       and script.is_relative_to(root) for root in folders):
         raise ValueError("Script outside production scope")
     if digest(script) != binding["script_sha256"]:
         raise ValueError("Stale script binding")
     return script
+
+
+def series_dialogue_policy(folder, folders, profile):
+    policy = profile.get("dialogue_policy")
+    if policy is None:
+        return None
+    if not isinstance(policy, dict) or policy.get("mode") != "nonverbal":
+        raise ValueError("Invalid series dialogue policy")
+    script = local(folder, policy["source"])
+    if (script.suffix != ".md" or any(root != folder and root.is_relative_to(folder)
+                                     and script.is_relative_to(root) for root in folders)
+            or digest(script) != policy["sha256"] or not isinstance(policy.get("instruction"), str)
+            or not policy["instruction"].strip() or policy["instruction"] not in script.read_text()):
+        raise ValueError("Stale or foreign series direction")
+    return policy
+
+
+def spoken_language(default, profile, binding):
+    language = (binding or {}).get("language", profile.get("language", default))
+    if not isinstance(language, str) or not language or language != language.lower():
+        raise ValueError("Expected a lowercase recognition language code")
+    return language
+
+
+def load_recognizer(directory):
+    return WhisperModel(str(directory.resolve(strict=True)), device="cpu", compute_type="int8",
+                        cpu_threads=4, local_files_only=True)
+
+
+def recognizers(default_dir, overrides, languages):
+    models, result = {}, {}
+    for language in sorted(languages):
+        path = overrides.get(language, default_dir)
+        if path not in models:
+            models[path] = load_recognizer(path)
+        model = models[path]
+        if language not in model.supported_languages:
+            raise ValueError(f"Local speech model does not support {language}")
+        result[language] = model
+    return result
 
 
 def run(root, profiles, bindings, output, model, language, briefs=None, previous=None):
@@ -32,16 +76,21 @@ def run(root, profiles, bindings, output, model, language, briefs=None, previous
         raise ValueError("Manifest references unknown media")
     if output.resolve().is_relative_to(root):
         raise ValueError("Keep results outside the source archive")
+    policies = {profile["series"]: series_dialogue_policy(folder, folders, profile) for folder, profile, _ in groups}
     output.mkdir()
     with (output / "results.jsonl").open("x") as stream:
         for folder, profile, files in groups:
             for path in files:
                 source = local(folder, path)
                 key = str(source.relative_to(root))
-                report = {"file": key, "series": profile["series"], "language": language}
+                selected = spoken_language(language, profile, bindings.get(key))
+                recognizer = model[selected] if isinstance(model, dict) else model
+                report = {"file": key, "series": profile["series"], "language": selected}
                 try:
                     report["source_sha256"] = digest(source)
                     binding = bindings.get(key)
+                    if binding is None and policies[profile["series"]]:
+                        report["series_dialogue_policy"] = policies[profile["series"]]
                     script = None
                     selector = []
                     if binding is not None:
@@ -52,7 +101,7 @@ def run(root, profiles, bindings, output, model, language, briefs=None, previous
                     target.parent.mkdir(parents=True, exist_ok=True)
                     brief = None if briefs is None else briefs.get(key, {})
                     prior = (previous or {}).get(key)
-                    process(source, script, target, model, language, report, selector, brief, prior)
+                    process(source, script, target, recognizer, selected, report, selector, brief, prior)
                 except (ValueError, KeyError, IndexError, TypeError, OSError, av.error.FFmpegError,
                         subprocess.CalledProcessError) as error:
                     report.update(status="blocked", reason=str(error))
@@ -87,9 +136,13 @@ def main():
                 if digest(local(args.previous.resolve(), key)) != row["media_sha256"]:
                     raise ValueError("Changed cue reference")
                 previous[key] = row
-    model = WhisperModel(str(args.model_dir.resolve(strict=True)), device="cpu", compute_type="int8",
-                         cpu_threads=4, local_files_only=True)
-    run(args.root.resolve(strict=True), json.loads(args.cast.read_text()), json.loads(args.bindings.read_text()),
+    profiles = json.loads(args.cast.read_text())
+    bindings = json.loads(args.bindings.read_text())
+    root = args.root.resolve(strict=True)
+    languages = {spoken_language(args.language, profile, bindings.get(str((folder/path).relative_to(root))))
+                 for folder, profile, files in batches(root, profiles, []) for path in files}
+    model = recognizers(args.model_dir, checks.language_models if args.editorial else {}, languages)
+    run(root, profiles, bindings,
         args.output, model, args.language, briefs, previous)
     if args.editorial:
         print(json.dumps(finish(checks)))

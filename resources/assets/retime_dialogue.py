@@ -150,6 +150,21 @@ def checked_words(lines, assessment):
     return words
 
 
+def script_lines(path, binding, selector):
+    if binding.get("dialogue_mode") == "nonverbal" and path.suffix == ".md":
+        direction = binding.get("instruction")
+        if selector or not isinstance(direction, str) or not direction.strip() or direction not in path.read_text():
+            raise ValueError("Nonverbal direction is missing from the bound script")
+        return []
+    plan = json.loads(path.read_text())
+    for key in selector:
+        plan = plan[key]
+    lines = plan["dialogue"]
+    if not isinstance(lines, list) or (binding.get("dialogue_mode") == "nonverbal" and lines):
+        raise ValueError("Dialogue contradicts the bound script")
+    return lines
+
+
 def process(source, script, output, model, language, report, selector=(), brief=None, previous=None):
     checksum = report["source_sha256"]
     lines = None
@@ -157,15 +172,16 @@ def process(source, script, output, model, language, report, selector=(), brief=
         report["script_sha256"] = digest(script)
         if "binding" in report and report["script_sha256"] != report["binding"]["script_sha256"]:
             raise ValueError("Script changed during analysis")
-        plan = json.loads(script.read_text())
-        for key in selector:
-            plan = plan[key]
-        lines = plan["dialogue"]
+        lines = script_lines(script, report.get("binding", {}), selector)
     assessment = review(source, model, language, lines)
     if digest(source) != checksum:
         raise ValueError("Source changed during analysis")
     report["source_review"] = assessment
     before = assessment["segments"]
+    if (lines == [] and report.get("binding", {}).get("dialogue_mode") == "nonverbal"
+            or lines is None and report.get("series_dialogue_policy", {}).get("mode") == "nonverbal"):
+        report["status"] = "check_unplanned_voice" if before or assessment.get("unmatched_regions_ms") else "nonverbal"
+        return
     if not before and lines:
         raise ValueError("No isolated speech for expected lines")
     if not before or not lines:

@@ -12,7 +12,8 @@ from inspect_performance import digest, local, soundtrack
 from measure_art import records
 from natural_montage import check_cue
 from repair_dialogue import token
-from retime_archive import resolve_script
+from retime_archive import resolve_script, series_dialogue_policy
+from retime_dialogue import script_lines
 
 
 def benchmark(episodes, samples):
@@ -102,6 +103,50 @@ def diagnosis(lines, timing):
     return issues or [{"reason": timing["reason"], "action": "inspect_source"}]
 
 
+REVIEW_AREAS = ("action", "emotion", "anatomy", "continuity", "composition", "sound", "editing")
+
+
+def read_observations(path):
+    entries = {}
+    for row in records(path) if path else ():
+        key = (row["file"], row["variant"])
+        if key in entries or row["variant"] not in ("original", "cut"):
+            raise ValueError("Ambiguous observation source")
+        notes = row["observations"]
+        if not notes or not isinstance(notes, dict) or set(notes) - set(REVIEW_AREAS):
+            raise ValueError("Invalid observation areas")
+        entries[key] = row
+    return entries
+
+
+def combine_observations(brief, row, new):
+    if not new:
+        return brief
+    if new["series"] != row["series"] or new["media_sha256"] != row["media_sha256"]:
+        raise ValueError("Observation belongs to a different recording or series")
+    checksum = row["media_sha256"]
+    previous = brief.get("observations", {})
+    combined = dict(previous.get(checksum, {}))
+    for area, proofs in new["observations"].items():
+        items = proofs if isinstance(proofs, list) else [proofs]
+        if not items:
+            raise ValueError("Empty observations")
+        for proof in items:
+            if (not isinstance(proof, dict) or proof.get("verdict") not in ("pass", "fail", "review")
+                    or type(proof.get("ms")) is not int or not 0 <= proof["ms"] < row["metrics"]["video_duration_ms"]
+                    or not isinstance(proof.get("note"), str) or not proof["note"].strip()):
+                raise ValueError("Invalid observation or timestamp")
+            if "required" in proof and type(proof["required"]) is not bool:
+                raise ValueError("Expected a boolean for required action")
+            if proof.get("required") and (area != "action" or proof["verdict"] != "pass"
+                                          or type(proof.get("end_ms")) is not int
+                                          or not proof["ms"] < proof["end_ms"] <= row["metrics"]["video_duration_ms"]):
+                raise ValueError("Invalid required action interval")
+        earlier = combined.get(area, [])
+        combined[area] = (earlier if isinstance(earlier, list) else [earlier]) + items
+    return dict(brief, observations=dict(previous, **{checksum: combined}))
+
+
 def evaluate(row, timing, lines, profile, ranges):
     cut = row["variant"] == "cut"
     continuity = row["continuity"]
@@ -117,7 +162,11 @@ def evaluate(row, timing, lines, profile, ranges):
         if cue["status"] != "aligned":
             flag("sound", "event_sound_" + cue["status"], cue,
                  "repair" if cue["status"] == "offset" else "review")
-    if not lines:
+    nonverbal = timing.get("binding", {}).get("dialogue_mode") == "nonverbal"
+    has_plan = bool(lines) or nonverbal
+    if (nonverbal or timing.get("series_dialogue_policy")) and speech:
+        flag("sound", "check_unplanned_voice", [[s["start_ms"], s["end_ms"]] for s in speech])
+    if not has_plan:
         flag("direction", "missing_shot_plan", row["file"])
     if timing["status"] == "blocked":
         flag("speech", "blocked_edit", diagnosis(lines, timing), "repair")
@@ -135,7 +184,7 @@ def evaluate(row, timing, lines, profile, ranges):
             if beat["start_ms"] < trim:
                 flag("staging", "required_action_trimmed", beat, "repair")
     elif lines and timing["status"] != "already_aligned":
-        flag("speech", "use_retimed_copy" if timing["status"] == "preview" else timing["status"],
+        flag("speech", "compare_preview" if timing["status"] == "preview" else timing["status"],
              [s["boundaries"] for s in speech])
     if lines and not metrics["has_audio"]:
         flag("sound", "missing_mix", None, "repair")
@@ -189,19 +238,24 @@ def evaluate(row, timing, lines, profile, ranges):
     # Semantic evidence is attached to the exact rendered variant, never inherited across an edit.
     observations = profile.get("observations", {}).get(row["media_sha256"], {})
     missing = []
-    for area in ("action", "emotion", "anatomy", "continuity", "composition", "sound", "editing"):
-        proof = observations.get(area)
-        if (not proof or not proof.get("note", "").strip()
-                or not 0 <= proof["ms"] < metrics["video_duration_ms"]):
+    for area in REVIEW_AREAS:
+        value = observations.get(area, [])
+        proofs = value if isinstance(value, list) else [value]
+        valid = [proof for proof in proofs if isinstance(proof, dict) and isinstance(proof.get("note"), str)
+                 and proof["note"].strip() and type(proof.get("ms")) is int
+                 and 0 <= proof["ms"] < metrics["video_duration_ms"]]
+        if not valid:
             missing.append(area)
-        elif proof.get("verdict") != "pass":
-            flag(area, "observed_issue", proof, "repair" if proof.get("verdict") == "fail" else "review")
-    if missing and lines:
+        for proof in valid:
+            if proof.get("verdict") != "pass":
+                flag(area, "observed_issue", proof, "repair" if proof.get("verdict") == "fail" else "review")
+    if missing and has_plan:
         flag("direction", "unverified_intent", missing)
     verdict = "repair" if any(i["severity"] == "repair" for i in issues) else "review" if issues else "recommend"
-    if not lines and verdict == "review":
+    if not has_plan and verdict == "review":
         verdict = "missing_context"
     return {"file": row["file"], "variant": row["variant"], "media_sha256": row["media_sha256"],
+            "duration_ms": metrics["video_duration_ms"],
             "verdict": verdict, "issues": issues, "observations": observations, "benchmark": differences,
             "sound_cues": row.get("sound_cues", []), "speech": continuity["speech"],
             "cast": [c for c in row["cast"] if c["candidate_frames"]], "cuts_ms": metrics["changes_ms"]}
@@ -212,6 +266,7 @@ def main():
     parser.add_argument("--brief", type=Path)
     for key in ("root", "cast", "timing", "measurements", "episodes", "references"):
         parser.add_argument(key, type=Path)
+    parser.add_argument("--observations", type=Path)
     args = parser.parse_args()
     for result in review_archive(args):
         print(json.dumps(result, ensure_ascii=False))
@@ -232,12 +287,17 @@ def review_archive(args):
         (key, "cut") for key, t in timing.items() if t["status"] == "preview"}
     with args.episodes.open(encoding="utf-8-sig") as csvfile:
         ranges = benchmark(csv.DictReader(csvfile, delimiter=";"), records(args.references))
+    for name, profile in profiles.items():
+        series_dialogue_policy(folders[name], folders.values(), profile)
+    observations = read_observations(getattr(args, "observations", None))
     results = []
     for row in records(args.measurements):
         key = row["file"]
         expected.remove((key, row["variant"]))
         t = timing[key]
         folder = folders[t["series"]]
+        if t.get("series_dialogue_policy") != (profiles[t["series"]].get("dialogue_policy") if "binding" not in t else None):
+            raise ValueError("Series dialogue policy changed after speech analysis")
         source = local(root, key)
         scope = (folder / profiles[t["series"]].get("video_folder", ".")).resolve(strict=True)
         if (not scope.is_relative_to(folder) or not source.is_relative_to(scope) or row["series"] != t["series"]
@@ -251,10 +311,7 @@ def review_archive(args):
         if "binding" in t:
             binding = t["binding"]
             script = resolve_script(folder, folders.values(), binding, t["source_sha256"])
-            plan = json.loads(script.read_text())
-            for part in binding.get("selector", []):
-                plan = plan[part]
-            lines = plan["dialogue"]
+            lines = script_lines(script, binding, binding.get("selector", []))
         brief = briefs.get(key, {})
         if brief and (brief["source_sha256"] != t["source_sha256"] or brief["script_sha256"] != t["script_sha256"]):
             raise ValueError("Stale direction")
@@ -267,8 +324,9 @@ def review_archive(args):
             row["sound_cues"] = [check_cue(samples, cue) for cue in cues]
             if digest(path) != row["media_sha256"]:
                 raise ValueError("Media changed while reading cues")
+        brief = combine_observations(brief, row, observations.pop((key, row["variant"]), None))
         results.append(evaluate(row, t, lines, brief, ranges))
-    if expected or briefs.keys() - timing.keys():
+    if expected or observations or briefs.keys() - timing.keys():
         raise ValueError("Missing measurements")
     return results
 

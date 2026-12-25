@@ -9,17 +9,20 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-from faster_whisper import WhisperModel
-
+from archive_benchmark import benchmark
 from accept_dialogue import assess, inspect_words, verify_inspection
+from editorial_evidence import build as build_sheets
+from export_archive_section import export_section
 from inspect_ctc import AcousticReader, compare_lines, confirmed_words
 from inspect_performance import digest, local
 from natural_montage import prepare, validate_cues
 from measure_art import archive, records
 from repair_dialogue import token
-from retime_dialogue import checked_words, stretch
+from retime_archive import recognizers
+from retime_dialogue import checked_words, script_lines, stretch
 from review_art import review_archive
 from review_dialogue import review
+from select_archive_edit import decide, sections
 from speech_excerpts import clips, differences, windows, write_index
 
 
@@ -130,13 +133,17 @@ def recognition_report(entries, folder):
                         if measured["full"] is None:
                             status = "partial_recording"
                         elif measured["full"]:
-                            whisper = entry["unplanned_whisper"]
+                            whisper = entry.get("unplanned_whisper", [])
                             corroborated = (list(map(token, whisper)) == list(map(token, measured["full"]))
                                             and all(w["confidence"] >= .8 for w in measured["full"])
                                             and all(w["probability"] >= .75 for w in whisper))
                             status = "unplanned_words_agree" if corroborated else "unconfirmed_unplanned_words"
                         else:
                             status = "no_words"
+                    if entry.get("dialogue_mode") == "nonverbal":
+                        status = {"unplanned_words_agree": "unexpected_words_agree",
+                                  "unconfirmed_unplanned_words": "check_nonverbal_mix",
+                                  "no_words": "no_words_as_planned"}.get(status, status)
                     lines = [dict(status=status, independent=measured.get("full") or [],
                                   whisper=entry.get("unplanned_whisper", []))]
                 for line in lines:
@@ -178,15 +185,24 @@ def export(args, reviews, folder):
         raise ValueError("Duplicate review")
     casts = {p["series"]: (args.root / p.get("root", ".")).resolve(strict=True) for p in json.loads(args.cast.read_text())}
     entries = []
+    sections_dir = folder/"sections" if args.export_sections else None
+    if sections_dir:
+        sections_dir.mkdir()
     excerpts = folder / "excerpts" if args.excerpts else None
     if excerpts:
         excerpts.mkdir()
-    model = WhisperModel(str(args.model_dir), device="cpu", compute_type="int8", cpu_threads=4,
-                         local_files_only=True) if args.model_dir else None
+    rows = list(records(args.timing/"results.jsonl"))
+    languages = {r["language"] for r in rows if r["status"] == "preview"}
+    models = recognizers(args.model_dir, args.language_models, languages) if args.model_dir else {}
     reader = AcousticReader(args.speech_model) if args.speech_model else None
-    for row in records(args.timing / "results.jsonl"):
+    for row in rows:
         key = row["file"]
-        item = summary(row, by_key.pop((key, "original")), by_key.pop((key, "cut"), None))
+        source_review = by_key.pop((key, "original"))
+        cut_review = by_key.pop((key, "cut"), None)
+        item = summary(row, source_review, cut_review)
+        if row.get("series_dialogue_policy"):
+            item["dialogue_mode"] = row["series_dialogue_policy"]["mode"]
+            item["direction_scope"] = "series"
         if reader:
             original = reader.inspect(local(args.root.resolve(), key), row["source_sha256"],
                                       row["source_review"]["segments"], row["language"])
@@ -198,22 +214,24 @@ def export(args, reviews, folder):
             script = local(casts[row["series"]], binding["script"])
             if digest(script) != row["script_sha256"]:
                 raise ValueError("Changed script")
-            plan = json.loads(script.read_text())
-            for part in binding.get("selector", []):
-                plan = plan[part]
+            lines = script_lines(script, binding, binding.get("selector", []))
+            if binding.get("dialogue_mode") == "nonverbal":
+                item["dialogue_mode"] = "nonverbal"
+                item["unplanned_whisper"] = row["source_review"].get("full_mix_words", [])
             if reader:
-                record_disagreements(item, "source", local(args.root.resolve(), key), plan["dialogue"],
+                record_disagreements(item, "source", local(args.root.resolve(), key), lines,
                                      row["source_review"], original, excerpts)
-                item["source_lines"] = compare_lines(plan["dialogue"], row["source_review"], original)
+                item["source_lines"] = compare_lines(lines, row["source_review"], original)
         if row["status"] == "preview":
             path = local(args.timing.resolve(), key)
-            item["proposal"] = proposal(row, plan["dialogue"])
+            item["proposal"] = proposal(row, lines)
             if reader:
                 cut = reader.inspect(path, row["media_sha256"], row["after"], row["language"])
                 item["independent_cut"] = cut
-                record_disagreements(item, "cut", path, plan["dialogue"], row["cut_review"], cut, excerpts)
-                item["cut_lines"] = compare_lines(plan["dialogue"], row["cut_review"], cut)
-            if model:
+                record_disagreements(item, "cut", path, lines, row["cut_review"], cut, excerpts)
+                item["cut_lines"] = compare_lines(lines, row["cut_review"], cut)
+            if row["language"] in models:
+                model = models[row["language"]]
                 inspection = inspect_proposal(local(args.timing.resolve(), key), row, item["proposal"], model)
                 if reader and inspection.get("reason") == "Speech and recognition clocks diverge":
                     try:
@@ -225,6 +243,25 @@ def export(args, reviews, folder):
                 item["proposal"]["inspection"] = inspection
                 item["alternate_timing"] = inspection["status"]
                 item["alternate_reason"] = inspection["reason"]
+        item["selection"] = decide(item, source_review, cut_review)
+        for variant, review in [("original", source_review), ("cut", cut_review)]:
+            if review and review.get("duration_ms"):
+                beats = [beat["cut_ms"] if variant == "cut" else [beat["start_ms"], beat["end_ms"]]
+                         for beat in row.get("preserved_beats", [])]
+                parts = sections(review, review["duration_ms"], beats)
+                if parts and sections_dir and row["status"] != "blocked":
+                    root = args.timing if variant == "cut" else args.root
+                    for part in parts:
+                        if not part["crosses"] and part["contains"]:
+                            path = local(root.resolve(), key)
+                            try:
+                                part["export"] = export_section(path, review["media_sha256"], part, sections_dir)
+                            except (ValueError, subprocess.SubprocessError) as error:
+                                if digest(path) != review["media_sha256"]:
+                                    raise ValueError("Section source changed") from error
+                                part["export_error"] = str(error)
+                if parts:
+                    item.setdefault("fragments", {})[variant] = parts
         entries.append(item)
     if by_key:
         raise ValueError("Unexpected review")
@@ -233,6 +270,7 @@ def export(args, reviews, folder):
             entry["resolved"] = sorted(set(entry["original_flags"]) - set(entry["cut_flags"]))
             entry["new_flags"] = sorted(set(entry["cut_flags"]) - set(entry["original_flags"]))
     overview = {"sources": len(entries), "outcomes": Counter(r["status"] for r in entries),
+                "next_actions": Counter(r["selection"]["next"] for r in entries),
                 "cut_decisions": Counter(r["cut"] for r in entries if "cut" in r),
                 "alternate_timing": Counter(r["alternate_timing"] for r in entries if "alternate_timing" in r),
                 "independent_source_status": Counter(r["independent_source"]["status"] for r in entries if "independent_source" in r),
@@ -246,6 +284,15 @@ def export(args, reviews, folder):
         write_index(entries, folder)
         overview["recognition"] = recognition_report(entries, folder)
     (folder / "summary.json").write_text(json.dumps(overview, indent=2))
+    with (folder/"selection.csv").open("x", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream, delimiter=";")
+        writer.writerow(["file", "series", "variant", "media_sha256", "next", "actions", "defects", "fragment_ranges_ms"])
+        for entry in entries:
+            decision = entry["selection"]
+            values = [entry["file"], entry["series"], decision["variant"], decision["media_sha256"], decision["next"],
+                      ",".join(decision["actions"]), ",".join(i["reason"] for i in decision["defects"]),
+                      json.dumps(entry.get("fragments", {}), ensure_ascii=False)]
+            writer.writerow(["'" + v if v.lstrip().startswith(("=", "+", "-", "@")) else v for v in values])
     with (folder / "comparison.jsonl").open("x") as stream:
         for item in entries:
             print(json.dumps(item, ensure_ascii=False), file=stream)
@@ -280,6 +327,12 @@ def finish(args):
             for review in reviews:
                 print(json.dumps(review, ensure_ascii=False), file=stream)
         overview = export(args, reviews, folder)
+        reference = benchmark(args.timing, folder, args.benchmark_size, args.benchmark_baseline)
+        (folder/"benchmark.json").write_text(json.dumps(reference,ensure_ascii=False,indent=2))
+        overview["benchmark"] = reference["coverage"]
+        if args.frame_sheets:
+            overview["frame_sheets"] = build_sheets(args.root, args.timing, folder, args.cast, folder/"picture")
+        (folder/"summary.json").write_text(json.dumps(overview, indent=2))
         folder.rename(target)
     return overview
 
@@ -287,9 +340,20 @@ def finish(args):
 def settings(root, cast, timing, brief, config):
     options = json.loads(config.read_text())
     args = argparse.Namespace(root=root, cast=cast, timing=timing, brief=brief)
-    for key in ("appearance", "landmarks", "episodes", "references", "cache", "measurements", "model_dir", "speech_model"):
+    for key in ("appearance", "landmarks", "episodes", "references", "cache", "measurements", "model_dir", "speech_model", "observations", "benchmark_baseline"):
         value = options.get(key)
         setattr(args, key, (config.parent / value).resolve(strict=True) if value else None)
+    args.language_models = {lang: (config.parent/path).resolve(strict=True)
+                            for lang, path in options.get("language_models", {}).items()}
+    args.benchmark_size = options.get("benchmark_size",16)
+    if type(args.benchmark_size) is not int or not 1 <= args.benchmark_size <= 100:
+        raise ValueError("Invalid benchmark size")
+    args.export_sections = options.get("export_sections",False)
+    if not isinstance(args.export_sections,bool):
+        raise ValueError("export_sections must be a boolean")
+    args.frame_sheets = options.get("frame_sheets", False)
+    if not isinstance(args.frame_sheets, bool):
+        raise ValueError("frame_sheets must be a boolean")
     args.excerpts = options.get("excerpts", False)
     if not isinstance(args.excerpts, bool) or (args.excerpts and not args.speech_model):
         raise ValueError("Excerpt export requires a configured speech_model and a boolean excerpts option")
