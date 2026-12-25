@@ -113,22 +113,26 @@ def verify_inspection(result, checksum, lines):
             raise ValueError("Archive inspector disagrees on dialogue timing")
 
 
+def inspect_words(cut, lines, transcript, words):
+    candidate = dict(transcript, words=words)
+    plan = cut.parent / "plan.json"
+    evidence = cut.parent / "transcript.json"
+    plan.write_text(json.dumps({"dialogue": lines}))
+    evidence.write_text(json.dumps({"transcript": candidate}))
+    run = subprocess.run(["php", "artisan", "quality:archive", "--no-interaction",
+                          f"--plan={plan.resolve()}", f"--transcript={evidence.resolve()}", str(cut.resolve())],
+                         cwd=Path(__file__).resolve().parents[2], env=dict(os.environ, CACHE_STORE="array"),
+                         check=True, capture_output=True, timeout=120)
+    return json.loads(run.stdout)
+
+
 def assess(cut, points, post, model, language, stretch, lines, transcript):
     decision = {"status": "review"}
     try:
         checks = reverse_readings(cut, points, post["segments"], model, language, stretch)
         decision["restored_readings"] = checks
         words = reconcile(post, checks, points)
-        candidate = dict(transcript, words=words)
-        plan = cut.parent / "plan.json"
-        evidence = cut.parent / "transcript.json"
-        plan.write_text(json.dumps({"dialogue": lines}))
-        evidence.write_text(json.dumps({"transcript": candidate}))
-        run = subprocess.run(["php", "artisan", "quality:archive", "--no-interaction",
-                              f"--plan={plan.resolve()}", f"--transcript={evidence.resolve()}", str(cut.resolve())],
-                             cwd=Path(__file__).resolve().parents[2], env=dict(os.environ, CACHE_STORE="array"),
-                             check=True, capture_output=True, timeout=120)
-        result = json.loads(run.stdout)
+        result = inspect_words(cut, lines, transcript, words)
         decision["inspection"] = result["inspection"]
         verify_inspection(result, transcript["media_sha256"], lines)
         transcript["words"] = words
