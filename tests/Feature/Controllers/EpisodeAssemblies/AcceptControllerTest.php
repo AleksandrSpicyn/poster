@@ -77,3 +77,29 @@ test('приёмка реплик сохраняет подтверждение 
 
     expect($assembly->refresh()->continuity_snapshot['audio_reviewed_by'])->toBe($context['user']->id);
 });
+
+test('принимает импортированный финал без повторной обработки', function (): void {
+    Storage::fake('local');
+    Queue::fake();
+    $context = episodeHttpFixture();
+    $assembly = EpisodeAssembly::factory()->for($context['revision'])->ready()->create([
+        'duration_ms' => 1000,
+        'manifest' => ['import_sha256' => hash_file('sha256', base_path('tests/Fixtures/shot.mp4')), 'requires_audio_review' => true],
+    ]);
+    $assembly->addMedia(base_path('tests/Fixtures/shot.mp4'))
+        ->preservingOriginal()
+        ->toMediaCollection(EpisodeAssembly::VIDEO);
+
+    actingAs($context['user'])
+        ->post(route('episodes.assemblies.accept', [...$context['params'], 'assembly' => $assembly]), [
+            'lock_version' => 0, 'confirmed_events' => 'Гости аплодируют.', 'character_state' => 'Героиня кланяется.',
+            'open_threads' => 'Нет.', 'scene_closed' => true, 'audio_reviewed' => true,
+        ])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect();
+
+    expect($assembly->refresh()->status)->toBe(AssemblyStatus::ACCEPTED)
+        ->and($assembly->publications()->exists())->toBeFalse();
+    Queue::assertNotPushed(AdvanceVideoUpscaleJob::class);
+    Http::assertNothingSent();
+});
