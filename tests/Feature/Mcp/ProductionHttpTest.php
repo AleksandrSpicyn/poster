@@ -32,7 +32,7 @@ test('токен чтения сохраняет свои права при вк
     $response = postJson($url, $list, $headers)->assertOk()->assertJsonMissingPath('result.nextCursor');
     $names = $response->collect('result.tools')->pluck('name')->all();
 
-    expect($names)->toContain('poster_get_shot');
+    expect($names)->toContain('poster_get_shot', 'poster_get_unknown_outcomes');
 
     foreach (['poster_update_shot_draft', 'poster_record_review', 'poster_submit_generation'] as $tool) {
         expect($names)->not->toContain($tool);

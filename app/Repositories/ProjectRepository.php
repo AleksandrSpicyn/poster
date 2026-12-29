@@ -5,12 +5,20 @@ declare(strict_types=1);
 namespace App\Repositories;
 
 use App\Data\GetProjectsListData;
+use App\Enums\GenerationOperationStatus;
 use App\Enums\ProductionStatus;
+use App\Enums\PublicationStatus;
+use App\Enums\ScriptGenerationStatus;
 use App\Enums\SortDirection;
+use App\Enums\UpscaleOperationStatus;
 use App\Events\WorkspaceUpdated;
+use App\Models\Episode;
+use App\Models\GenerationOperation;
 use App\Models\Project;
 use App\Models\Prompt;
+use App\Models\PublicationRequest;
 use App\Models\User;
+use App\Models\VideoUpscaleOperation;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -20,6 +28,44 @@ use Illuminate\Support\LazyCollection;
 /** @extends EloquentRepository<Project> */
 readonly class ProjectRepository extends EloquentRepository
 {
+    /** @return array<string, int>|null */
+    public function unknownOutcomes(int $project): ?array
+    {
+        $generations = GenerationOperation::query()->selectRaw('count(*)')
+            ->where('status', GenerationOperationStatus::SUBMISSION_UNKNOWN)
+            ->whereRelation('prompt', 'project_id', $project);
+
+        $counts = Project::query()->whereKey($project)->whereNotNull('owner_id')
+            ->selectSub(PublicationRequest::query()->selectRaw('count(*)')
+                ->where('status', PublicationStatus::SUBMISSION_UNKNOWN)
+                ->whereColumn('created_by', 'projects.owner_id')
+                ->whereHas('channel', fn($channel) => $channel->whereColumn('channels.owner_id', 'projects.owner_id'))
+                ->where(fn($source) => $source->whereRelation('prompt', 'project_id', $project)
+                    ->orWhereRelation('assembly.episodeRevision.episode.series', 'project_id', $project)
+                    ->orWhereRelation('seriesAssembly.series', 'project_id', $project)), 'publications')
+            ->selectSub($generations, 'generations')
+            ->selectSub((clone $generations)->where('error_code', 'loopling_replay_pending'), 'loopling_replay_pending')
+            ->selectSub(VideoUpscaleOperation::query()->selectRaw('count(*)')
+                ->where('status', UpscaleOperationStatus::SUBMISSION_UNKNOWN)
+                ->whereColumn('initiator_id', 'projects.owner_id')
+                ->where(fn($source) => $source->whereRelation('prompt', 'project_id', $project)
+                    ->orWhereRelation('episodeAssembly.episodeRevision.episode.series', 'project_id', $project)
+                    ->orWhereRelation('seriesAssembly.series', 'project_id', $project)), 'upscales')
+            ->selectSub(Episode::query()->selectRaw('count(*)')
+                ->where('script_generation_status', ScriptGenerationStatus::OUTCOME_UNKNOWN)
+                ->whereRelation('series', 'project_id', $project), 'scripts')
+            ->toBase()->first();
+
+        if ($counts === null) {
+            return null;
+        }
+
+        /** @var array<string, int|numeric-string> $values */
+        $values = (array) $counts;
+
+        return array_map('intval', $values);
+    }
+
     public function lockForProduction(int $id): Project
     {
         return Project::query()->addSelect(['generation_accounting_mode' => DB::table('billing_accounts')->select('accounting_mode')->whereColumn('owner_id', 'projects.owner_id')])

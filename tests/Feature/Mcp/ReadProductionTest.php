@@ -2,21 +2,30 @@
 
 declare(strict_types=1);
 
+use App\Actions\Episodes\RequestEpisodePublicationAction;
 use App\Actions\Shots\RequestShotGenerationAction;
+use App\Data\Episodes\PublishEpisodeData;
+use App\Enums\GenerationOperationStatus;
+use App\Enums\PublicationStatus;
+use App\Enums\ScriptGenerationStatus;
+use App\Enums\UpscaleOperationStatus;
 use App\Mcp\Servers\PosterServer;
 use App\Mcp\Tools\GetAsset;
 use App\Mcp\Tools\GetEpisode;
 use App\Mcp\Tools\GetGeneration;
 use App\Mcp\Tools\GetJobStatus;
 use App\Mcp\Tools\GetMetrics;
+use App\Mcp\Tools\GetUnknownOutcomes;
 use App\Mcp\Tools\ListAssets;
 use App\Mcp\Tools\ListSeries;
 use App\Mcp\Tools\ListTakes;
 use App\Mcp\Tools\UpdateShotDraft;
+use App\Models\User;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 
+use function Tests\Support\acceptedEpisodePublication;
 use function Tests\Support\episodeHttpFixture;
 use function Tests\Support\serialReferenceMedia;
 
@@ -79,4 +88,64 @@ test('создаёт отдельную редакцию и отклоняет �
     expect($episode->refresh()->currentRevision()->firstOrFail()->scenes()->firstOrFail()->shots()->firstOrFail()->action)->toBe('Герой закрывает окно.')
         ->and($shot->refresh()->action)->not->toBe('Герой закрывает окно.');
     Http::assertNothingSent();
+});
+
+test('сводка учитывает потерянные подтверждения одного проекта и выделяет повторы Loopling', function (): void {
+    Storage::fake('local');
+    Bus::fake();
+    config(['services.video.provider' => 'seedance']);
+    $ctx = episodeHttpFixture();
+    $project = $ctx['episode']->series()->firstOrFail()->project_id;
+    config(['production.mcp_read_project_id' => $project]);
+    $args = ['project_id' => $project];
+    serialReferenceMedia($ctx['revision']->characterRevisions()->firstOrFail());
+    $take = app(RequestShotGenerationAction::class)->run($ctx['shot'], $ctx['user']);
+    $job = $take->generationOperations()->sole();
+    PosterServer::tool(GetUnknownOutcomes::class, $args)
+        ->assertStructuredContentPaths(['generations' => 0, 'loopling_replay_pending' => 0]);
+    $job->update(['status' => GenerationOperationStatus::SUBMISSION_UNKNOWN, 'error_code' => 'loopling_replay_pending']);
+    $ctx['episode']->forceFill(['script_generation_status' => ScriptGenerationStatus::OUTCOME_UNKNOWN])->save();
+    $other = episodeHttpFixture();
+    $other['episode']->forceFill(['script_generation_status' => ScriptGenerationStatus::OUTCOME_UNKNOWN])->save();
+
+    PosterServer::tool(GetUnknownOutcomes::class, $args)
+        ->assertStructuredContentCount(6)
+        ->assertStructuredContentPaths(['publications' => 0, 'generations' => 1, 'loopling_replay_pending' => 1, 'upscales' => 0, 'scripts' => 1]);
+    $job->update(['error_code' => 'timeout']);
+    PosterServer::tool(GetUnknownOutcomes::class, $args)
+        ->assertStructuredContentPaths(['generations' => 1, 'loopling_replay_pending' => 0]);
+    PosterServer::tool(GetUnknownOutcomes::class, ['project_id' => $other['episode']->series()->firstOrFail()->project_id])
+        ->assertHasErrors(['project_access_denied']);
+    Http::assertNothingSent();
+});
+
+test('сводка публикаций и увеличений разрешения учитывает только владельца проекта', function (): void {
+    Storage::fake('local');
+    Bus::fake();
+    ['assembly' => $assembly, 'channel' => $channel, 'user' => $user] = acceptedEpisodePublication();
+    $request = app(RequestEpisodePublicationAction::class)->run($assembly, new PublishEpisodeData([$channel->id]), $user)->firstOrFail();
+    $request->update(['status' => PublicationStatus::SUBMISSION_UNKNOWN]);
+    $operation = $assembly->upscales()->sole();
+    $operation->update(['status' => UpscaleOperationStatus::SUBMISSION_UNKNOWN]);
+    config(['production.mcp_read_project_id' => $channel->project_id]);
+    $args = ['project_id' => $channel->project_id];
+
+    foreach ([1, 2] as $read) {
+        PosterServer::tool(GetUnknownOutcomes::class, $args)
+            ->assertStructuredContentPaths(['publications' => 1, 'upscales' => 1]);
+    }
+
+    $other = User::factory()->create();
+    $channel->forceFill(['owner_id' => $other->id])->save();
+    $operation->update(['initiator_id' => $other->id]);
+    PosterServer::tool(GetUnknownOutcomes::class, $args)
+        ->assertStructuredContentPaths(['publications' => 0, 'upscales' => 0]);
+    Http::assertNothingSent();
+});
+
+test('пропавший разрешённый проект не возвращает нулевые счётчики', function (): void {
+    config(['production.mcp_read_project_id' => 2147483647]);
+
+    PosterServer::tool(GetUnknownOutcomes::class, ['project_id' => 2147483647])
+        ->assertHasErrors(['project_access_denied']);
 });
