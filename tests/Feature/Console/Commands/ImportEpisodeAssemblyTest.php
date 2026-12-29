@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Enums\AssemblyStatus;
+use App\Mcp\Servers\PosterServer;
+use App\Mcp\Tools\GetEpisode;
 use App\Models\Episode;
 use App\Models\EpisodeAssembly;
 use App\Models\EpisodeRevision;
@@ -39,6 +41,15 @@ test('сохраняет монтаж и продолжение один раз 
     consoleCommand('episodes:import-assembly', $arguments)->assertSuccessful();
 
     $assembly = EpisodeAssembly::query()->sole();
+    config(['production.mcp_read_project_id' => $arguments['project']]);
+    PosterServer::tool(GetEpisode::class, [
+        'project_id' => $arguments['project'], 'series_id' => $arguments['series'], 'episode_id' => $arguments['episode'],
+    ])->assertStructuredContentCount(1, 'assemblies')
+        ->assertStructuredContentPath('assemblies.0.id', $assembly->id)
+        ->assertStructuredContentPath('assemblies.0.status', 'ready')
+        ->assertStructuredContentPath('assemblies.0.import_sha256', $arguments['sha256'])
+        ->assertStructuredContentPath('assemblies.0.duration_ms', 1000);
+
     expect($assembly->status)->toBe(AssemblyStatus::READY)
         ->and($assembly->duration_ms)->toBe(1000)
         ->and($assembly->manifest['requires_audio_review'])->toBeTrue()

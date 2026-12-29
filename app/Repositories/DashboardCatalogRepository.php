@@ -16,6 +16,23 @@ use Illuminate\Database\Eloquent\Collection;
 
 final readonly class DashboardCatalogRepository
 {
+    /** @param list<int> $channelIds */
+    public function projectOwner(int $id, array $channelIds): ?User
+    {
+        $project = Project::query()->with('owner')->find($id);
+
+        if ($project === null || $project->owner === null) {
+            return null;
+        }
+
+        if ($channelIds !== [] && $project->channels()->where('channels.owner_id', $project->owner_id)
+            ->whereIn('channels.id', $channelIds)->count() !== count($channelIds)) {
+            return null;
+        }
+
+        return $project->owner;
+    }
+
     /** @return Collection<int, Project> */
     public function projects(User $owner): Collection
     {

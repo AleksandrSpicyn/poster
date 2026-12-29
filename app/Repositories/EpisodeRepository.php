@@ -175,7 +175,12 @@ readonly class EpisodeRepository extends EloquentRepository
     {
         return Episode::query()->where('series_id', $seriesId)->whereRelation('series', 'project_id', $projectId)
             ->where($id === null ? 'number' : 'id', $id ?? $number)
-            ->with('currentRevision.scenes.shots')->first();
+            ->with([
+                'currentRevision.scenes.shots',
+                'currentRevision.assemblies' => fn($query) => $query
+                    ->select(['id', 'episode_revision_id', 'number', 'status', 'duration_ms', 'manifest'])
+                    ->orderByDesc('number'),
+            ])->first();
     }
 
     public function forSeries(int $seriesId, int $id): Episode

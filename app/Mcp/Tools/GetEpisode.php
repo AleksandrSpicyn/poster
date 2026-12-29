@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Models\Episode;
+use App\Models\EpisodeAssembly;
 use App\Models\Scene;
 use App\Models\Shot;
 use App\Repositories\EpisodeRepository;
@@ -18,7 +19,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('poster_get_episode')]
-#[Description('Читает эпизод по ID или номеру в сериале. Возвращает текущую редакцию, сцены и планы.')]
+#[Description('Читает эпизод по ID или номеру в сериале. Возвращает текущую редакцию, сцены, планы и версии монтажа с SHA-256 импортированных файлов.')]
 #[IsReadOnly]
 final class GetEpisode extends ScopedProjectTool
 {
@@ -47,6 +48,10 @@ final class GetEpisode extends ScopedProjectTool
             'episode_id' => $episode->id, 'number' => $episode->number, 'title' => $episode->title,
             'expected_version' => $episode->lock_version, 'revision_id' => $revision?->id,
             'revision_number' => $revision?->number, 'revision_status' => $revision?->status->value,
+            'assemblies' => $revision?->assemblies->map(static fn(EpisodeAssembly $assembly): array => [
+                'id' => $assembly->id, 'number' => $assembly->number, 'status' => $assembly->status->value,
+                'duration_ms' => $assembly->duration_ms, 'import_sha256' => $assembly->manifest['import_sha256'] ?? null,
+            ])->values()->all() ?? [],
             'scenes' => $revision?->scenes->map(static fn(Scene $scene): array => [
                 'id' => $scene->id, 'position' => $scene->position, 'title' => $scene->title, 'objective' => $scene->objective,
                 'shots' => $scene->shots->map(static fn(Shot $shot): array => [
@@ -69,6 +74,7 @@ final class GetEpisode extends ScopedProjectTool
         return ['episode_id' => $schema->integer()->required(), 'number' => $schema->integer()->required(), 'title' => $schema->string()->required(),
             'expected_version' => $schema->integer()->required(), 'revision_id' => $schema->integer()->nullable(),
             'revision_number' => $schema->integer()->nullable(), 'revision_status' => $schema->string()->nullable(),
+            'assemblies' => $schema->array()->items($schema->object())->required(),
             'scenes' => $schema->array()->items($schema->object())->required()];
     }
 }

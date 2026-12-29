@@ -18,16 +18,11 @@ use Spatie\LaravelData\Data;
 
 final class MetricPeriodData extends Data
 {
+    public const PERIODS = [7, 14, 28, 30, 90, 180, 365];
+
     /** @param list<int> $exclude_channels */
     public function __construct(
-        #[In([
-            7,
-            28,
-            30,
-            90,
-            180,
-            365,
-        ])] public int $days = 7,
+        #[In(self::PERIODS)] public int $days = 7,
         public PublicationCounter $metric = PublicationCounter::VIEWS,
         public ?ChannelType $platform = null,
         #[Min(1)] public ?int $project = null,

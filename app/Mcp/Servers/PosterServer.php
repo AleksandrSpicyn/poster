@@ -7,6 +7,7 @@ namespace App\Mcp\Servers;
 use App\Mcp\Tools\CompileRequest;
 use App\Mcp\Tools\EstimateCost;
 use App\Mcp\Tools\GetAsset;
+use App\Mcp\Tools\GetDashboard;
 use App\Mcp\Tools\GetEpisode;
 use App\Mcp\Tools\GetGeneration;
 use App\Mcp\Tools\GetJobStatus;
@@ -48,6 +49,7 @@ final class PosterServer extends Server
         GetShot::class,
         ListTakes::class,
         GetMetrics::class,
+        GetDashboard::class,
         GetGeneration::class,
         GetJobStatus::class,
         GetUnknownOutcomes::class,
