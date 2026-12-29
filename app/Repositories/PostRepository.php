@@ -6,6 +6,7 @@ namespace App\Repositories;
 
 use App\Classes\Publications\PublicationReference;
 use App\Data\GetPostsListData;
+use App\Data\MetricPeriodData;
 use App\Data\PostData;
 use App\Enums\ChannelType;
 use App\Enums\PublicationStatus;
@@ -14,6 +15,7 @@ use App\Models\Channel;
 use App\Models\Post;
 use App\Models\PublicationRequest;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -48,6 +50,48 @@ readonly class PostRepository extends EloquentRepository
             ->orderBy('id', $direction->value)
             ->paginate($dto->perPage ?? 10, page: $dto->page ?? 1)
             ->withQueryString();
+    }
+
+    /** @return array<int, stdClass> */
+    public function recentPublications(User $owner, MetricPeriodData $filters, string $to, int $limit): array
+    {
+        $counter = $filters->metric->value;
+        $latest = DB::table('publication_metric_origins as origin')
+            ->join('publication_observations as stats', 'stats.publication_key', '=', 'origin.publication_key')
+            ->where('origin.owner_id', $owner->id)->where('stats.owner_id', $owner->id)
+            ->where('origin.project_id', $filters->project)->where('origin.source_type', Post::class)
+            ->whereColumn('origin.source_id', 'posts.id')->whereColumn('stats.channel_id', 'posts.channel_id')
+            ->where('stats.observed_on', '<=', $to)->whereNotNull('stats.metrics->' . $counter)
+            ->orderByDesc('stats.observed_on')->orderByDesc('stats.id')->limit(1);
+
+        $published = 'COALESCE(receipt.published_at, posts.created_at)';
+        $until = CarbonImmutable::parse($to, 'UTC')->addDay()->setTimezone(date_default_timezone_get());
+        $posts = $this->owned($owner)
+            ->where(fn(Builder $query) => $query->whereRelation('prompt', 'project_id', $filters->project)
+                ->orWhereRelation('episodeAssembly.episodeRevision.episode.series', 'project_id', $filters->project)
+                ->orWhereRelation('seriesAssembly.series', 'project_id', $filters->project))
+            ->join('channels', 'channels.id', '=', 'posts.channel_id')
+            ->leftJoin('publication_requests as receipt', 'receipt.id', '=', 'posts.publication_request_id')
+            ->where(fn(Builder $query) => $query->whereNull('posts.publication_request_id')
+                ->orWhere(fn(Builder $receipt) => $receipt->where('receipt.status', PublicationStatus::PUBLISHED->value)
+                    ->where('receipt.created_by', $owner->id)->whereColumn('receipt.channel_id', 'posts.channel_id')))
+            ->when($filters->platform, fn(Builder $query) => $query->where('channels.type', $filters->platform?->value))
+            ->when($filters->channel, fn(Builder $query) => $query->where('posts.channel_id', $filters->channel))
+            ->whereNotIn('posts.channel_id', $filters->exclude_channels)
+            ->whereRaw($published . ' < ?', [$until])
+            ->when($filters->from, fn(Builder $query, string $from) => $query->whereRaw($published . ' >= ?', [CarbonImmutable::parse($from, 'UTC')->setTimezone(date_default_timezone_get())]))
+            ->select(['posts.id as post_id', 'posts.title', 'posts.channel_id', 'channels.type as platform'])
+            ->selectRaw($published . ' as published_at')
+            ->selectSub((clone $latest)->select('stats.metrics->' . $counter), $counter)
+            ->selectSub($latest->select('stats.observed_on'), 'observed_on')
+            ->orderByDesc('published_at')->orderByDesc('posts.id')->limit($limit)->toBase()->get();
+
+        foreach ($posts as $post) {
+            $post->published_at = is_string($post->published_at) ? CarbonImmutable::parse($post->published_at)->toIso8601String() : null;
+            $post->{$counter} = is_numeric($post->{$counter}) ? (int) $post->{$counter} : null;
+        }
+
+        return $posts->all();
     }
 
     /** @return LengthAwarePaginator<int, stdClass> */
