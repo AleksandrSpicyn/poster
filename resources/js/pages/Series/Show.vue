@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import ProjectArchive from '@/components/projects/ProjectArchive.vue';
-import SeriesWorkspace from '@/components/SeriesWorkspace.vue';
-import SeriesProduction from '@/components/SeriesProduction.vue';
-import ProjectArtwork from '@/components/projects/ProjectArtwork.vue';
-import SeriesMaterials from '@/components/SeriesMaterials.vue';
-import AppLayout from '@/layouts/AppLayout.vue';
-import type { ProjectChannel, ProjectSummary } from '@/types/projects';
-import type { PaginatedResource } from '@/types/content';
-import type { CharacterSummary, EpisodeSummary, SeriesSummary } from '@/types/series';
-import { computed } from 'vue';
-import { Head, Link, usePage } from '@inertiajs/vue3';
+import EpisodeTiles from '@/components/series/EpisodeTiles.vue';
+import SeriesAbout from '@/components/series/SeriesAbout.vue';
+import SeriesCharacters from '@/components/series/SeriesCharacters.vue';
+import SeriesLibrary from '@/components/series/SeriesLibrary.vue';
+import SeriesPage from '@/components/series/SeriesPage.vue';
+import SeriesProductionStatus from '@/components/series/SeriesProductionStatus.vue';
 import { useRoute } from '@/composables/useRoute';
+import { jumpTo } from '@/lib/jumpTo';
+import type { PaginatedResource } from '@/types/content';
+import type { ProjectChannel, ProjectSummary } from '@/types/projects';
+import type { CharacterSummary, EpisodeSummary, SeriesSummary } from '@/types/series';
+import { usePage } from '@inertiajs/vue3';
+import { computed, onMounted } from 'vue';
 
 const props = defineProps<{
     project: Pick<ProjectSummary, 'id' | 'name' | 'is_active' | 'cover' | 'archived_at'> & { channels: ProjectChannel[] };
@@ -21,96 +22,53 @@ const props = defineProps<{
 }>();
 const route = useRoute();
 const page = usePage();
-const sections = { overview: 'Обзор', production: 'Производство', materials: 'Материалы' } as const;
-const section = computed(() => {
-    const key = new URL(page.url, page.props.ziggy.url).searchParams.get('section');
-    return key === 'production' || key === 'materials' ? key : 'overview';
+const section = computed(() => new URL(page.url, page.props.ziggy.url).searchParams.get('section'));
+const production = computed(() => section.value === 'production');
+const back = computed(() =>
+    production.value
+        ? { title: props.series.name, href: route('series.show', { project: props.project.id, series: props.series.id }) }
+        : { title: 'Сериалы', href: route('series.index') },
+);
+onMounted(() => {
+    if (section.value === 'materials') jumpTo('materials');
 });
-function sectionUrl(key: keyof typeof sections) {
-    return route('series.show', { project: props.project.id, series: props.series.id, ...(key === 'overview' ? {} : { section: key }) });
-}
-
-const episodePlanComplete = computed(() => {
-    const latest = props.episodes[0];
-    return (
-        props.series.output_mode === 'episodes' &&
-        props.series.episode_limit != null &&
-        latest?.accepted_assembly_id != null &&
-        latest.number >= props.series.episode_limit
-    );
-});
-const displayedRun = computed(() => {
-    const run = props.series.latest_production;
-    return props.series.output_mode === 'episodes' && !episodePlanComplete.value && run?.status === 'completed' ? null : run;
-});
-const currentEpisode = computed(() => {
-    const run = displayedRun.value;
-    if (run?.episode_id) return props.episodes.find((episode) => episode.id === run.episode_id);
-    const latest = props.episodes[0];
-    return latest && (!latest.accepted_assembly_id || episodePlanComplete.value) ? latest : null;
-});
-const episodeNumber = computed(() => displayedRun.value?.episode_number ?? currentEpisode.value?.number ?? (props.episodes[0]?.number ?? 0) + 1);
-const breadcrumbs = computed(() => [
-    { title: 'Сериалы', href: route('series.index') },
-    { title: props.series.name, href: route('series.show', { project: props.project.id, series: props.series.id }) },
-    { title: sections[section.value], href: page.url },
-]);
 </script>
 
 <template>
-    <AppLayout series-header :breadcrumbs="breadcrumbs">
-        <Head :title="series.name + ' · ' + sections[section]" />
-        <div class="workspace-page">
-            <header>
-                <div class="flex items-center gap-3">
-                    <ProjectArtwork :name="series.name" :cover="project.cover" class="size-10 shrink-0 rounded-lg min-[700px]:size-12" />
-                    <h1 class="min-w-0 text-3xl font-bold wrap-anywhere">{{ series.name }}</h1>
-                </div>
-                <nav class="mt-3 flex gap-1 border-b pb-2 min-[700px]:gap-2" aria-label="Разделы сериала">
-                    <Link
-                        v-for="(label, key) in sections"
-                        :key="key"
-                        :href="sectionUrl(key)"
-                        :aria-current="section === key ? 'page' : undefined"
-                        class="inline-flex min-h-11 items-center rounded-lg px-2 text-sm min-[700px]:px-4"
-                        :class="section === key ? 'bg-accent text-accent-foreground font-bold' : 'text-muted-foreground hover:bg-muted'"
-                        >{{ label }}</Link
-                    >
-                </nav>
-            </header>
-            <div v-if="section === 'overview'" id="series-heading-actions" class="flex flex-wrap gap-2">
-                <Link class="bg-primary text-primary-foreground rounded-lg px-4 py-3 text-sm font-bold" :href="route('projects.edit', project.id)"
-                    >Открыть паспорт</Link
-                >
+    <SeriesPage :title="series.name" :back="back">
+        <h1>{{ series.name }}</h1>
+        <SeriesProductionStatus v-if="production" class="production" :project="project" :series="series" :episodes="episodes" />
+        <template v-else>
+            <div class="series-layout">
+                <SeriesAbout :cover="project.cover" :series="series" :episodes="episodeList" />
+                <EpisodeTiles :series-id="series.id" :episodes="episodeList" />
             </div>
-            <SeriesMaterials v-if="section === 'materials'" :series="series" />
-            <SeriesProduction
-                v-else-if="section === 'production'"
-                :key="displayedRun?.id ?? episodeNumber + '-next'"
-                :project-id="project.id"
-                :cover="project.cover"
-                :project-name="project.name"
-                :channels="project.channels"
-                :series-id="series.id"
-                :auto-publish="series.auto_publish"
-                :plan-complete="episodePlanComplete"
-                :pinned-channel-ids="
-                    series.output_mode === 'single_video' ? series.latest_production?.channel_ids : currentEpisode?.delivery_channel_ids
-                "
-                :episode-title="displayedRun?.episode_title || currentEpisode?.title || 'Эпизод ' + episodeNumber"
-                :episode-number="episodeNumber"
-                :enabled="project.is_active && !series.archived_at && (!displayedRun || series.automation_enabled || displayedRun.manual_start)"
-                :run="displayedRun"
-            />
-            <SeriesWorkspace
-                v-else
-                actions-target="#series-heading-actions"
-                :project="project"
-                :series="series"
-                :characters="characters"
-                :episode-list="episodeList"
-            />
-            <ProjectArchive v-if="section === 'overview'" :project-id="project.id" :archived="!!project.archived_at" />
-        </div>
-    </AppLayout>
+            <SeriesCharacters :project-id="project.id" :series="series" :characters="characters" />
+            <SeriesLibrary :assets="series.assets ?? []" :characters="characters.data" />
+        </template>
+    </SeriesPage>
 </template>
+
+<style scoped>
+.production {
+    margin-top: 16px;
+}
+.series-layout {
+    display: grid;
+    grid-template-columns: min(34%, 400px) minmax(0, 1fr);
+    gap: 32px;
+    align-items: start;
+    margin-top: 16px;
+}
+@media (max-width: 1099px) {
+    .series-layout {
+        gap: 24px;
+    }
+}
+@media (max-width: 699px) {
+    .series-layout {
+        grid-template-columns: minmax(0, 1fr);
+        margin-top: 12px;
+    }
+}
+</style>

@@ -8,10 +8,13 @@ import type { MetricsReport } from '@/types/analytics';
 import AppLayout from '@/layouts/AppLayout.vue';
 import type { DashboardPageProps } from '@/types/content';
 import { Head, Link, usePage } from '@inertiajs/vue3';
+import { computed } from 'vue';
 import { useRoute } from '@/composables/useRoute';
 
 const route = useRoute();
 const page = usePage<DashboardPageProps & { analytics: MetricsReport }>();
+const canManageSeries = computed(() => page.props.auth.can_manage_series);
+const createHref = computed(() => route('projects.create', canManageSeries.value ? { format: 'series' } : undefined));
 </script>
 
 <template>
@@ -19,17 +22,20 @@ const page = usePage<DashboardPageProps & { analytics: MetricsReport }>();
         <Head title="Обзор студии" />
         <div v-if="!page.props.analytics.projects.length" class="workspace-page first-workspace">
             <header class="first-header">
-                <Heading title="Первый вход" description="В студии пока нет проектов" />
-                <Button as-child class="h-11"><Link :href="route('projects.create')">Создать первый проект</Link></Button>
+                <Heading title="Первый вход" :description="canManageSeries ? 'В студии пока нет сериалов' : 'В студии пока нет проектов'" />
+                <Button as-child class="h-11"
+                    ><Link :href="createHref">{{ canManageSeries ? 'Создать первый сериал' : 'Создать первый проект' }}</Link></Button
+                >
             </header>
             <section class="grid items-start gap-4 md:grid-cols-[min(34%,400px)_minmax(0,1fr)]" aria-label="Первый выпуск">
                 <img :src="forest" alt="" class="first-cover w-full rounded-xl object-cover" />
                 <div>
                     <h2 class="mb-4 text-xl font-bold">Первый выпуск</h2>
                     <div class="first-steps">
-                        <Link :href="route('channels.create')"><Circle aria-hidden="true" />Подключить канал</Link>
-                        <Link :href="route('projects.create')"><Circle aria-hidden="true" />Создать проект</Link>
-                        <Link :href="route('projects.create', { format: 'series' })"><Circle aria-hidden="true" />Подготовить первый выпуск</Link>
+                        <Link v-if="page.props.auth.can_manage_channels" :href="route('channels.create')"
+                            ><Circle aria-hidden="true" />Подключить канал</Link
+                        >
+                        <Link :href="createHref"><Circle aria-hidden="true" />{{ canManageSeries ? 'Создать сериал' : 'Создать проект' }}</Link>
                     </div>
                 </div>
             </section>

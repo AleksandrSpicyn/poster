@@ -25,7 +25,10 @@ const buildErrors = computed<Record<string, string | undefined>>(() => build.err
                 >
                 <p>{{ part.ready ? 'Принята версия ' + part.version : part.id ? 'Ожидает готовности' : 'Эпизод ещё не создан' }}</p>
             </div>
-            <Link v-if="!part.ready && part.id" :href="route('episodes.show', { series: series.id, episode: part.id }) + '#release'" class="underline"
+            <Link
+                v-if="!part.ready && part.id"
+                :href="route('episodes.show', { series: series.id, episode: part.id }) + '#overview'"
+                class="underline"
                 >Открыть эпизод</Link
             >
         </div>

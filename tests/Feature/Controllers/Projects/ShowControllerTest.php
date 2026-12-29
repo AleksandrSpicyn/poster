@@ -2,19 +2,14 @@
 
 declare(strict_types=1);
 
-use App\Enums\ChannelType;
 use App\Enums\ProjectContentMode;
 use App\Models\Channel;
-use App\Models\Character;
-use App\Models\Episode;
 use App\Models\OpusClip;
 use App\Models\OpusSource;
-use App\Models\Post;
 use App\Models\ProductionRun;
 use App\Models\Project;
-use App\Models\Prompt;
 use App\Models\User;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Inertia\Testing\AssertableInertia as Assert;
 
 use function Pest\Laravel\actingAs;
@@ -23,25 +18,24 @@ use function Tests\Support\serialCharacterContext;
 use function Tests\Support\serialOperator;
 use function Tests\Support\workspaceOwner;
 
-test('проект показывает собственных персонажей и эпизоды без отдельной карточки сериала', function (): void {
+test('старые ссылки проекта открывают свой сериал и сохраняют только известные разделы', function (): void {
     $context = serialCharacterContext();
-    $context['project']->update(['content_mode' => ProjectContentMode::SERIES]);
-    $episode = Episode::factory()->recycle(workspaceOwner())->for($context['series'])->create();
-    Character::factory()->for($context['series'])->create(['archived_at' => now()]);
-    Character::factory()->create(['name' => 'Foreign private character']);
-    Episode::factory()->recycle(workspaceOwner())->create(['title' => 'Foreign private episode']);
-    $run = ProductionRun::factory()->recycle(workspaceOwner())->for($context['project'])->for($context['series'])->create();
+    $project = $context['project'];
+    $project->update(['content_mode' => ProjectContentMode::SERIES]);
+    $target = ['project' => $project, 'series' => $context['series']];
 
-    actingAs(serialOperator())->get(route('projects.show', $context['project']))
-        ->assertOk()->assertDontSee('Foreign private character')->assertDontSee('Foreign private episode')
-        ->assertInertia(fn(Assert $page): Assert => $page
-            ->component('Projects/Show')
-            ->where('project.content_mode', 'series')
-            ->where('series.id', $context['series']->id)
-            ->where('series.latest_production.id', $run->id)
-            ->where('characters.data.0.id', $context['character']->id)
-            ->has('characters.data', 1)
-            ->where('episodes.0.id', $episode->id));
+    actingAs(serialOperator())->get(route('projects.show', $project))->assertRedirectToRoute('series.show', $target);
+
+    foreach (['production', 'materials'] as $section) {
+        get(route('projects.show', ['project' => $project, 'section' => $section, 'page' => 33]))
+            ->assertRedirectToRoute('series.show', $target + ['section' => $section]);
+    }
+
+    get(route('projects.show', ['project' => $project, 'section' => 'unknown']))->assertRedirectToRoute('series.show', $target);
+    get(route('projects.show', ['project' => $project, 'section' => 'management']))->assertRedirectToRoute('projects.edit', $project);
+
+    Gate::define('manageSeries', static fn(User $user): bool => false);
+    get(route('projects.show', $project))->assertRedirectToRoute('prompts', ['project' => $project->id]);
 });
 
 test('читатель проекта не получает приватное рабочее пространство сериала', function (): void {
@@ -53,60 +47,14 @@ test('читатель проекта не получает приватное �
         ->assertNotFound()->assertDontSee($context['character']->name)->assertDontSee('Private production error');
 });
 
-test('страница показывает только историю проекта и безопасные поля каналов', function (): void {
-    $project = Project::factory()->recycle(workspaceOwner())->create();
-    $older = Prompt::factory()->recycle(workspaceOwner())->for($project)->create(['created_at' => now()->subDay()]);
-    $latest = Prompt::factory()->recycle(workspaceOwner())->for($project)->create(['generated' => true]);
-    $foreign = Prompt::factory()->recycle(workspaceOwner())->create(['prompt' => 'Foreign generation']);
-    $channel = Channel::factory()->recycle(workspaceOwner())->for($project)->create([
-        'type' => ChannelType::YOUTUBE,
-        'client_secret' => 'private-channel-secret',
-        'is_active' => true,
-        'credentials' => ['access_token' => 'private-access-token'],
-    ]);
-    Post::factory()->recycle(workspaceOwner())->for($channel)->for($latest)->create();
-    Post::factory()->recycle(workspaceOwner())->for($channel)->for($foreign)->create();
-    $channel->projects()->attach($foreign->project_id);
-
-    actingAs(workspaceOwner())
-        ->get(route('projects.show', ['project' => $project->id, 'perPage' => 1]))
-        ->assertOk()
-        ->assertDontSee('private-channel-secret')
-        ->assertDontSee('private-access-token')
-        ->assertDontSee('Foreign generation')
-        ->assertInertia(fn(Assert $page): Assert => $page
-            ->component('Projects/Show')
-            ->where('project.id', $project->id)
-            ->where('project.prompts_count', 2)
-            ->where('project.ready_prompts_count', 1)
-            ->where('project.channels_count', 1)
-            ->where('project.can_delete', false)
-            ->where('project.channels.0', [
-                'id' => $channel->id, 'name' => $channel->name,
-                'type' => 'youtube', 'type_label' => 'YouTube', 'posts_count' => 1, 'can_receive_production' => true,
-            ])
-            ->where('prompts.meta.total', 2)
-            ->has('prompts.data', 1)
-            ->where('prompts.data.0.id', $latest->id));
-
-    get(route('projects.show', ['project' => $project->id, 'perPage' => 1, 'page' => 2]))
-        ->assertOk()
-        ->assertInertia(fn(Assert $page): Assert => $page
-            ->where('prompts.data.0.id', $older->id)
-            ->where('prompts.meta.current_page', 2));
-});
-
-test('пустой проект разрешает удаление', function (): void {
+test('короткие ролики открывают генерации только своего проекта', function (): void {
     $project = Project::factory()->recycle(workspaceOwner())->create();
 
-    actingAs(workspaceOwner())
-        ->get(route('projects.show', $project))
-        ->assertOk()
-        ->assertInertia(fn(Assert $page): Assert => $page
-            ->where('project.can_delete', true)
-            ->where('project.channels_count', 0)
-            ->has('project.channels', 0)
-            ->has('prompts.data', 0));
+    actingAs(workspaceOwner())->get(route('projects.show', $project))
+        ->assertRedirectToRoute('prompts', ['project' => $project->id]);
+
+    $project->update(['content_mode' => ProjectContentMode::SERIES]);
+    get(route('projects.show', $project))->assertRedirectToRoute('projects.edit', $project);
 });
 
 test('история проекта валидирует пагинацию', function (): void {
@@ -138,14 +86,23 @@ test('неподтверждённый пользователь не видит 
 
 test('оператор видит игровые клипы только в их проекте', function (): void {
     $project = Project::factory()->recycle(workspaceOwner())->create(['clipping_workspace' => Project::OPUS_CLIP_WORKSPACE]);
+    $channel = Channel::factory()->recycle(workspaceOwner())->for($project)->create([
+        'client_secret' => 'private-channel-secret',
+        'credentials' => ['access_token' => 'private-access-token'],
+    ]);
     $source = OpusSource::factory()->for($project)->create(['game' => 'GTA 6']);
     OpusClip::factory()->for($source, 'source')->create(['title' => 'Game clip']);
     OpusClip::factory()->create(['title' => 'Foreign clip']);
 
     actingAs(serialOperator())->get(route('projects.show', $project))
-        ->assertInertia(fn(Assert $page): Assert => $page->has('opusClips.data', 1)
+        ->assertDontSee('private-channel-secret')->assertDontSee('private-access-token')
+        ->assertInertia(fn(Assert $page): Assert => $page->component('Projects/Show')
+            ->where('project.channels.0.id', $channel->id)
+            ->missing('prompts')->missing('series')->has('opusClips.data', 1)
             ->where('opusClips.data.0.title', 'Game clip')->where('opusClips.data.0.game', 'GTA 6'));
 
+    Gate::define('manageChannels', static fn(User $user): bool => false);
+    get(route('projects.show', $project))->assertForbidden();
     actingAs(User::factory()->create())->get(route('projects.show', $project))->assertNotFound();
 });
 
@@ -202,23 +159,4 @@ test('активные клипы включают только записи с 
 
     get(route('projects.show', ['project' => $workspace, 'active' => 0]))
         ->assertInertia(fn(Assert $page): Assert => $page->where('opusClips.meta.total', 2));
-});
-
-test('обновление списка генераций пропускает рабочую область сериала', function (): void {
-    $context = serialCharacterContext();
-    $response = actingAs(workspaceOwner())->get(route('projects.show', $context['project']));
-    DB::enableQueryLog();
-
-    try {
-        $response->assertInertia(fn(Assert $page): Assert => $page
-            ->reloadOnly('prompts', fn(Assert $partial): Assert => $partial
-                ->has('prompts.data')
-                ->missing('series')));
-        $queries = DB::getQueryLog();
-    } finally {
-        DB::disableQueryLog();
-        DB::flushQueryLog();
-    }
-
-    expect(collect($queries)->pluck('query')->implode(' '))->not->toMatch('/from [`"](characters|episodes|generation_operations)[`"]/i');
 });

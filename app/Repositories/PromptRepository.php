@@ -7,6 +7,8 @@ namespace App\Repositories;
 use App\Data\Episodes\AssemblyManifestData;
 use App\Data\Episodes\AssemblyShotData;
 use App\Data\GetPromptsListData;
+use App\Enums\ProjectContentMode;
+use App\Enums\PromptSource;
 use App\Enums\SortDirection;
 use App\Models\Episode;
 use App\Models\EpisodeRevision;
@@ -17,9 +19,11 @@ use App\Models\Prompt;
 use App\Models\PublicationRequest;
 use App\Models\Shot;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\LazyCollection;
 
 /** @extends EloquentRepository<Prompt> */
@@ -43,6 +47,25 @@ readonly class PromptRepository extends EloquentRepository
             ->get(['id', 'shot_id'])->keyBy('id');
     }
 
+    public function archiveCount(User $owner): int
+    {
+        return $this->archive($owner)->count();
+    }
+
+    /** @return Builder<Prompt> */
+    private function archive(User $owner): Builder
+    {
+        return Prompt::query()->whereNull('shot_id')->whereHas('project', static fn(Builder $project) => $project
+            ->where('owner_id', $owner->id)->where('content_mode', ProjectContentMode::SHORT)
+            ->whereNull(['opus_source_id', 'clipping_connection_id', 'clipping_workspace'])->doesntHave('series'));
+    }
+
+    /** @return LengthAwarePaginator<int, Prompt> */
+    public function archivePage(User $owner, int $page): LengthAwarePaginator
+    {
+        return $this->archive($owner)->with('project:id,name', 'media')->latest()->latest('id')->paginate(24, page: $page);
+    }
+
     /** @return LengthAwarePaginator<int, Prompt> */
     public function paginate(User $owner, GetPromptsListData $dto, ?Project $project = null): LengthAwarePaginator
     {
@@ -54,7 +77,21 @@ readonly class PromptRepository extends EloquentRepository
             $query->where('project_id', $dto->project);
         }
 
-        return $query->whereRelation('project', 'owner_id', $owner->id)->whereNull('shot_id')->with('media')
+        if ($project instanceof Project || $dto->source === PromptSource::STANDALONE) {
+            $query->whereNull('shot_id');
+        } elseif (Gate::forUser($owner)->allows('manageSeries')) {
+            $query->where(function (Builder $items) use ($dto): void {
+                if ($dto->source !== PromptSource::SERIES) {
+                    $items->whereNull('shot_id');
+                }
+                $items->orWhereHas('shot.scene.episodeRevision.episode.series', static fn(Builder $series) => $series->whereColumn('series.project_id', 'prompts.project_id'));
+            })->with('shot.scene.episodeRevision.episode.series', 'generationOperations:id,prompt_id,stage,status');
+        } else {
+            abort_if($dto->source === PromptSource::SERIES, 403);
+            $query->whereNull('shot_id');
+        }
+
+        return $query->whereRelation('project', 'owner_id', $owner->id)->with('media')
             ->orderBy('created_at', $direction->value)
             ->orderBy('id', $direction->value)
             ->paginate($dto->perPage ?? 10, page: $dto->page ?? 1)

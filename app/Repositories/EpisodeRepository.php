@@ -7,12 +7,8 @@ namespace App\Repositories;
 use App\Data\Episodes\EpisodeScriptClaimData;
 use App\Data\Episodes\EpisodeWorkspaceData;
 use App\Enums\AssemblyStatus;
-use App\Enums\ChannelType;
 use App\Enums\EpisodeValidity;
-use App\Enums\RevisionStatus;
 use App\Enums\ScriptGenerationStatus;
-use App\Models\Channel;
-use App\Models\CharacterRevision;
 use App\Models\Episode;
 use App\Models\EpisodeAssembly;
 use App\Models\EpisodeRevision;
@@ -35,57 +31,28 @@ readonly class EpisodeRepository extends EloquentRepository
         return Episode::class;
     }
 
-    public function workspace(Episode $episode): EpisodeWorkspaceData
+    public function workspace(Episode $episode, ?EpisodeRevision $revision = null): EpisodeWorkspaceData
     {
-        $episode->loadMissing('series.media', 'series.project.media', 'series.project.coverFrame');
-        $episode->load([
-            'revisions' => static fn(HasMany $query) => $query->select(['id', 'episode_id', 'number', 'title', 'status'])->orderByDesc('number'),
-            'currentRevision.characterRevisions:character_revisions.id',
-            'currentRevision.scenes.shots.prompts' => static function (HasMany $query): void {
-                $query->with('media', 'generationOperations')->orderByDesc('take_number')->limit(10);
-            },
-            'acceptedAssembly.media',
-            'predecessor' => fn($previous) => $previous->where('series_id', $episode->series_id)->with(['acceptedAssembly' => fn($source) => $source
-                ->where('status', AssemblyStatus::ACCEPTED)->whereRelation('episodeRevision', 'episode_id', $episode->predecessor_episode_id)->with('media')]),
-            'currentRevision.sourceAssembly' => fn($source) => $source->where('status', AssemblyStatus::ACCEPTED)->whereHas('episodeRevision.episode', fn($previous) => $previous
-                ->whereKey($episode->predecessor_episode_id)->where('series_id', $episode->series_id))->with('media'),
-        ]);
+        $episode->loadMissing('series:id,project_id', 'series.project:id,owner_id');
         $series = $episode->series ?? throw new LogicException('Missing episode series.');
+        $revision ??= $episode->currentRevision;
+        abort_if($revision !== null && $revision->episode_id !== $episode->id, 404);
+        $episode->setRelation('currentRevision', $revision);
+        $revision?->load([
+            'scenes.shots.prompts' => static fn(HasMany $query) => $query
+                ->where('project_id', $series->project_id)->with('media', 'generationOperations')->orderByDesc('take_number'),
+        ]);
         $assemblies = EpisodeAssembly::query()
             ->whereHas('episodeRevision', fn($query) => $query->where('episode_id', $episode->id))
             ->with('media')
             ->orderByDesc('id')
             ->get();
-        $currentAssembly = $assemblies->first(fn(EpisodeAssembly $assembly): bool => $assembly->episode_revision_id === $episode->current_revision_id
-            && $assembly->status !== AssemblyStatus::FAILED && $assembly->selection() !== []);
-
-        if ($currentAssembly !== null && $episode->currentRevision !== null) {
-            $this->includeMontageTakes($episode->currentRevision, $currentAssembly, $series->project_id);
-        }
-
-        $characters = CharacterRevision::query()
-            ->where('status', RevisionStatus::APPROVED)
-            ->whereHas('character', fn($query) => $query->where('series_id', $series->id)->whereNull('archived_at'))
-            ->with('character', 'media')
-            ->orderByDesc('id')
-            ->limit(100)
-            ->get();
         $project = $series->project ?? throw new LogicException('Missing series project.');
-        $channels = $project->channels()
-            ->where('channels.owner_id', $project->owner_id)->where('is_active', true)->whereNotNull('credentials->access_token')
-            ->whereIn('type', [
-                ChannelType::FACEBOOK,
-                ChannelType::YOUTUBE,
-                ChannelType::INSTAGRAM,
-                ChannelType::TIKTOK,
-            ])
-            ->orderBy('name')->get()
-            ->filter(fn(Channel $channel): bool => $channel->canReceiveManualEpisode())->take(100)->values();
         $publications = PublicationRequest::query()->whereIn('episode_assembly_id', $assemblies->modelKeys())
             ->where('created_by', $project->owner_id)->with('channel', 'post')
             ->orderByDesc('created_at')->orderByDesc('id')->get();
 
-        return new EpisodeWorkspaceData($episode, $characters, $assemblies, $publications, $channels);
+        return new EpisodeWorkspaceData($episode, $assemblies, $publications);
     }
 
     /** @return Paginator<int, Prompt> */
@@ -99,28 +66,6 @@ readonly class EpisodeRepository extends EloquentRepository
             ->whereHas('media', fn($media) => $media->where('collection_name', Prompt::SHOT_VIDEO)->whereIn('disk', ['local', 's3']))
             ->with(['shot.scene.episodeRevision', 'media' => fn($media) => $media->where('collection_name', Prompt::SHOT_VIDEO)->whereIn('disk', ['local', 's3'])])
             ->latest('id')->simplePaginate(20, ['id', 'shot_id', 'take_number'], 'takes_page');
-    }
-
-    private function includeMontageTakes(EpisodeRevision $revision, EpisodeAssembly $assembly, int $projectId): void
-    {
-        $shots = $revision->scenes->flatMap(fn($scene) => $scene->shots)->keyBy('id');
-        $selected = collect($assembly->selection())->pluck('prompt_id', 'shot_id');
-        $missing = $shots->filter(fn(Shot $shot): bool => $selected->has($shot->id) && ! $shot->prompts->contains('id', $selected->get($shot->id)));
-
-        if ($missing->isEmpty()) {
-            return;
-        }
-
-        $prompts = Prompt::query()->where('project_id', $projectId)->whereIn('shot_id', $missing->keys())
-            ->whereIn('id', $selected->only($missing->keys()->all()))->with('media', 'generationOperations')->get();
-
-        foreach ($prompts as $prompt) {
-            $shot = $missing->get($prompt->shot_id);
-
-            if ($shot !== null && $selected->get($shot->id) === $prompt->id) {
-                $shot->prompts->push($prompt);
-            }
-        }
     }
 
     /** @return Collection<int, Episode> */
@@ -164,6 +109,23 @@ readonly class EpisodeRepository extends EloquentRepository
                 'script_generation_status' => $error === null ? ScriptGenerationStatus::COMPLETED : ScriptGenerationStatus::FAILED,
                 'script_generation_error' => $error,
             ]);
+    }
+
+    /** @return array{previous: ?array{id:int,title:string}, next: ?array{id:int,title:string}, position:int, total:int} */
+    public function navigation(Episode $episode): array
+    {
+        $items = Episode::query()->where('series_id', $episode->series_id)->orderBy('number')->get(['id', 'title']);
+        $index = $items->search(fn(Episode $item): bool => $item->is($episode));
+        abort_if($index === false, 404);
+
+        $link = static fn(?Episode $item): ?array => $item === null ? null : ['id' => $item->id, 'title' => $item->title];
+
+        return [
+            'previous' => $link($items->get($index - 1)),
+            'next' => $link($items->get($index + 1)),
+            'position' => $index + 1,
+            'total' => $items->count(),
+        ];
     }
 
     public function forRevision(EpisodeRevision $revision): Episode

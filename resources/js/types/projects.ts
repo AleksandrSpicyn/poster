@@ -1,8 +1,8 @@
 import type { ChannelType, WorkspacePageProps } from '@/types';
 import type { ManagedChannel } from '@/types/channels';
-import type { PaginatedResource, PromptSummary } from '@/types/content';
+import type { PaginatedResource } from '@/types/content';
 import type { ProductionRun } from '@/types/production';
-import type { CharacterSummary, EpisodeSummary, SeriesSummary } from '@/types/series';
+import type { CharacterSummary, SeriesSummary } from '@/types/series';
 
 export interface ProjectSummary {
     settings_version: number;
@@ -33,19 +33,7 @@ export interface ProjectChannel {
     posts_count: number;
 }
 
-export interface ProjectsPageProps extends WorkspacePageProps {
-    projects: PaginatedResource<ProjectSummary>;
-    information: { project: ProjectSummary & { channels: ProjectChannel[] }; owner: string; episodes: number; accepted: number } | null;
-    filters: { search: string; sort: string; active?: boolean; archived?: boolean; clipping?: boolean };
-    sortDirections: Record<string, string>;
-}
-
 export interface ProjectPageProps extends WorkspacePageProps {
-    gamingTrends: {
-        game: string;
-        entries: { title: string; channel: string; views: string; views_per_day?: number | null; url: string }[];
-        checkedAt: string;
-    }[];
     opusClips: PaginatedResource<{
         id: number;
         clip_id: string;
@@ -59,13 +47,7 @@ export interface ProjectPageProps extends WorkspacePageProps {
         observations: { platform: string; media_id: string; date: string; metrics: Record<string, number> }[];
     }> | null;
     project: ProjectSummary & { channels: ProjectChannel[]; blocking_runs_count: number };
-    prompts: PaginatedResource<PromptSummary>;
     filters: { sort: string; active?: boolean };
-    sortDirections: Record<string, string>;
-    series: SeriesSummary | null;
-    characters: PaginatedResource<CharacterSummary> | null;
-    episodeList: PaginatedResource<EpisodeSummary> | null;
-    episodes: EpisodeSummary[];
 }
 
 export interface ProjectSchedule {

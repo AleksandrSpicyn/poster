@@ -393,7 +393,7 @@ async function playBoundary(time: number) {
                 <p v-if="release_started" class="text-muted-foreground">
                     {{ pinned ? 'Для этого выпуска закреплена эта версия.' : 'Для этого выпуска закреплена другая версия.' }}
                 </p>
-                <Link :href="route('projects.show', series.project_id)" class="underline">Вернуться в проект</Link>
+                <Link :href="route('series.show', { project: series.project_id, series: series.id })" class="underline">Вернуться к сериалу</Link>
             </div>
         </div>
     </AppLayout>

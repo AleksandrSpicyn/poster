@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Data;
 
+use App\Enums\PromptSource;
 use App\Enums\SortDirection;
 use Spatie\LaravelData\Attributes\Validation\Enum;
 use Spatie\LaravelData\Attributes\Validation\IntegerType;
@@ -27,5 +28,7 @@ class GetPromptsListData extends Data
         #[IntegerType, Min(1)]
         public int|null|Optional $project = new Optional(),
         public bool $active = false,
+        #[Enum(PromptSource::class)]
+        public PromptSource|null|Optional $source = new Optional(),
     ) {}
 }

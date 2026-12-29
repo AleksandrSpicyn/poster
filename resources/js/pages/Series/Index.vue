@@ -1,96 +1,135 @@
 <script setup lang="ts">
-import { formatCount } from '@/lib/formatCount';
-import EmptyState from '@/components/EmptyState.vue';
-import Heading from '@/components/Heading.vue';
 import ProjectArtwork from '@/components/projects/ProjectArtwork.vue';
+import PageLinks from '@/components/series/PageLinks.vue';
+import SeriesPage from '@/components/series/SeriesPage.vue';
+import StateRibbon from '@/components/series/StateRibbon.vue';
+import StatusBadge from '@/components/series/StatusBadge.vue';
 import { Button } from '@/components/ui/button';
-import AppLayout from '@/layouts/AppLayout.vue';
+import { useRoute } from '@/composables/useRoute';
+import { formatCount } from '@/lib/formatCount';
+import { seriesState } from '@/lib/seriesStates';
 import type { PaginatedResource } from '@/types/content';
 import type { SeriesSummary } from '@/types/series';
-import { Head, Link } from '@inertiajs/vue3';
-import { useRoute } from '@/composables/useRoute';
+import { Link } from '@inertiajs/vue3';
+import { computed } from 'vue';
 
-const props = defineProps<{ series: PaginatedResource<SeriesSummary>; filters: { active: boolean } }>();
+const props = defineProps<{
+    series: PaginatedResource<SeriesSummary>;
+    filters: { active: boolean; state?: 'work' | 'ready' | null };
+    archiveCount: number;
+}>();
 const route = useRoute();
-const breadcrumbs = [{ title: 'Сериалы', href: route('series.index') }];
-function progress(series: SeriesSummary) {
-    if (series.archived_at) return 'В архиве';
-    const count = series.accepted_episodes_count ?? 0;
-    if (count === 0) return 'Черновик';
-    if (series.episode_limit) return count + ' из ' + formatCount(series.episode_limit, 'эпизода', 'эпизодов', 'эпизодов');
-    return formatCount(count, 'эпизод', 'эпизода', 'эпизодов');
-}
+const cards = computed(() => props.series.data.map((item) => ({ item, status: seriesState(item, item.episode_states) })));
+/** Фильтр по готовности работает на сервере, до разбивки на страницы. */
+const tabs = computed(() => {
+    const { active, state } = props.filters;
+    if (state === undefined) {
+        return [
+            { label: 'Все', href: route('series.index'), current: !active },
+            { label: 'Активные', href: route('series.index', { active: 1 }), current: active },
+        ];
+    }
+    return [
+        { label: 'Все', href: route('series.index'), current: !state && !active },
+        { label: 'В работе', href: route('series.index', { state: 'work' }), current: state === 'work' },
+        { label: 'Готовые', href: route('series.index', { state: 'ready' }), current: state === 'ready' },
+    ];
+});
+const filtered = computed(() => props.filters.active || !!props.filters.state);
+const showArchive = computed(() => props.archiveCount > 0 && !filtered.value && props.series.meta.current_page === 1);
 </script>
 
 <template>
-    <AppLayout :breadcrumbs="breadcrumbs">
-        <Head title="Мои сериалы" />
-        <div class="workspace-page series-catalog">
-            <div class="flex flex-col items-start justify-between gap-4 lg:flex-row">
-                <Heading title="Мои сериалы" description="Сериалы студии / Все состояния" />
-                <Button as-child class="h-11 font-bold"><Link :href="route('projects.create', { format: 'series' })">Создать сериал</Link></Button>
-            </div>
-            <nav aria-label="Фильтры сериалов" class="catalog-tabs flex flex-wrap gap-2">
-                <Link :href="route('series.index')" :aria-current="!filters.active ? 'true' : undefined" preserve-scroll>Все</Link>
-                <Link :href="route('series.index', { active: 1 })" :aria-current="filters.active ? 'true' : undefined" preserve-scroll>Активные</Link>
-            </nav>
-            <section aria-labelledby="series-catalog">
-                <h2 id="series-catalog" class="mb-[19px] text-xl font-bold">В производстве</h2>
-                <div v-if="props.series.data.length" class="grid grid-cols-1 gap-4 min-[700px]:grid-cols-2 min-[1100px]:grid-cols-3">
-                    <article v-for="item in props.series.data" :key="item.id" class="bg-card overflow-hidden rounded-xl border">
-                        <Link
-                            :href="route('series.show', { project: item.project_id, series: item.id })"
-                            :aria-label="'Открыть сериал ' + item.name"
-                            class="focus-visible:ring-ring block h-full focus-visible:ring-2 focus-visible:ring-inset"
-                        >
-                            <ProjectArtwork :name="item.project?.name ?? item.name" :cover="item.project?.cover" class="aspect-[1.85] w-full" />
-                            <div class="space-y-2 px-4 pt-3 pb-5">
-                                <h3 class="text-xl font-bold break-words">{{ item.name }}</h3>
-                                <p class="text-muted-foreground text-sm">{{ progress(item) }}</p>
-                            </div>
-                        </Link>
-                    </article>
-                </div>
-                <EmptyState
-                    v-else
-                    title="Пока нет сериалов"
-                    :description="filters.active ? 'Попробуйте открыть все сериалы.' : 'Создайте первый сериал и заполните его паспорт.'"
-                />
-            </section>
-            <footer class="text-muted-foreground flex flex-wrap items-center gap-4 text-sm">
-                <span role="status"
-                    >Показано {{ series.meta.current_page > 1 ? series.meta.from + '–' : '' }}{{ series.meta.to ?? 0 }} из
-                    {{ series.meta.total }}</span
-                >
-                <Link v-if="series.links.prev" :href="series.links.prev" class="underline">Предыдущая страница</Link>
-                <Link v-if="series.links.next" :href="series.links.next" class="underline">Следующая страница</Link>
-            </footer>
+    <SeriesPage title="Сериалы">
+        <div class="heading-row">
+            <h1 class="heading-text">Сериалы</h1>
+            <Button as-child class="h-11"><Link :href="route('projects.create', { format: 'series' })">Создать сериал</Link></Button>
         </div>
-    </AppLayout>
+        <nav class="choices tabs" aria-label="Фильтр сериалов">
+            <Link
+                v-for="tab in tabs"
+                :key="tab.label"
+                class="choice"
+                :href="tab.href"
+                :aria-current="tab.current ? 'true' : undefined"
+                preserve-scroll
+                replace
+                >{{ tab.label }}</Link
+            >
+        </nav>
+        <ul v-if="cards.length || showArchive" class="catalog">
+            <li v-for="{ item, status } in cards" :key="item.id">
+                <Link class="card" :href="route('series.show', { project: item.project_id, series: item.id })">
+                    <ProjectArtwork class="card-cover" :name="item.name" :cover="item.project?.cover" />
+                    <div class="card-text">
+                        <h2 class="card-title">{{ item.name }}</h2>
+                        <StatusBadge v-bind="status" />
+                        <StateRibbon v-if="item.episode_states?.length" :states="item.episode_states" />
+                    </div>
+                </Link>
+            </li>
+            <li v-if="showArchive">
+                <Link class="card" :href="route('series.archive.index')">
+                    <ProjectArtwork class="card-cover" name="Архив" />
+                    <div class="card-text">
+                        <h2 class="card-title">Архив</h2>
+                        <p class="text-muted-foreground text-sm">{{ formatCount(archiveCount, 'генерация', 'генерации', 'генераций') }}</p>
+                    </div>
+                </Link>
+            </li>
+        </ul>
+        <div v-else class="empty-box">
+            <h2>{{ filtered ? 'Здесь пока пусто' : 'Сериалов пока нет' }}</h2>
+            <p>{{ filtered ? 'Под этот фильтр не подходит ни один сериал.' : 'Создайте первый сериал, и он появится здесь.' }}</p>
+            <Link v-if="filtered" class="text-link" :href="route('series.index')">Показать все</Link>
+        </div>
+        <PageLinks label="Страницы сериалов" :page="series" />
+    </SeriesPage>
 </template>
 
 <style scoped>
-.series-catalog {
-    gap: 22px;
+.tabs {
+    margin: 16px 0 24px;
 }
-@media (min-width: 768px) and (max-width: 1099px) {
-    .series-catalog {
-        gap: 21px;
+.catalog {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+}
+.card {
+    display: block;
+    overflow: hidden;
+    height: 100%;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--card);
+}
+.card:hover {
+    border-color: var(--ring);
+}
+.card-cover {
+    width: 100%;
+    aspect-ratio: 1.85;
+}
+.card-text {
+    display: grid;
+    gap: 10px;
+    padding: 14px 16px 20px;
+}
+.card-title {
+    overflow-wrap: anywhere;
+}
+@media (max-width: 1099px) {
+    .catalog {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
-.catalog-tabs a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 40px;
-    padding: 0 12px;
-    border: 1px solid var(--border);
-    background: var(--muted);
-    color: var(--muted-foreground);
-    border-radius: 9px;
-    font-size: 14px;
-}
-.catalog-tabs a[aria-current] {
-    background: color-mix(in srgb, var(--primary) 12%, var(--background));
-    color: var(--ring);
+@media (max-width: 699px) {
+    .tabs {
+        margin: 12px 0 20px;
+    }
+    .catalog {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 </style>

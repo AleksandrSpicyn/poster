@@ -10,19 +10,12 @@ const StudioOverviewIcon = createLucideIcon({
     node: [['path', { d: 'M2 19v-8h5v8m2 0V3h6v16m2 0V7h5v12', 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter' }]],
 });
 
-const StudioFolderIcon = createLucideIcon({
-    name: 'studio-folder',
-    size: 24,
-    node: [['path', { d: 'M2 6h8l2 3h10v10H2z', 'stroke-linejoin': 'miter' }]],
-});
-
 export function useNavigation() {
     const route = useRoute();
     const page = usePage<SharedData & { project?: { content_mode: string } | null }>();
     const main = computed<NavItem[]>(() => {
         const items: NavItem[] = [
             { title: 'Обзор', href: route('dashboard', undefined, false), icon: StudioOverviewIcon },
-            { title: 'Проекты', href: route('projects.index', undefined, false), icon: StudioFolderIcon },
             ...(page.props.auth.can_manage_series ? [{ title: 'Сериалы', href: route('series.index', undefined, false), icon: Film }] : []),
             { title: 'Генерации', href: route('prompts', undefined, false), icon: Clapperboard },
             { title: 'Публикации', href: route('posts', undefined, false), icon: Send },
@@ -32,12 +25,17 @@ export function useNavigation() {
         ];
         const url = new URL(page.url, page.props.ziggy.url);
         const path = url.pathname;
-        const seriesForm =
-            page.component === 'Projects/Form' && (page.props.project?.content_mode === 'series' || url.searchParams.get('format') === 'series');
-        const section =
-            seriesForm || path.startsWith('/series-assemblies/') || /^\/projects\/\d+\/series(?:\/|$)/.test(path)
-                ? route('series.index', undefined, false)
-                : path;
+        const seriesSettings =
+            ['Projects/Form', 'Projects/Cover'].includes(page.component) &&
+            (page.props.project ? page.props.project.content_mode === 'series' : url.searchParams.get('format') === 'series');
+        let section = path;
+        if (seriesSettings || path.startsWith('/series-assemblies/') || /^\/projects\/\d+\/series(?:\/|$)/.test(path)) {
+            section = route('series.index', undefined, false);
+        } else if (page.component === 'Projects/Show') {
+            section = route('clipping.index', undefined, false);
+        } else if (path.startsWith('/projects/')) {
+            section = route('prompts', undefined, false);
+        }
         return items.map((item) => ({ ...item, isActive: section === item.href || section.startsWith(item.href + '/') }));
     });
     const adminLinks = computed<NavItem[]>(() =>

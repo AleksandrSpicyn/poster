@@ -2,7 +2,7 @@
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { useNavigation } from '@/composables/useNavigation';
 import { Link } from '@inertiajs/vue3';
-import { Activity, ChartNoAxesColumn, CreditCard, Film, Rows2, SlidersHorizontal } from '@lucide/vue';
+import { Activity, ChartNoAxesColumn, CreditCard, Rows2, SlidersHorizontal } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import { useRoute } from '@/composables/useRoute';
 
@@ -23,9 +23,12 @@ watch(
     },
 );
 const links = computed(() => {
+    // Без доступа к сериалам генерации находятся в нижней панели.
+    const prompts = main.value.some((link) => link.title === 'Сериалы')
+        ? [{ title: 'Генерации', description: 'Очередь и результаты', icon: Activity }]
+        : [];
     const items = [
-        { title: 'Сериалы', description: 'Эпизоды и персонажи', icon: Film },
-        { title: 'Генерации', description: 'Очередь и результаты', icon: Activity },
+        ...prompts,
         { title: 'Каналы', description: 'Подключённые аккаунты', icon: ChartNoAxesColumn },
         { title: 'Источники', description: 'Импорт клипов', icon: Rows2 },
         { title: 'Подписка', description: 'Тариф и баланс секунд', icon: CreditCard },

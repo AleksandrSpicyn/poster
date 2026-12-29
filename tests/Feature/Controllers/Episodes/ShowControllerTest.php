@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Enums\AssemblyStatus;
-use App\Enums\ChannelType;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
 use App\Models\Channel;
@@ -22,7 +21,7 @@ use function Pest\Laravel\actingAs;
 use function Tests\Support\episodeHttpFixture;
 use function Tests\Support\workspaceOwner;
 
-test('рабочая область отдаёт сценарий и скрывает ключи каналов и payload задания', function (): void {
+test('просмотр отдаёт кадры без редактора, ключей и внутренних данных', function (): void {
     $context = episodeHttpFixture();
     $context['shot']->update(['title' => 'Указатель', 'plan_type' => 'Крупный план']);
     $series = $context['episode']->series()->firstOrFail();
@@ -42,16 +41,30 @@ test('рабочая область отдаёт сценарий и скрыв�
         ->assertDontSee('hidden-context-internal')
         ->assertInertia(fn(Assert $page): Assert => $page
             ->component('Episodes/Show')
+            ->has('series', 2)
+            ->where('series.id', $series->id)
+            ->where('series.name', $series->name)
+            ->has('project', 1)
+            ->where('project.id', $series->project_id)
+            ->missing('characters')
+            ->missing('screenplay')
+            ->missing('defaultLooplingModel')
+            ->missing('looplingLimits')
+            ->missing('looplingRates')
+            ->missing('requestKey')
+            ->missing('transitionModes')
+            ->missing('episode.revisions')
+            ->missing('episode.accepted_assembly')
             ->where('episode.id', $context['episode']->id)
-            ->where('episode.revisions.0.number', $context['revision']->number)
-            ->where('episode.revisions.0.title', $context['revision']->title)
-            ->where('episode.revisions.0.status', $context['revision']->status->value)
+            ->where('episode.current_revision.number', $context['revision']->number)
+            ->where('episode.current_revision.title', $context['revision']->title)
+            ->where('episode.current_revision.status', $context['revision']->status->value)
             ->where('episode.current_revision.scenes.0.shots.0.id', $context['shot']->id)
             ->where('episode.current_revision.scenes.0.shots.0.title', 'Указатель')
-            ->where('screenplay.scenes.0.shots.0.plan_type', 'Крупный план')
+            ->where('episode.current_revision.scenes.0.shots.0.plan_type', 'Крупный план')
             ->where('episode.current_revision.context.confirmed_events', 'The hidden key was found.')
             ->where('episode.current_revision.context.scene_closed', false)
-            ->where('screenplay.scenes.0.shots.0.action', $context['shot']->action));
+            ->where('episode.current_revision.scenes.0.shots.0.action', $context['shot']->action));
 });
 
 test('рабочая область скрыта в другом сериале', function (): void {
@@ -101,6 +114,8 @@ test('возвращает выбранный дубль и интервал б�
         Prompt::factory()->for($shot)->create(['project_id' => $series->project_id, 'take_number' => $number]);
     }
 
+    Prompt::factory()->for($shot)->create(['take_number' => 13]);
+
     EpisodeAssembly::factory()->for($context['revision'], 'episodeRevision')->ready()->create(['manifest' => [
         'shots' => [['shot_id' => $shot->id, 'prompt_id' => $take->id, 'media_id' => 234, 'checksum' => 'private-test-checksum', 'trim_start_ms' => 501, 'trim_end_ms' => 1234]],
     ]]);
@@ -110,7 +125,8 @@ test('возвращает выбранный дубль и интервал б�
         ->assertOk()
         ->assertDontSee('private-test-checksum')
         ->assertInertia(fn(Assert $page): Assert => $page
-            ->where('episode.current_revision.scenes.0.shots.0.takes.10.id', $take->id)
+            ->has('episode.current_revision.scenes.0.shots.0.takes', 12)
+            ->where('episode.current_revision.scenes.0.shots.0.takes.11.id', $take->id)
             ->where('assemblies.0.selection.0.shot_id', $shot->id)
             ->where('assemblies.0.selection.0.prompt_id', $take->id)
             ->where('assemblies.0.selection.0.trim_start_ms', 501)
@@ -118,25 +134,23 @@ test('возвращает выбранный дубль и интервал б�
             ->missing('assemblies.0.selection.0.media_id'));
 });
 
-test('выбор получателей исключает отключённые и чужие каналы даже при старой связи', function (): void {
+test('просмотр не загружает список получателей и не раскрывает привязанный чужой канал', function (): void {
     $context = episodeHttpFixture();
     $series = $context['episode']->series()->firstOrFail();
     $project = $series->project()->firstOrFail();
-    $ready = Channel::factory()->for($project)->create(['type' => ChannelType::YOUTUBE, 'is_active' => true, 'credentials' => ['access_token' => 'local-only']]);
-    $foreign = Channel::factory()->create(['type' => ChannelType::YOUTUBE, 'is_active' => true, 'credentials' => ['access_token' => 'foreign-only']]);
+    $foreign = Channel::factory()->create(['is_active' => true, 'credentials' => ['access_token' => 'foreign-only']]);
     $project->channels()->attach($foreign);
-    Channel::factory()->for($project)->create(['type' => ChannelType::INSTAGRAM, 'is_active' => true, 'credentials' => null]);
-    Channel::factory()->for($project)->create(['type' => ChannelType::TIKTOK, 'is_active' => true, 'credentials' => ['access_token' => 'read-only', 'scope' => 'video.list']]);
 
     actingAs($context['user'])
         ->get(route('episodes.show', ['series' => $series, 'episode' => $context['episode']]))
         ->assertOk()
+        ->assertDontSee('foreign-only')
         ->assertInertia(fn(Assert $page): Assert => $page
-            ->has('channels', 1)
-            ->where('channels.0.id', $ready->id));
+            ->missing('channels')
+            ->missing('facebookFileError'));
 });
 
-test('показывает исходную принятую сборку сохранённой памяти', function (): void {
+test('просмотр не подмешивает версии из предшествующего или чужого эпизода', function (): void {
     $context = episodeHttpFixture();
     $episode = $context['episode'];
     $previous = Episode::factory()->create(['series_id' => $episode->series_id, 'number' => 2]);
@@ -149,17 +163,20 @@ test('показывает исходную принятую сборку сох
     $route = route('episodes.show', [$episode->series_id, $episode]);
 
     actingAs($context['user'])->get($route)
-        ->assertInertia(fn(Assert $page): Assert => $page->where('memoryAssembly.id', $original->id)
-            ->where('sourceAssembly.id', $replacement->id)->where('predecessorNumber', 2));
+        ->assertInertia(fn(Assert $page): Assert => $page
+            ->missing('memoryAssembly')
+            ->missing('sourceAssembly')
+            ->missing('predecessorNumber')
+            ->has('assemblies', 0));
 
     $foreign = EpisodeAssembly::factory()->create(['status' => AssemblyStatus::ACCEPTED, 'accepted_at' => now()]);
     $context['revision']->update(['source_assembly_id' => $foreign->id]);
 
     actingAs($context['user'])->get($route)
-        ->assertInertia(fn(Assert $page): Assert => $page->where('memoryAssembly', null));
+        ->assertInertia(fn(Assert $page): Assert => $page->missing('memoryAssembly')->has('assemblies', 0));
 });
 
-test('обновление баланса редактора не загружает сцены и дубли', function (): void {
+test('обновление баланса не загружает сцены и дубли', function (): void {
     $context = episodeHttpFixture();
     $episode = $context['episode'];
     $response = actingAs($context['user'])->get(route('episodes.show', [$episode->series_id, $episode]));
@@ -258,3 +275,22 @@ test('карточка дубля показывает отклонённые в
     ['OutputAudioSensitiveContentDetected.PolicyViolation', []],
     ['HTTP 503', []],
 ]);
+
+test('навигация пропускает пробелы в нумерации и ограничена сериалом', function (): void {
+    $context = episodeHttpFixture();
+    $first = $context['episode']->refresh();
+    $series = $first->series()->firstOrFail();
+    $last = Episode::factory()->for($series)->create(['number' => 5]);
+    Episode::factory()->recycle(workspaceOwner())->create(['number' => 3]);
+
+    foreach ([$first, $last] as $index => $episode) {
+        actingAs($context['user'])
+            ->get(route('episodes.show', [$series, $episode]))
+            ->assertOk()
+            ->assertInertia(fn(Assert $page): Assert => $page
+                ->where('navigation.position', $index + 1)
+                ->where('navigation.total', 2)
+                ->where('navigation.previous', $index === 0 ? null : ['id' => $first->id, 'title' => $first->title])
+                ->where('navigation.next', $index === 1 ? null : ['id' => $last->id, 'title' => $last->title]));
+    }
+});

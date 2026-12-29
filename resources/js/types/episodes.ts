@@ -1,8 +1,8 @@
 import type { ChannelType } from '@/types';
 import type { ProjectSummary } from '@/types/projects';
-import type { CharacterRevision, SeriesSummary } from '@/types/series';
+import type { SeriesSummary } from '@/types/series';
 
-interface EpisodeMedia {
+export interface EpisodeMedia {
     id: number;
     collection: string;
     mime_type: string;
@@ -98,9 +98,11 @@ export interface EpisodeAssemblySummary {
     error_message: string | null;
     continuity_snapshot: { confirmed_events?: string; character_state?: string; open_threads?: string; scene_closed?: boolean };
     media: EpisodeMedia[];
+    created_at?: string | null;
     accepted_at: string | null;
 }
 export interface PublicationSummary {
+    title?: string | null;
     platform?: ChannelType | null;
     url?: string | null;
     id: number;
@@ -119,6 +121,7 @@ interface EpisodeSummary {
     series_id: number;
     number: number;
     title: string;
+    objective?: string | null;
     lock_version: number;
     validity: string;
     current_revision_id: number | null;
@@ -129,90 +132,23 @@ interface EpisodeSummary {
     script_generation_status: string | null;
     script_generation_error: string | null;
 }
-export interface ShotCue {
+interface ShotCue {
     kind: 'sound' | 'text' | 'insert';
     text: string;
     start_ms: number;
     end_ms: number;
     asset_id?: number | null;
 }
-interface ShotDirection {
-    location?: string | null;
-    time?: string | null;
-    intermediate_frame?: { media_id: number; time_ms: number } | null;
-    dramatic_purpose?: string | null;
-    reflection?: string | null;
-    continuous_take?: boolean | null;
-    constraints?: string | null;
-    notes?: string | null;
-    visible_character_ids: number[] | null;
-    reference_ids: number[];
-    use_video_references?: boolean;
-    video_only_reference_ids?: number[];
-    opening_frame?: string | null;
-    review_frame: boolean;
-    cues: ShotCue[];
-}
-export interface ScreenplayShot {
-    previous_shot_id?: number | null;
-    direction?: ShotDirection | null;
-    title?: string | null;
-    plan_type?: string | null;
-    duration_ms: number;
-    action: string;
-    camera: string;
-    transition_mode: string;
-    dialogue: { character_id: number; text: string; delivery?: string | null; start_ms?: number | null; end_ms?: number | null }[];
-    source_prompt_id?: number | null;
-    source_assembly_id?: number | null;
-    source_time_ms?: number;
-}
-export interface Screenplay {
-    target_duration_seconds?: number | null;
-    scene_notes?: string | null;
-    public_caption?: string | null;
-    title: string;
-    objective: string;
-    character_revision_ids: number[];
-    scenes: ScreenplayScene[];
-}
-
-export interface ScreenplayScene {
-    title: string;
-    location: string;
-    time: string;
-    objective: string;
-    initial_state: string;
-    expected_final_state: string;
-    is_closed: boolean;
-    shots: ScreenplayShot[];
-}
-
-export interface ContinuationSource {
-    kind: 'take' | 'assembly';
-    id: number;
-    label: string;
-    scene_position: number;
-    shot_position: number;
-}
 
 export interface EpisodeWorkspaceProps {
-    project: Pick<ProjectSummary, 'id' | 'name' | 'is_active' | 'cover'>;
-    series: SeriesSummary;
+    project: Pick<ProjectSummary, 'id'>;
+    series: Pick<SeriesSummary, 'id' | 'name'>;
     episode: EpisodeSummary;
-    characters: (CharacterRevision & { character_name?: string })[];
     assemblies: EpisodeAssemblySummary[];
     publications: PublicationSummary[];
-    facebookFileError?: string | null;
-    channels: { facebook_page?: string | null; id: number; name: string; type: ChannelType; type_label: string }[];
-    screenplay: Screenplay | null;
-    requestKey: string;
-    transitionModes: Record<string, string>;
-    sourceAssembly: EpisodeAssemblySummary | null;
-    memoryAssembly: EpisodeAssemblySummary | null;
-    predecessorNumber: number | null;
+    navigation?: { previous: EpisodeNeighbour | null; next: EpisodeNeighbour | null; position: number; total: number };
 }
-export interface EpisodeRouteParams {
-    series: number;
-    episode: number;
+interface EpisodeNeighbour {
+    id: number;
+    title: string;
 }

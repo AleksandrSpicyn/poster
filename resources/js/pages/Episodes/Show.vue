@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import EpisodeWorkspace from '@/components/episodes/EpisodeWorkspace.vue';
+import EpisodeViewer from '@/components/series/EpisodeViewer.vue';
 import type { EpisodeWorkspaceProps } from '@/types/episodes';
 
 const props = defineProps<EpisodeWorkspaceProps>();
 </script>
 
 <template>
-    <EpisodeWorkspace :key="props.episode.id" v-bind="props" />
+    <EpisodeViewer :key="props.episode.id" :workspace="props" />
 </template>

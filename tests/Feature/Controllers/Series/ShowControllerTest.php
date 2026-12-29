@@ -9,18 +9,23 @@ use App\Enums\ProductionStage;
 use App\Enums\ProductionStatus;
 use App\Enums\ScriptGenerationStatus;
 use App\Models\Character;
+use App\Models\CharacterRevision;
 use App\Models\Episode;
 use App\Models\EpisodeAssembly;
 use App\Models\EpisodeRevision;
 use App\Models\ProductionRun;
 use App\Models\Project;
 use App\Models\Prompt;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\get;
+use function Tests\Support\episodeHttpFixture;
 use function Tests\Support\serialCharacterContext;
 use function Tests\Support\serialOperator;
+use function Tests\Support\serialReferenceMedia;
+use function Tests\Support\serialVoiceWav;
 use function Tests\Support\workspaceOwner;
 
 test('карточка показывает только персонажей и эпизоды сериала', function (): void {
@@ -166,4 +171,50 @@ test('список серий листается по порядку незав�
             ->where('episodeList.meta.last_page', 3)
             ->where('characters.meta.current_page', 1)
             ->where('episodes.0.number', 41));
+});
+
+test('превью серии учитывает только готовые дубли своего проекта и подставляет ролик без картинки', function (): void {
+    Storage::fake('local');
+    $context = episodeHttpFixture();
+    $series = $context['episode']->series()->firstOrFail();
+    $route = route('series.show', [$series->project_id, $series]);
+    $assembly = EpisodeAssembly::factory()->for($context['revision'], 'episodeRevision')->ready()->create(['duration_ms' => 5678]);
+    $video = $assembly->addMediaFromString('episode')->usingFileName('clip.mp4')->toMediaCollection(EpisodeAssembly::VIDEO, 'local');
+    $foreign = Prompt::factory()->for($context['shot'])->create(['take_number' => 2]);
+    $foreign->addMediaFromString('wrong project')->usingFileName('foreign.mp4')->toMediaCollection(Prompt::SHOT_VIDEO, 'local');
+
+    actingAs($context['user'])
+        ->get($route)
+        ->assertInertia(fn(Assert $page): Assert => $page
+            ->where('episodeList.data.0.shots_count', 1)
+            ->where('episodeList.data.0.ready_shots_count', 0)
+            ->where('episodeList.data.0.duration_ms', 5678)
+            ->where('episodeList.data.0.has_video', true)
+            ->where('episodeList.data.0.cover.url', route('episodes.media.preview', $video->id)));
+
+    $take = Prompt::factory()->forShot($context['shot'])->create();
+    $take->addMediaFromString('ready take')->usingFileName('take.mp4')->toMediaCollection(Prompt::SHOT_VIDEO, 'local');
+    $image = $take->addMediaFromString('still')->usingFileName('still.png')->toMediaCollection(Prompt::SHOT_IMAGE, 'local');
+
+    actingAs($context['user'])
+        ->get($route)
+        ->assertInertia(fn(Assert $page): Assert => $page
+            ->where('episodeList.data.0.ready_shots_count', 1)
+            ->where('episodeList.data.0.cover.url', route('episodes.media.preview', $image->id)));
+});
+
+test('портрет и голос принадлежат текущей версии своего персонажа', function (): void {
+    Storage::fake('local');
+    $context = serialCharacterContext();
+    $revision = $context['revision'];
+    $portrait = serialReferenceMedia($revision);
+    $voice = $revision->addMediaFromString(serialVoiceWav())->usingFileName('sample.wav')->toMediaCollection(CharacterRevision::VOICE_SAMPLE, 'local');
+    $context['character']->update(['current_revision_id' => $revision->id]);
+    $url = route('series.show', $context['params']);
+    actingAs(serialOperator())->get($url)->assertInertia(fn(Assert $page): Assert => $page
+        ->where('characters.data.0.current_revision.references.0.id', $portrait->id)
+        ->where('characters.data.0.current_revision.voice_sample.id', $voice->id));
+
+    $context['character']->update(['current_revision_id' => CharacterRevision::factory()->create()->id]);
+    get($url)->assertInertia(fn(Assert $page): Assert => $page->where('characters.data.0.current_revision', null));
 });

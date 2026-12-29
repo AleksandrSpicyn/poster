@@ -21,16 +21,6 @@ export function takeStatus(take?: ShotTake) {
     );
 }
 
-// Shot mutations return to the episode. Keep its selected shot across the Inertia update.
-export function keepShotLocation(shotId: number) {
-    return (page: { url: string }) => {
-        const incoming = new URL(page.url, location.href);
-        if (incoming.pathname === location.pathname && location.hash.startsWith('#shots')) {
-            page.url = incoming.pathname + incoming.search + '#shots/' + shotId + '/review';
-        }
-    };
-}
-
 export function preferredTake(takes: ShotTake[]) {
     const ordered = [...takes].sort((a, b) => b.take_number - a.take_number);
     return ordered.find((t) => t.operations.some((op) => op.status === 'submission_unknown')) ?? ordered.find(activeTake) ?? ordered[0];

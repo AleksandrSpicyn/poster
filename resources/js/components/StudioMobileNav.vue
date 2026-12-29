@@ -6,14 +6,19 @@ import { Link, usePage } from '@inertiajs/vue3';
 import { Menu } from '@lucide/vue';
 import { computed } from 'vue';
 import { useRoute } from '@/composables/useRoute';
+import type { SharedData } from '@/types';
 
 const route = useRoute();
 const { main } = useNavigation();
-const page = usePage();
+const page = usePage<SharedData>();
 const mobile = useMediaQuery('(max-width: 699px)');
-const primaryPaths: string[] = ['dashboard', 'projects.index', 'posts'].map((name) => route(name, undefined, false));
-const inMore = computed(() => page.url.startsWith('/settings/') || main.value.some((item) => item.isActive && !primaryPaths.includes(item.href)));
-const links = computed(() => main.value.filter((item) => primaryPaths.includes(item.href)));
+const primaryPaths = computed<string[]>(() =>
+    ['dashboard', page.props.auth.can_manage_series ? 'series.index' : 'prompts', 'posts'].map((name) => route(name, undefined, false)),
+);
+const inMore = computed(
+    () => page.url.startsWith('/settings/') || main.value.some((item) => item.isActive && !primaryPaths.value.includes(item.href)),
+);
+const links = computed(() => main.value.filter((item) => primaryPaths.value.includes(item.href)));
 </script>
 
 <template>

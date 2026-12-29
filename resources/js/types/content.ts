@@ -46,8 +46,6 @@ export interface ListFilters {
     project?: number | null;
     days?: number;
     active?: number | null;
-    archived?: number;
-    clipping?: number;
 }
 
 interface ListPageProps extends SharedData {
@@ -85,11 +83,6 @@ export interface PostsPageProps extends ListPageProps {
     posts: PaginatedResource<PostSummary>;
     allTypes: string;
     types: Record<string, string>;
-}
-
-export interface PromptsPageProps extends ListPageProps {
-    projects: { id: number; name: string }[];
-    prompts: PaginatedResource<PromptSummary>;
 }
 
 /** Будущий запрос публикации: одна строка на канал, источник задан одним из трёх идентификаторов. */

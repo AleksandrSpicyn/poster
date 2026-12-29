@@ -26,6 +26,7 @@ class EpisodeAssemblyResource extends JsonResource
             'error_message' => $this->error_message,
             'continuity_snapshot' => $this->continuity_snapshot,
             'media' => $this->whenLoaded('media', fn(): array => EpisodeMediaResource::collection($this->media->whereNotIn('collection_name', [EpisodeAssembly::UPSCALE_INPUT, EpisodeAssembly::UPSCALED])->values())->resolve($request)),
+            'created_at' => $this->created_at?->toISOString(),
             'accepted_at' => $this->accepted_at?->toISOString(),
         ];
     }

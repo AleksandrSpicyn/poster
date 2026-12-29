@@ -38,6 +38,7 @@ Route::middleware(['auth', 'verified', VerifyWorkspaceOwner::class, 'can:manageS
     });
 
     Route::get('series', IndexController::class)->name('series.index');
+    Route::get('series/archive', Series\ArchiveIndexController::class)->name('series.archive.index');
     Route::get('character-references/{revision}/media/{media}', ShowController::class)
         ->whereNumber(['revision', 'media'])
         ->name('characters.references.show');

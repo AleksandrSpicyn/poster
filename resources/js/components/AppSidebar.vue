@@ -13,7 +13,7 @@ const route = useRoute();
 
 const { main } = useNavigation();
 const groups = computed(() => [
-    { title: 'Студия', items: main.value.filter((item) => ['Обзор', 'Проекты', 'Сериалы', 'Генерации'].includes(item.title)) },
+    { title: 'Студия', items: main.value.filter((item) => ['Обзор', 'Сериалы', 'Генерации'].includes(item.title)) },
     { title: 'Доставка', items: main.value.filter((item) => ['Публикации', 'Каналы', 'Источники'].includes(item.title)) },
     {
         title: 'Аккаунт',

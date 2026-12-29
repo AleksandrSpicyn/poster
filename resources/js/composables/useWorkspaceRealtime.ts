@@ -4,22 +4,19 @@ import type { WorkspacePageProps } from '@/types';
 import { router, usePage } from '@inertiajs/vue3';
 import Echo from 'laravel-echo';
 import Pusher from 'pusher-js';
-import { type InjectionKey, type Ref, onMounted, onUnmounted, provide, ref } from 'vue';
-
-export const workspaceSubscription: InjectionKey<Readonly<Ref<boolean>>> = Symbol('workspaceSubscription');
+import { onMounted, onUnmounted, ref } from 'vue';
 
 const liveProps: Record<string, string[]> = {
     'Billing/Workspace': ['sources', 'history'],
     PublicationAnalytics: ['analytics'],
     Dashboard: ['analytics', 'scheduledPosts', 'stats', 'recentPrompts', 'recentPosts'],
-    'Projects/Index': ['projects'],
-    'Projects/Show': ['project', 'prompts', 'series', 'characters', 'episodes', 'opusClips'],
+    'Projects/Show': ['project', 'opusClips'],
     'Series/Index': ['series'],
-    'Series/Show': ['series', 'characters', 'episodes'],
+    'Series/Show': ['project', 'series', 'characters', 'episodes', 'episodeList'],
     'Characters/Show': ['character', 'revisions', 'series', 'episodesCount'],
     'SeriesAssemblies/Create': ['series', 'parameters'],
     'SeriesAssemblies/Show': ['assembly', 'series', 'release_started', 'parameters'],
-    'Episodes/Show': ['episode', 'assemblies', 'publications', 'characters', 'screenplay', 'sourceAssembly', 'series'],
+    'Episodes/Show': ['navigation', 'episode', 'assemblies', 'publications', 'series'],
     Prompts: ['prompts'],
     Posts: ['posts', 'requests', 'destinations'],
     'Channels/Index': ['channels'],
@@ -27,24 +24,24 @@ const liveProps: Record<string, string[]> = {
 
 const affectedProps: Record<string, string[]> = {
     GenerationBalance: ['balance', 'sources', 'history'],
-    Project: ['parameters', 'projects', 'project', 'prompts', 'series', 'channels', 'destinations'],
+    Project: ['parameters', 'project', 'prompts', 'series', 'channels', 'destinations'],
     OpusClipMetric: ['analytics', 'opusClips'],
     PublicationObservation: ['analytics'],
-    Channel: ['analytics', 'channels', 'projects', 'project', 'destinations', 'requests', 'posts', 'recentPosts', 'scheduledPosts'],
-    Prompt: ['prompts', 'projects', 'project', 'stats', 'recentPrompts', 'episode', 'assemblies'],
+    Channel: ['analytics', 'channels', 'project', 'destinations', 'requests', 'posts', 'recentPosts', 'scheduledPosts'],
+    Prompt: ['prompts', 'project', 'stats', 'recentPrompts', 'episode', 'assemblies', 'episodeList'],
     Post: ['posts', 'recentPosts', 'scheduledPosts', 'stats', 'requests', 'project', 'publications'],
-    Series: ['parameters', 'series', 'project', 'projects', 'episodes', 'release_started'],
+    Series: ['parameters', 'series', 'project', 'episodes', 'release_started'],
     Character: ['characters', 'character', 'series'],
     CharacterRevision: ['revisions', 'characters', 'character', 'series'],
-    Episode: ['parameters', 'episode', 'episodes', 'series', 'sourceAssembly', 'assemblies'],
-    EpisodeRevision: ['episode', 'episodes', 'screenplay', 'assemblies', 'series', 'episodesCount'],
-    Shot: ['episode', 'assemblies'],
-    Scene: ['episode', 'screenplay'],
-    GenerationOperation: ['episode', 'prompts', 'recentPrompts'],
-    EpisodeAssembly: ['parameters', 'assemblies', 'episode', 'episodes', 'sourceAssembly', 'publications'],
+    Episode: ['navigation', 'parameters', 'episode', 'episodes', 'episodeList', 'series', 'assemblies'],
+    EpisodeRevision: ['episode', 'episodes', 'episodeList', 'assemblies', 'series', 'episodesCount'],
+    Shot: ['episodeList', 'episode', 'assemblies'],
+    Scene: ['episodeList', 'episode'],
+    GenerationOperation: ['episode', 'episodeList', 'prompts', 'recentPrompts'],
+    EpisodeAssembly: ['parameters', 'assemblies', 'episode', 'episodes', 'episodeList', 'series', 'publications'],
     SeriesAssembly: ['assembly', 'series', 'assemblies', 'project'],
     PublicationRequest: ['scheduledPosts', 'publications', 'requests', 'series', 'episode', 'project', 'release_started'],
-    ProductionRun: ['projects', 'project', 'series', 'episode', 'episodes'],
+    ProductionRun: ['project', 'series', 'episode', 'episodes'],
 };
 
 export function useWorkspaceRealtime() {
@@ -52,7 +49,6 @@ export function useWorkspaceRealtime() {
     const route = useRoute();
     const connected = ref(false);
     const enabled = page.props.realtime.enabled;
-    if (enabled && page.props.realtime.key) provide(workspaceSubscription, connected);
     let echo: Echo<'reverb'> | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let fallback: ReturnType<typeof setInterval> | undefined;

@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace App\Repositories;
 
-use App\Data\GetProjectsListData;
 use App\Enums\GenerationOperationStatus;
 use App\Enums\ProductionStatus;
 use App\Enums\PublicationStatus;
 use App\Enums\ScriptGenerationStatus;
-use App\Enums\SortDirection;
 use App\Enums\UpscaleOperationStatus;
 use App\Events\WorkspaceUpdated;
 use App\Models\Episode;
@@ -20,8 +18,6 @@ use App\Models\PublicationRequest;
 use App\Models\User;
 use App\Models\VideoUpscaleOperation;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Relations\BelongsToMany;
-use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\LazyCollection;
 
@@ -77,37 +73,6 @@ readonly class ProjectRepository extends EloquentRepository
         return Project::class;
     }
 
-    /** @return LengthAwarePaginator<int, Project> */
-    public function paginate(User $owner, GetProjectsListData $data): LengthAwarePaginator
-    {
-        $query = Project::query()->where('owner_id', $owner->id)->with('media', 'coverFrame')->withCount([
-            'prompts' => static fn(Builder $query) => $query->whereNull('shot_id'),
-            'readyPrompts' => static fn(Builder $query) => $query->whereNull('shot_id'),
-            'channels' => static fn(Builder $query) => $query->where('channels.owner_id', $owner->id),
-            'series',
-            'productionRuns as blocking_runs_count' => static fn(Builder $query) => $query->whereIn('status', ProductionStatus::blockingValues()),
-        ]);
-
-        if ($data->search !== null && $data->search !== '') {
-            $search = '%' . $data->search . '%';
-            $query->where(function (Builder $query) use ($search): void {
-                $query->whereLike('name', $search)->orWhereLike('prompt', $search);
-            });
-        }
-
-        $direction = $data->sort ?? SortDirection::DESC;
-
-        return $query
-            ->whereNull('archived_at', not: $data->archived)
-            ->when($data->clipping, fn(Builder $query) => $query->where(fn(Builder $projects) => $projects
-                ->whereNotNull('clipping_connection_id')->orWhereNotNull('clipping_workspace')->orWhereNotNull('opus_source_id')))
-            ->when($data->active, fn($query) => $query->where('is_active', true))
-            ->orderBy('created_at', $direction->value)
-            ->orderBy('id', $direction->value)
-            ->paginate($data->perPage ?? 10, page: $data->page ?? 1)
-            ->withQueryString();
-    }
-
     public function setArchived(Project $project, bool $archived): void
     {
         $changed = Project::query()->whereKey($project->id)->whereNull('archived_at', not: ! $archived)
@@ -116,20 +81,6 @@ readonly class ProjectRepository extends EloquentRepository
         if ($changed > 0) {
             WorkspaceUpdated::forResource($project);
         }
-    }
-
-    public function information(User $owner, int $id): Project
-    {
-        return Project::query()->where('owner_id', $owner->id)->with([
-            'media',
-            'coverFrame',
-            'channels' => fn(BelongsToMany $channels) => $channels->where('channels.owner_id', $owner->id),
-        ])->withCount([
-            'prompts',
-            'readyPrompts',
-            'episodes',
-            'episodes as accepted_episodes_count' => fn(Builder $episodes) => $episodes->whereNotNull('accepted_assembly_id'),
-        ])->findOrFail($id);
     }
 
     /** @return list<array{id: int, name: string}> */
@@ -141,10 +92,11 @@ readonly class ProjectRepository extends EloquentRepository
 
     public function forWorkspace(Project $project): Project
     {
-        $project->load('latestProductionRun', 'seriesDefinition', 'media', 'coverFrame');
-        $project->seriesDefinition?->setRelation('project', $project->withoutRelations()
-            ->setRelation('media', $project->getRelation('media'))
-            ->setRelation('coverFrame', $project->getRelation('coverFrame')));
+        if (! $project->isClippingProject()) {
+            return $project->load('seriesDefinition:id,project_id');
+        }
+
+        $project->load('media', 'coverFrame');
         $project->loadCount([
             'prompts' => static fn(Builder $query) => $query->whereNull('shot_id'),
             'readyPrompts' => static fn(Builder $query) => $query->whereNull('shot_id'),

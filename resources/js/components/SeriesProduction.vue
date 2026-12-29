@@ -78,11 +78,14 @@ const resumeStage = computed(() => {
 const reviewHref = computed(() => {
     if (props.run?.series_assembly_id) return route('series_assemblies.show', props.run.series_assembly_id);
     if (props.run?.episode_id) {
-        const panel =
-            ({ media: 'shots/review', montage: 'montage', publication: 'release' } as Record<string, string>)[props.run.stage] ?? 'screenplay';
+        const panel = ({ media: 'shots/review', publication: 'posts' } as Record<string, string>)[props.run.stage] ?? 'overview';
         return route('episodes.show', { series: props.seriesId, episode: props.run.episode_id }) + '#' + panel;
     }
     return null;
+});
+const reviewLabel = computed(() => {
+    if (stopped.value) return 'Проверить результат';
+    return props.run?.series_assembly_id ? 'Открыть ручную проверку' : 'Открыть результат';
 });
 </script>
 
@@ -116,7 +119,7 @@ const reviewHref = computed(() => {
                         >
                         <template v-else-if="stopped || attention">
                             <Button v-if="reviewHref" as-child
-                                ><Link :href="reviewHref">{{ stopped ? 'Проверить результат' : 'Открыть ручную проверку' }}</Link></Button
+                                ><Link :href="reviewHref">{{ reviewLabel }}</Link></Button
                             >
                             <Button v-if="enabled && !run?.has_unresolved_effects" variant="outline" @click="checking = true"
                                 >Продолжить после проверки</Button

@@ -22,7 +22,7 @@ class CharacterResource extends JsonResource
             'current_revision_id' => $this->current_revision_id,
             'lock_version' => $this->lock_version,
             'archived_at' => $this->archived_at?->toISOString(),
-            'current_revision' => $this->whenLoaded('currentRevision', fn(): array => CharacterRevisionResource::make($this->currentRevision)->resolve($request)),
+            'current_revision' => $this->whenLoaded('currentRevision', fn(): ?array => $this->currentRevision?->character_id === $this->id ? CharacterRevisionResource::make($this->currentRevision)->resolve($request) : null),
         ];
     }
 }

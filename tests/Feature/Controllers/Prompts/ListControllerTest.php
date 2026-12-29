@@ -2,11 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Models\EpisodeRevision;
 use App\Models\Project;
 use App\Models\Prompt;
 use App\Models\Shot;
 use App\Models\User;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -47,6 +49,67 @@ test('обычный список не раскрывает приватные �
             ->where('prompts.data.0.id', $standalone->id));
 });
 
+test('каталог открывает дубль в его редакции, не раскрывая материалы другого проекта', function (): void {
+    Storage::fake('local');
+    $owner = workspaceOwner();
+    $shot = Shot::factory()->recycle($owner)->create(['title' => 'Первое знакомство']);
+    $revision = $shot->scene()->firstOrFail()->episodeRevision()->firstOrFail();
+    $episode = $revision->episode()->firstOrFail();
+    $episode->update(['current_revision_id' => $revision->id]);
+    $take = Prompt::factory()->forShot($shot)->create(['take_number' => 3, 'prompt' => 'PRIVATE_PROMPT', 'generated' => true]);
+    $video = $take->addMediaFromString('video')->usingFileName('video.mp4')->toMediaCollection(Prompt::SHOT_VIDEO, 'local');
+    $take->addMediaFromString('extra')->usingFileName('extra.mp4')->toMediaCollection(Prompt::SHOT_VIDEO, 'local');
+    $image = $take->addMediaFromString('image')->usingFileName('frame.webp')->toMediaCollection(Prompt::SHOT_IMAGE, 'local');
+    $other = Project::factory()->recycle($owner)->create();
+    $single = Prompt::factory()->for($other)->create();
+    Prompt::factory()->forShot($shot)->create(['project_id' => $other->id, 'take_number' => 4]);
+    $foreign = Shot::factory()->create();
+    Prompt::factory()->forShot($foreign)->create(['project_id' => $take->project_id]);
+    $path = route('episodes.show', ['series' => $episode->series_id, 'episode' => $episode]);
+    $archive = $path . '/revisions/' . $revision->id;
+    $hash = '#shots/' . $shot->id . '/take/3';
+
+    actingAs($owner)->get(route('prompts'))->assertOk()->assertDontSee('PRIVATE_PROMPT')
+        ->assertInertia(fn(Assert $page): Assert => $page->where('prompts.meta.total', 2));
+    get(route('prompts', ['source' => 'series', 'project' => $take->project_id]))->assertOk()
+        ->assertInertia(fn(Assert $page): Assert => $page
+            ->where('filters.source', 'series')
+            ->where('prompts.meta.total', 1)
+            ->where('prompts.data.0.id', $take->id)
+            ->where('prompts.data.0.title', $shot->title)
+            ->where('prompts.data.0.shot_url', $archive . $hash)
+            ->where('prompts.data.0.url', route('episodes.media.preview', $video))
+            ->where('prompts.data.0.image_url', route('episodes.media.preview', $image)));
+    get(route('prompts', ['source' => 'standalone']))->assertOk()
+        ->assertInertia(fn(Assert $page): Assert => $page
+            ->where('prompts.meta.total', 1)
+            ->where('prompts.data.0.id', $single->id)
+            ->missing('prompts.data.0.shot_url'));
+    get(route('projects.show', ['project' => $take->project_id, 'source' => 'series']))
+        ->assertRedirectToRoute('series.show', ['project' => $take->project_id, 'series' => $episode->series_id]);
+
+    $take->update(['take_number' => null]);
+    get(route('prompts', ['source' => 'series']))->assertOk()
+        ->assertInertia(fn(Assert $page): Assert => $page->where('prompts.data.0.shot_url', $archive . '#shots/' . $shot->id));
+    $take->update(['take_number' => 3]);
+
+    $next = EpisodeRevision::factory()->for($episode)->create();
+    $episode->update(['current_revision_id' => $next->id]);
+    get(route('prompts', ['source' => 'series']))->assertOk()
+        ->assertInertia(fn(Assert $page): Assert => $page->where('prompts.data.0.shot_url', $archive . $hash));
+    get($archive)->assertOk()
+        ->assertInertia(fn(Assert $page): Assert => $page->where('episode.current_revision.scenes.0.shots.0.takes.0.id', $take->id));
+    get($path)->assertOk()->assertInertia(fn(Assert $page): Assert => $page->where('episode.current_revision.id', $next->id));
+    get($path . '/revisions/' . $foreign->scene()->firstOrFail()->episode_revision_id)->assertNotFound();
+    get(route('episodes.media.preview', $video))->assertOk();
+    actingAs(User::factory()->create())->get($archive)->assertNotFound();
+    get(route('episodes.media.preview', $video))->assertNotFound();
+    Gate::define('manageSeries', static fn(User $user): bool => false);
+    actingAs($owner)->get(route('prompts'))->assertOk()
+        ->assertInertia(fn(Assert $page): Assert => $page->where('prompts.meta.total', 1)->where('prompts.data.0.id', $single->id));
+    get(route('prompts', ['source' => 'series']))->assertForbidden();
+});
+
 test('явный null размера страницы сохраняет документированный default', function (): void {
     actingAs(workspaceOwner())
         ->get(route('prompts', ['perPage' => '']))
@@ -80,6 +143,8 @@ test('списки отклоняют некорректные фильтры', 
         ->assertUnprocessable()
         ->assertJsonValidationErrors($field);
 })->with([
+    'архив доступен отдельно' => [['source' => 'archive'], 'source'],
+    'неизвестный источник' => [['source' => 'not-a-source'], 'source'],
     'размер страницы' => [['perPage' => 0], 'perPage'],
     'порядок' => [['sort' => 'invalid'], 'sort'],
     'нулевая страница' => [['page' => 0], 'page'],

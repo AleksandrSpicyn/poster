@@ -48,6 +48,7 @@ Route::prefix('series/{series}/episodes')->whereNumber('series')->middleware(['a
         Route::post('script-generation', GenerateController::class)->name('episodes.scripts.generate');
 
         Route::prefix('revisions/{revision}')->whereNumber('revision')->group(function (): void {
+            Route::get('', Episodes\ShowController::class)->name('episodes.revisions.show');
             Route::post('approve', ApproveController::class)->name('episodes.scripts.approve');
             Route::post('assemblies', EpisodeAssemblies\StoreController::class)->name('episodes.assemblies.store');
 

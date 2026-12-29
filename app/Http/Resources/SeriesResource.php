@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Http\Resources;
 
+use App\Enums\EpisodeValidity;
 use App\Enums\SeriesAssetFormat;
 use App\Enums\SeriesAudioMode;
+use App\Enums\SeriesEpisodeState;
+use App\Models\Episode;
 use App\Models\Series;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -28,6 +31,7 @@ class SeriesResource extends JsonResource
                 'duration_ms' => $asset->getCustomProperty('duration_ms'),
                 'extension' => pathinfo($asset->file_name, PATHINFO_EXTENSION),
                 'size' => $asset->size,
+                'created_at' => $asset->created_at?->toISOString(),
                 'url' => route('episodes.media.preview', $asset->id),
             ])->values()->all()),
             'project_id' => $this->project_id,
@@ -50,7 +54,8 @@ class SeriesResource extends JsonResource
             ]),
             'archived_at' => $this->archived_at?->toISOString(),
             'characters_count' => $this->whenCounted('characters'),
-            'accepted_episodes_count' => $this->whenCounted('acceptedEpisodes'),
+            'episode_states' => $this->whenLoaded('episodes', fn(): array => $this->episodes->map(static fn(Episode $episode): string => SeriesEpisodeState::of($episode)->value)->all()),
+            'accepted_episodes_count' => $this->whenLoaded('episodes', fn(): int => $this->episodes->whereNotNull('accepted_assembly_id')->where('validity', EpisodeValidity::CURRENT)->count()),
             'episodes_count' => $this->whenCounted('episodes'),
             'project' => $this->whenLoaded('project', fn(): array => ProjectResource::make($this->project)->resolve($request)),
             'created_at' => $this->created_at?->toISOString(),

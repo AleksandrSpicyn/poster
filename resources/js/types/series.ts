@@ -23,7 +23,11 @@ export interface SeriesCast {
     use_series_voice: boolean;
 }
 
+/** Состояние серии, кадра или публикации в разделе «Сериалы». */
+export type WorkState = 'ready' | 'work' | 'failed' | 'check' | 'plan';
+
 export const assetKinds = {
+    wardrobe: 'Гардероб',
     location: 'Место',
     ensemble: 'Ансамбль',
     prop: 'Реквизит',
@@ -40,6 +44,8 @@ export interface SeriesAsset {
     duration_ms?: number | null;
     size: number;
     url: string;
+    created_at?: string | null;
+    character_id?: number | null;
 }
 
 export interface SeriesSummary {
@@ -64,6 +70,8 @@ export interface SeriesSummary {
     characters_count?: number;
     episodes_count?: number;
     accepted_episodes_count?: number;
+    /** По возрастанию номера серии. */
+    episode_states?: WorkState[];
     project?: Pick<ProjectSummary, 'id' | 'name' | 'prompt' | 'cover'>;
 }
 
@@ -113,6 +121,11 @@ export interface EpisodeSummary {
     number: number;
     title: string;
     validity: string;
+    cover?: { url: string; mime_type: string } | null;
+    duration_ms?: number | null;
+    has_video?: boolean;
+    shots_count?: number;
+    ready_shots_count?: number;
 }
 
 export interface CharacterRouteParams {

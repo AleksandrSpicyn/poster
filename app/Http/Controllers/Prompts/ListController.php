@@ -19,7 +19,7 @@ class ListController
      *
      * Сессионная авторизация. Для browser-запроса без сессии — redirect на login; JSON — 401.
      * HTML при обычной навигации; JSON ниже при корректной версии Inertia.
-     * Список включает ролики из проектов текущего владельца.
+     * Список включает отдельные генерации и дубли сериалов из проектов владельца.
      *
      * @group Кабинет
      * @authenticated
@@ -31,6 +31,7 @@ class ListController
      * @response 401 {"message":"Unauthenticated."}
      * @queryParam perPage integer Размер страницы, от 1 до 100, по умолчанию 10. Example: 10
      * @queryParam sort string Порядок created_at: asc или desc, по умолчанию desc. Example: desc
+     * @queryParam source string Отдельные генерации standalone или дубли series. По умолчанию все. Example: series
      * @queryParam page integer Номер страницы. Example: 1
      * @response 422 {"message":"The selected sort is invalid.","errors":{"sort":["The selected sort is invalid."]}}
      * @responseField component string component.
@@ -94,6 +95,9 @@ class ListController
      * @responseField props.filters object Переданные фильтры; без параметров возвращается пустой объект.
      * @responseField props.projects object[] Личные проекты для выбора.
      * @responseField props.filters.project integer|null Выбранный проект.
+     * @responseField props.filters.source string Фильтр источника генерации.
+     * @responseField props.prompts.data[].shot_url string Ссылка на кадр и дубль в исходной редакции сериала.
+     * @responseField props.prompts.data[].image_url string Приватный первый кадр дубля, если есть.
      * @responseField props.filters.sort string Порядок сортировки, если был передан.
      * @responseField url string url.
      * @responseField version string version.
@@ -106,7 +110,7 @@ class ListController
             'projects' => fn(): array => $getPromptsList->projects($owner),
             'sortDirections' => SortDirection::labels(),
             'defaultSort' => SortDirection::DESC->value,
-            'filters' => (object) $data->only('sort', 'project')->toArray(),
+            'filters' => (object) $data->only('sort', 'project', 'source')->toArray(),
         ]);
     }
 }

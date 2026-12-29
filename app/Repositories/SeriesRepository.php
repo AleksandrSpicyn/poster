@@ -6,8 +6,11 @@ namespace App\Repositories;
 
 use App\Data\Series\GetSeriesListData;
 use App\Data\Series\SeriesWorkspaceData;
+use App\Enums\AssemblyStatus;
+use App\Enums\EpisodeValidity;
 use App\Enums\GenerationOperationStatus;
 use App\Enums\ProductionStatus;
+use App\Enums\SeriesEpisodeState;
 use App\Enums\SeriesOutputMode;
 use App\Models\Episode;
 use App\Models\EpisodeAssembly;
@@ -18,10 +21,13 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
 
 /** @extends EloquentRepository<Series> */
 readonly class SeriesRepository extends EloquentRepository
 {
+    private const PROGRESS = ['id', 'series_id', 'number', 'validity', 'accepted_assembly_id', 'current_revision_id', 'script_generation_status'];
+
     protected function model(): string
     {
         return Series::class;
@@ -38,11 +44,19 @@ readonly class SeriesRepository extends EloquentRepository
     {
         return Series::query()->whereRelation('project', 'owner_id', $owner->id)
             ->with('project.media', 'project.coverFrame')
-            ->withCount([
-                'characters',
-                'episodes',
-                'episodes as accepted_episodes_count' => static fn(Builder $query) => $query->whereNotNull('accepted_assembly_id'),
-            ])
+            ->with(['episodes' => static fn($query) => $query->select(self::PROGRESS)->orderBy('number')])
+            ->withCount(['characters', 'episodes'])
+            ->when($data->state, static function (Builder $query, SeriesEpisodeState $state): void {
+                $ready = static fn(Builder $series) => $series
+                    ->where(DB::raw('coalesce(series.episode_limit, 1)'), '<=', Episode::query()->selectRaw('count(*)')->whereColumn('series_id', 'series.id'))
+                    ->whereDoesntHave('episodes', static fn(Builder $episodes) => $episodes->whereNull('accepted_assembly_id')->orWhere('validity', '!=', EpisodeValidity::CURRENT));
+
+                if ($state === SeriesEpisodeState::READY) {
+                    $query->where($ready);
+                } else {
+                    $query->whereNot($ready);
+                }
+            })
             ->when($data->active, static fn(Builder $query) => $query->whereNull('archived_at')->whereRelation('project', 'is_active', true))
             ->latest('created_at')
             ->latest('id')
@@ -52,6 +66,7 @@ readonly class SeriesRepository extends EloquentRepository
 
     public function workspace(Series $series, int $page): SeriesWorkspaceData
     {
+        $series->load(['episodes' => static fn($query) => $query->select(self::PROGRESS)->orderBy('number')]);
         $series->loadMissing('media', 'project.media', 'project.coverFrame', 'latestProductionRun.episode')->loadCount(['characters' => static fn(Builder $query) => $query->whereNull('archived_at'), 'episodes']);
         $series->project?->loadMissing(['channels' => fn($query) => $query->where('channels.owner_id', $series->project?->owner_id)]);
         $series->latestProductionRun?->loadExists([
@@ -72,12 +87,12 @@ readonly class SeriesRepository extends EloquentRepository
             series: $series,
             characters: $series->characters()
                 ->whereNull('archived_at')
-                ->with('currentRevision')
+                ->with('currentRevision.media')
                 ->orderBy('name')
                 ->orderBy('id')
                 ->paginate(20, page: $page)
                 ->withQueryString(),
-            episodeList: $series->episodes()->orderBy('number')->paginate(20, pageName: 'episodes_page', page: $episodePage, total: $episodeTotal)->withQueryString(),
+            episodeList: $this->episodePage($series, $episodePage, $episodeTotal),
             episodes: $series->episodes()->orderByDesc('number')->limit(20)->get(),
         );
     }
@@ -160,5 +175,26 @@ readonly class SeriesRepository extends EloquentRepository
     public function forAssembly(EpisodeAssembly $assembly): Series
     {
         return $assembly->episodeRevision()->firstOrFail()->episode()->firstOrFail()->series()->firstOrFail();
+    }
+
+    /** @return LengthAwarePaginator<int, Episode> */
+    private function episodePage(Series $series, int $page, int $total): LengthAwarePaginator
+    {
+        return $series->episodes()->orderBy('number')->with([
+            'currentRevision:id,episode_id',
+            'currentRevision.scenes:id,episode_revision_id',
+            'currentRevision.scenes.shots:id,scene_id',
+            'currentRevision.scenes.shots.prompts' => static fn($query) => $query
+                ->select('id', 'shot_id')->where('project_id', $series->project_id)
+                ->whereRelation('media', 'collection_name', Prompt::SHOT_VIDEO)
+                ->latest('take_number')->limit(1)
+                ->with(['media' => static fn($media) => $media->select('id', 'model_id', 'model_type', 'mime_type')
+                    ->where('collection_name', Prompt::SHOT_IMAGE)->latest('id')->limit(1)]),
+            'currentRevision.assemblies' => static fn($query) => $query
+                ->select('id', 'episode_revision_id', 'duration_ms', 'status')
+                ->whereIn('status', [AssemblyStatus::ACCEPTED, AssemblyStatus::READY])->latest('number')
+                ->with(['media' => static fn($media) => $media->select('id', 'model_id', 'model_type', 'mime_type')
+                    ->where('collection_name', EpisodeAssembly::VIDEO)->latest('id')->limit(1)]),
+        ])->paginate(20, pageName: 'episodes_page', page: $page, total: $total)->withQueryString();
     }
 }

@@ -35,9 +35,7 @@ test('две студии создают одноимённые сериалы �
     $projectA = Project::query()->where('owner_id', $alice->id)->sole();
     $channelB = Channel::query()->where('owner_id', $bob->id)->sole();
 
-    get(route('projects.index'))->assertInertia(fn(Assert $page): Assert => $page
-        ->where('projects.meta.total', 1)
-        ->where('projects.data.0.id', Project::query()->where('owner_id', $bob->id)->sole()->id));
+    get(route('projects.index'))->assertRedirectToRoute('series.index');
     get(route('projects.show', $projectA))->assertNotFound();
     get(route('projects.show', $legacy))->assertNotFound();
     get(route('channels.edit', $channelA))->assertNotFound();
