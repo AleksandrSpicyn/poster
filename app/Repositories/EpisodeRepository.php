@@ -171,6 +171,14 @@ readonly class EpisodeRepository extends EloquentRepository
         return $revision->episode()->firstOrFail();
     }
 
+    /** @return Collection<int, Episode> */
+    public function catalogForSeries(int $projectId, int $seriesId, int $afterNumber): Collection
+    {
+        return Episode::query()->where('series_id', $seriesId)->whereRelation('series', 'project_id', $projectId)
+            ->where('number', '>', $afterNumber)->orderBy('number')->limit(21)
+            ->get(['id', 'number', 'title', 'current_revision_id', 'accepted_assembly_id']);
+    }
+
     public function screenplayForProject(int $projectId, int $seriesId, ?int $id, ?int $number): ?Episode
     {
         return Episode::query()->where('series_id', $seriesId)->whereRelation('series', 'project_id', $projectId)

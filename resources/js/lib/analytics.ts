@@ -2,6 +2,7 @@ import type { Counter, MetricsReport, PublicationTimeline } from '@/types/analyt
 
 export const metricPeriods = [
     { days: 7, label: 'Неделя', caption: 'за неделю' },
+    { days: 14, label: '14 дней', caption: 'за 14 дней' },
     { days: 30, label: 'Месяц', caption: 'за месяц' },
     { days: 180, label: 'Полгода', caption: 'за полгода' },
     { days: 365, label: 'Год', caption: 'за год' },

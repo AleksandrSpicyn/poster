@@ -92,7 +92,23 @@ export interface PromptsPageProps extends ListPageProps {
     prompts: PaginatedResource<PromptSummary>;
 }
 
+/** Будущий запрос публикации: одна строка на канал, источник задан одним из трёх идентификаторов. */
+export interface ScheduledPost {
+    id: number;
+    project_id: number;
+    channel_id: number;
+    prompt_id: number | null;
+    episode_assembly_id: number | null;
+    series_assembly_id: number | null;
+    part_number: number | null;
+    scheduled_at: string;
+    title: string | null;
+    channel_name: string;
+    platform: ChannelType;
+}
+
 export interface DashboardPageProps extends SharedData {
+    scheduledPosts: ScheduledPost[];
     stats: { prompts: number; pending: number; ready: number; posts: number };
     recentPrompts: ResourceCollection<PromptSummary>;
     recentPosts: ResourceCollection<PostSummary>;

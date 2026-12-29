@@ -8,6 +8,7 @@ use App\Classes\Publications\PublicationReference;
 use App\Data\GetPostsListData;
 use App\Data\PostData;
 use App\Enums\ChannelType;
+use App\Enums\PublicationStatus;
 use App\Enums\SortDirection;
 use App\Models\Channel;
 use App\Models\Post;
@@ -66,14 +67,7 @@ readonly class PostRepository extends EloquentRepository
             ])
             ->selectRaw("COALESCE(receipt.published_at, posts.created_at) as event_at, 'published' as status, 'post' as kind");
 
-        $requests = PublicationRequest::query()
-            ->join('channels', 'channels.id', '=', 'publication_requests.channel_id')
-            ->where('publication_requests.created_by', $owner->id)
-            ->where('channels.owner_id', $owner->id)
-            ->where(fn(Builder $query) => $query->whereRelation('prompt.project', 'owner_id', $owner->id)
-                ->orWhereRelation('assembly.episodeRevision.episode.series.project', 'owner_id', $owner->id)
-                ->orWhereRelation('seriesAssembly.series.project', 'owner_id', $owner->id))
-            ->whereNotExists(fn(QueryBuilder $query) => $query->selectRaw('1')->from('posts')->whereColumn('posts.publication_request_id', 'publication_requests.id'))
+        $requests = $this->outstandingRequests($owner)
             ->select(['publication_requests.id', 'publication_requests.payload->title as title'])
             ->selectRaw('NULL as url')
             ->addSelect([
@@ -93,6 +87,40 @@ readonly class PostRepository extends EloquentRepository
             ->when(filled($filters->search), fn($query) => $query->whereLike('title', '%' . $filters->search . '%'))
             ->orderBy('created_at', $order->value)->orderBy('kind')->orderBy('id', $order->value)
             ->paginate($filters->perPage ?? 10, page: $filters->page ?? 1)->withQueryString();
+    }
+
+    /** @return Builder<PublicationRequest> */
+    private function outstandingRequests(User $owner): Builder
+    {
+        return PublicationRequest::query()
+            ->join('channels', 'channels.id', '=', 'publication_requests.channel_id')
+            ->where('publication_requests.created_by', $owner->id)
+            ->where('channels.owner_id', $owner->id)
+            ->leftJoin('prompts', 'prompts.id', '=', 'publication_requests.prompt_id')
+            ->leftJoin('episode_assemblies', 'episode_assemblies.id', '=', 'publication_requests.episode_assembly_id')
+            ->leftJoin('episode_revisions', 'episode_revisions.id', '=', 'episode_assemblies.episode_revision_id')
+            ->leftJoin('episodes', 'episodes.id', '=', 'episode_revisions.episode_id')
+            ->leftJoin('series_assemblies', 'series_assemblies.id', '=', 'publication_requests.series_assembly_id')
+            ->leftJoin('series', 'series.id', '=', DB::raw('COALESCE(episodes.series_id, series_assemblies.series_id)'))
+            ->join('projects', 'projects.id', '=', DB::raw('COALESCE(prompts.project_id, series.project_id)'))
+            ->where('projects.owner_id', $owner->id)
+            ->whereNotExists(fn(QueryBuilder $query) => $query->selectRaw('1')->from('posts')->whereColumn('posts.publication_request_id', 'publication_requests.id'));
+    }
+
+    /** @return Collection<int, PublicationRequest> */
+    public function scheduledForDashboard(User $owner): Collection
+    {
+        return $this->outstandingRequests($owner)
+            ->where('publication_requests.status', PublicationStatus::PLANNED)
+            ->where('publication_requests.scheduled_at', '>', now())
+            ->whereNull('publication_requests.error_message')
+            ->whereNull('publication_requests.submitted_at')
+            ->whereNull('publication_requests.published_at')
+            ->orderBy('publication_requests.scheduled_at')->orderBy('publication_requests.id')
+            ->get(['publication_requests.id', 'projects.id as project_id', 'publication_requests.channel_id',
+                'publication_requests.prompt_id', 'publication_requests.episode_assembly_id', 'publication_requests.series_assembly_id',
+                'publication_requests.part_number', 'publication_requests.scheduled_at', 'publication_requests.payload->title as title',
+                'channels.name as channel_name', 'channels.type as platform']);
     }
 
     /** @return LazyCollection<int, Post> */

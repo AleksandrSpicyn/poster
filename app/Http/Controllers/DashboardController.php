@@ -74,6 +74,7 @@ class DashboardController
      * @responseField props.recentPosts.data[].channel string props.recentPosts.data[].channel.
      * @responseField props.recentPosts.data[].url string props.recentPosts.data[].url.
      * @responseField props.recentPosts.data[].created_at string props.recentPosts.data[].created_at.
+     * @responseField props.scheduledPosts object[] Будущие публикации владельца в порядке отправки.
      * @responseField props.stats object Счётчики всей истории приложения.
      * @responseField props.stats.prompts integer Всего генераций.
      * @responseField props.stats.pending integer Генерации без готового ролика, включая ожидающие продолжения.
@@ -88,6 +89,7 @@ class DashboardController
 
         return inertia('Dashboard', [
             'analytics' => fn(): PublicationMetricsData => $analytics->run($owner, $period, includeProduction: true),
+            'scheduledPosts' => $dashboard->scheduledPosts,
             'stats' => $dashboard->stats,
             'recentPrompts' => fn() => PromptResource::collection(($dashboard->recentPrompts)()),
             'recentPosts' => fn() => PostResource::collection(($dashboard->recentPosts)()),

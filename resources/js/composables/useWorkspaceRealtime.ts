@@ -11,7 +11,7 @@ export const workspaceSubscription: InjectionKey<Readonly<Ref<boolean>>> = Symbo
 const liveProps: Record<string, string[]> = {
     'Billing/Workspace': ['sources', 'history'],
     PublicationAnalytics: ['analytics'],
-    Dashboard: ['analytics', 'stats', 'recentPrompts', 'recentPosts'],
+    Dashboard: ['analytics', 'scheduledPosts', 'stats', 'recentPrompts', 'recentPosts'],
     'Projects/Index': ['projects'],
     'Projects/Show': ['project', 'prompts', 'series', 'characters', 'episodes', 'opusClips'],
     'Series/Index': ['series'],
@@ -30,9 +30,9 @@ const affectedProps: Record<string, string[]> = {
     Project: ['parameters', 'projects', 'project', 'prompts', 'series', 'channels', 'destinations'],
     OpusClipMetric: ['analytics', 'opusClips'],
     PublicationObservation: ['analytics'],
-    Channel: ['analytics', 'channels', 'projects', 'project', 'destinations', 'requests', 'posts', 'recentPosts'],
+    Channel: ['analytics', 'channels', 'projects', 'project', 'destinations', 'requests', 'posts', 'recentPosts', 'scheduledPosts'],
     Prompt: ['prompts', 'projects', 'project', 'stats', 'recentPrompts', 'episode', 'assemblies'],
-    Post: ['posts', 'recentPosts', 'stats', 'requests', 'project', 'publications'],
+    Post: ['posts', 'recentPosts', 'scheduledPosts', 'stats', 'requests', 'project', 'publications'],
     Series: ['parameters', 'series', 'project', 'projects', 'episodes', 'release_started'],
     Character: ['characters', 'character', 'series'],
     CharacterRevision: ['revisions', 'characters', 'character', 'series'],
@@ -43,7 +43,7 @@ const affectedProps: Record<string, string[]> = {
     GenerationOperation: ['episode', 'prompts', 'recentPrompts'],
     EpisodeAssembly: ['parameters', 'assemblies', 'episode', 'episodes', 'sourceAssembly', 'publications'],
     SeriesAssembly: ['assembly', 'series', 'assemblies', 'project'],
-    PublicationRequest: ['publications', 'requests', 'series', 'episode', 'project', 'release_started'],
+    PublicationRequest: ['scheduledPosts', 'publications', 'requests', 'series', 'episode', 'project', 'release_started'],
     ProductionRun: ['projects', 'project', 'series', 'episode', 'episodes'],
 };
 

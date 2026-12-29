@@ -22,6 +22,7 @@ class GetDashboard
             fn(): DashboardStatsData => $this->stats($owner),
             fn(): Collection => $this->prompts->recentForDashboard($owner),
             fn(): Collection => $this->posts->recentForDashboard($owner),
+            fn(): Collection => $this->posts->scheduledForDashboard($owner),
         );
     }
 

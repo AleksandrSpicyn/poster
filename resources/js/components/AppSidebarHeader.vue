@@ -17,7 +17,10 @@ function toggleTheme() {
 const route = useRoute();
 const studio = { title: 'Обзор', href: route('dashboard') };
 const parentTrail = computed(() => props.breadcrumbs.at(-1)?.href.startsWith('#'));
-const mobileReturn = computed(() => props.breadcrumbs.at(-2) ?? (props.breadcrumbs[0]?.href !== studio.href ? studio : undefined));
+const hasTrail = computed(() => props.breadcrumbs.length > 0);
+const mobileReturn = computed(() =>
+    hasTrail.value ? (props.breadcrumbs.at(-2) ?? (props.breadcrumbs[0].href !== studio.href ? studio : undefined)) : undefined,
+);
 const { openMobile, setOpenMobile } = useSidebar();
 </script>
 <template>
@@ -37,9 +40,11 @@ const { openMobile, setOpenMobile } = useSidebar();
         </button>
         <Breadcrumbs v-if="parentTrail" class="mobile-parent-trail min-[700px]:hidden" :breadcrumbs="breadcrumbs" />
         <div class="hidden min-w-0 flex-1 items-center gap-4 min-[700px]:flex">
-            <Link v-if="!parentTrail && !seriesHeader" class="text-muted-foreground shrink-0 text-sm" :href="route('dashboard')">Моя студия</Link>
-            <span v-if="!parentTrail && !seriesHeader" aria-hidden="true" class="text-muted-foreground">/</span
-            ><Breadcrumbs v-if="breadcrumbs.length" :breadcrumbs="breadcrumbs" />
+            <Link v-if="hasTrail && !parentTrail && !seriesHeader" class="text-muted-foreground shrink-0 text-sm" :href="route('dashboard')"
+                >Моя студия</Link
+            >
+            <span v-if="hasTrail && !parentTrail && !seriesHeader" aria-hidden="true" class="text-muted-foreground">/</span
+            ><Breadcrumbs v-if="hasTrail" :breadcrumbs="breadcrumbs" />
             <SidebarTrigger v-if="!seriesHeader" class="ml-auto size-11" />
         </div>
         <button

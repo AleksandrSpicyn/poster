@@ -6,18 +6,16 @@ import Heading from '@/components/Heading.vue';
 import PublicationMetrics from '@/components/PublicationMetrics.vue';
 import type { MetricsReport } from '@/types/analytics';
 import AppLayout from '@/layouts/AppLayout.vue';
-import type { BreadcrumbItem } from '@/types';
 import type { DashboardPageProps } from '@/types/content';
 import { Head, Link, usePage } from '@inertiajs/vue3';
 import { useRoute } from '@/composables/useRoute';
 
 const route = useRoute();
 const page = usePage<DashboardPageProps & { analytics: MetricsReport }>();
-const breadcrumbs: BreadcrumbItem[] = [{ title: 'Обзор', href: route('dashboard') }];
 </script>
 
 <template>
-    <AppLayout :breadcrumbs="page.url.includes('view=') ? [...breadcrumbs, { title: 'Показатели публикаций', href: page.url }] : breadcrumbs">
+    <AppLayout>
         <Head title="Обзор студии" />
         <div v-if="!page.props.analytics.projects.length" class="workspace-page first-workspace">
             <header class="first-header">
@@ -36,7 +34,7 @@ const breadcrumbs: BreadcrumbItem[] = [{ title: 'Обзор', href: route('dashb
                 </div>
             </section>
         </div>
-        <PublicationMetrics v-else :report="page.props.analytics" />
+        <PublicationMetrics v-else :report="page.props.analytics" :scheduled-posts="page.props.scheduledPosts" />
     </AppLayout>
 </template>
 

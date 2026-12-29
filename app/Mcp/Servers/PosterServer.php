@@ -15,6 +15,7 @@ use App\Mcp\Tools\GetMetrics;
 use App\Mcp\Tools\GetShot;
 use App\Mcp\Tools\GetUnknownOutcomes;
 use App\Mcp\Tools\ListAssets;
+use App\Mcp\Tools\ListEpisodes;
 use App\Mcp\Tools\ListModels;
 use App\Mcp\Tools\ListSeries;
 use App\Mcp\Tools\ListTakes;
@@ -43,6 +44,7 @@ final class PosterServer extends Server
     protected array $tools = [
         ListModels::class,
         ListSeries::class,
+        ListEpisodes::class,
         ListAssets::class,
         GetAsset::class,
         GetEpisode::class,

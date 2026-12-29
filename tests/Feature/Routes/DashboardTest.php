@@ -5,12 +5,15 @@ declare(strict_types=1);
 use App\Enums\ChannelType;
 use App\Models\Channel;
 use App\Models\Episode;
+use App\Models\EpisodeAssembly;
 use App\Models\OpusClip;
 use App\Models\OpusSource;
 use App\Models\Post;
 use App\Models\Project;
 use App\Models\Prompt;
+use App\Models\PublicationRequest;
 use App\Models\Series;
+use App\Models\SeriesAssembly;
 use App\Models\Shot;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -205,4 +208,71 @@ test('ограничивает производство выбранными п�
             ->where('analytics.production.openEpisodes', 0)
             ->where('analytics.production.latestGeneration', null)
             ->where('analytics.production.latestPublication', null));
+});
+
+test('ближайшие публикации принадлежат владельцу и не зависят от периода статистики', function (): void {
+    $owner = workspaceOwner();
+    $foreign = User::factory()->create();
+    $channel = Channel::factory()->recycle($owner)->create(['name' => 'Видео', 'type' => ChannelType::YOUTUBE]);
+    $slot = now()->addDays(40)->startOfHour();
+
+    foreach ([
+        ['scheduled_at' => $slot->copy()->addDay()],
+        ['scheduled_at' => $slot],
+        ['scheduled_at' => null],
+        ['scheduled_at' => now()->subMinute()],
+        ['status' => 'submission_unknown'],
+        ['error_message' => 'retry'],
+        ['created_by' => $foreign->id],
+        ['channel_id' => Channel::factory()->recycle($foreign)->create()->id],
+        ['prompt_id' => Prompt::factory()->recycle($foreign)->create()->id],
+    ] as $index => $changes) {
+        PublicationRequest::query()->create($changes + [
+            'prompt_id' => Prompt::factory()->recycle($owner)->create()->id, 'created_by' => $owner->id, 'channel_id' => $channel->id,
+            'scheduled_at' => $slot->copy()->addDays($index), 'status' => 'planned',
+            'payload' => ['title' => "Выпуск $index", 'description' => 'private'],
+        ]);
+    }
+
+    foreach ([7, 14, 30] as $days) {
+        actingAs($owner)->get(route('dashboard', ['days' => $days]))
+            ->assertOk()->assertInertia(fn(Assert $page): Assert => $page
+            ->has('scheduledPosts', 2)
+            ->where('scheduledPosts.0.title', 'Выпуск 1')
+            ->where('scheduledPosts.0.scheduled_at', $slot->toISOString())
+            ->where('scheduledPosts.0.channel_name', 'Видео')
+            ->where('scheduledPosts.0.platform', 'youtube')
+            ->missing('scheduledPosts.0.payload')
+            ->where('scheduledPosts.1.title', 'Выпуск 0'));
+    }
+});
+
+test('расписание отличает части серии и связывает каналы одной сборки без передачи её содержимого', function (): void {
+    $owner = workspaceOwner();
+    $project = Project::factory()->for($owner, 'owner')->create();
+    $assembly = EpisodeAssembly::factory()->recycle($project)->create();
+    $film = SeriesAssembly::factory()->recycle($project)->create();
+    $first = Channel::factory()->recycle($owner)->create();
+    $second = Channel::factory()->recycle($owner)->create();
+    $slot = now()->addDay();
+
+    foreach ([$first, $second, $first, $second] as $i => $channel) {
+        PublicationRequest::query()->create([
+            'created_by' => $owner->id, 'channel_id' => $channel->id, 'scheduled_at' => $slot, 'status' => 'planned',
+            'episode_assembly_id' => $i === 3 ? null : $assembly->id, 'series_assembly_id' => $i === 3 ? $film->id : null,
+            'part_number' => $i === 2 ? 2 : 1, 'payload' => ['title' => 'Одинаковое название'],
+        ]);
+    }
+
+    actingAs($owner)->get(route('dashboard'))->assertOk()
+        ->assertInertia(fn(Assert $page): Assert => $page
+            ->has('scheduledPosts', 4)
+            ->where('scheduledPosts.0.project_id', $project->id)
+            ->where('scheduledPosts.0.episode_assembly_id', $assembly->id)
+            ->where('scheduledPosts.1.episode_assembly_id', $assembly->id)
+            ->where('scheduledPosts.1.channel_id', $second->id)
+            ->where('scheduledPosts.2.part_number', 2)
+            ->where('scheduledPosts.3.series_assembly_id', $film->id)
+            ->where('scheduledPosts.3.project_id', $project->id)
+            ->missing('scheduledPosts.3.manifest'));
 });

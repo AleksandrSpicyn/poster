@@ -4,6 +4,8 @@ import { Link, usePage } from '@inertiajs/vue3';
 import { useRoute } from '@/composables/useRoute';
 import Heading from '@/components/Heading.vue';
 import ProjectArtwork from '@/components/projects/ProjectArtwork.vue';
+import BestPublications from '@/components/BestPublications.vue';
+import ScheduledPublications from '@/components/ScheduledPublications.vue';
 import PublicationMetricsFilter from '@/components/PublicationMetricsFilter.vue';
 import PublicationPlatformBreakdown from '@/components/PublicationPlatformBreakdown.vue';
 import PublicationCounters from '@/components/PublicationCounters.vue';
@@ -11,10 +13,12 @@ import PublicationOverviewChart from '@/components/PublicationOverviewChart.vue'
 import ChannelObservationReport from '@/components/ChannelObservationReport.vue';
 import PublicationReport from '@/components/PublicationReport.vue';
 import { Button } from '@/components/ui/button';
-import { rankedPublications, platformShares, amount, counterNames, metricPeriods, platformNames, rangeLabel, signed } from '@/lib/analytics';
+import { rankedPublications, platformShares, counterNames, metricPeriods, platformNames, rangeLabel, signed } from '@/lib/analytics';
 import type { AnalyticsFilters, Counter, MetricsReport, PublicationTimeline } from '@/types/analytics';
+import type { ScheduledPost } from '@/types/content';
 
-const props = defineProps<{ report: MetricsReport; detail?: boolean }>();
+const quickPeriods = [7, 14, 30];
+const props = defineProps<{ report: MetricsReport; detail?: boolean; scheduledPosts?: ScheduledPost[] }>();
 const page = usePage();
 const route = useRoute();
 const filters = computed(() => props.report.filters);
@@ -80,17 +84,30 @@ const dashboardCards = computed(() => Object.entries(names).map(([key, label]) =
         :interval="interval"
         :ranked="list"
     />
-    <div v-else class="workspace-page analytics-screen" :data-view="view">
+    <div v-else class="workspace-page analytics-screen" :data-view="view" :data-detail="detail || undefined">
         <header class="analytics-header">
-            <Heading :title="detail ? 'Аналитика публикаций' : 'Обзор студии'" :description="view === 'overview' ? scope : undefined" />
-            <Button v-if="view === 'overview'" as-child>
-                <Link :href="url('filters')">{{ detail ? 'Изменить фильтры' : 'Выбрать период' }}</Link>
-            </Button>
+            <Heading :title="detail ? 'Аналитика публикаций' : 'Обзор студии'" :description="detail && view === 'overview' ? scope : undefined" />
+            <div v-if="view === 'overview'" class="header-actions">
+                <div v-if="!detail" class="quick-periods" role="group" aria-label="Период">
+                    <Button v-for="days in quickPeriods" :key="days" as-child size="sm" variant="outline">
+                        <Link
+                            :href="url('overview', { days, from: null, to: null })"
+                            :only="['analytics']"
+                            :aria-current="period?.days === days ? 'true' : undefined"
+                            preserve-scroll
+                            preserve-state
+                            >{{ days }} дней</Link
+                        >
+                    </Button>
+                </div>
+                <Button as-child class="filters-link">
+                    <Link :href="url('filters')">{{ detail ? 'Изменить фильтры' : 'Выбрать период' }}</Link>
+                </Button>
+            </div>
         </header>
         <template v-if="view === 'overview'">
-            <section class="counter-section" aria-labelledby="dashboard-counters-title">
-                <h2 id="dashboard-counters-title">Последние показатели за выбранный период</h2>
-                <p class="secondary">{{ interval }}</p>
+            <section class="counter-section" aria-label="Показатели публикаций">
+                <p v-if="detail" class="secondary">{{ interval }}</p>
                 <PublicationCounters :items="dashboardCards" />
             </section>
             <div class="analytics-panels">
@@ -103,18 +120,17 @@ const dashboardCards = computed(() => Object.entries(names).map(([key, label]) =
                     :coverage-href="url('coverage', {}, selected, true)"
                 />
             </div>
-            <section v-if="bestPublications.length" class="best-publications">
-                <h2>Лучшие публикации</h2>
-                <Link v-for="p in bestPublications" :key="p.key" class="publication-link" :href="url('publication', {}, p, true)">
-                    <ProjectArtwork :name="p.title" :cover="report.projects.find((x) => x.id === p.projectId)?.cover" /><span
-                        ><strong>{{ p.title }}</strong
-                        ><small
-                            >{{ platformNames[p.platform] ?? p.platform }} ·
-                            {{ amount(p.latest[metric]) + ' · ' + names[metric].toLowerCase() }}</small
-                        ></span
-                    >
-                </Link>
-            </section>
+            <div class="publication-panels" :class="{ single: !scheduledPosts }">
+                <BestPublications
+                    :publications="bestPublications"
+                    :projects="report.projects"
+                    :metric="metric"
+                    :period="period?.caption ?? 'за период'"
+                    :ranking-href="url('drill')"
+                    :publication-href="(publication) => url('publication', {}, publication, true)"
+                />
+                <ScheduledPublications v-if="scheduledPosts" :posts="scheduledPosts" :projects="report.projects" />
+            </div>
         </template>
         <div v-else class="analytics-columns">
             <PublicationMetricsFilter :report="report" :detail="detail" @select-project="filterProject = $event" />
@@ -139,19 +155,35 @@ const dashboardCards = computed(() => Object.entries(names).map(([key, label]) =
 .analytics-header h1 {
     overflow-wrap: anywhere;
 }
-.analytics-header [data-slot='button'] {
-    min-height: 44px;
+.analytics-screen:not([data-detail]) .analytics-header {
+    align-items: center;
+}
+.header-actions,
+.quick-periods {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.header-actions {
+    flex-shrink: 0;
+    justify-content: flex-end;
+}
+.header-actions .filters-link {
     font-weight: 700;
 }
+.quick-periods [aria-current] {
+    background: var(--accent);
+    color: var(--ring);
+    border-color: var(--ring);
+}
 .secondary,
-.publication-link small,
 .report-card small {
     display: block;
     color: var(--muted-foreground);
     font-size: 14px;
 }
 .counter-section .secondary {
-    margin: 4px 0 10px;
+    margin: 0 0 10px;
 }
 .analytics-panels {
     display: grid;
@@ -161,44 +193,23 @@ const dashboardCards = computed(() => Object.entries(names).map(([key, label]) =
 .analytics-panels .studio-panel {
     min-height: 322px;
 }
-.counter-section h2,
 .analytics-panels h2,
-.analytics-columns h2,
-.best-publications h2 {
+.analytics-columns h2 {
     margin: 0 0 10px;
     font-size: 20px;
     font-weight: 700;
 }
-.counter-section > h2 {
-    font-family: var(--font-sans);
-    line-height: 1.4;
-    margin-bottom: 0;
-}
 .platforms-panel {
     padding: 16px 24px;
 }
-.best-publications h2 {
-    margin-bottom: 14px;
-}
-.publication-link {
-    overflow-wrap: anywhere;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin: 8px 0;
+.publication-panels {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    gap: 16px;
 }
 .report-card > div {
     height: 112px;
     border-radius: 8px;
-}
-.publication-link > div:first-child {
-    height: 54px;
-    width: 80px;
-    border-radius: 8px;
-    flex: none;
-}
-.publication-link small {
-    margin-top: 4px;
 }
 .analytics-screen[data-view='filters'] {
     padding-top: 18px;
@@ -220,7 +231,8 @@ const dashboardCards = computed(() => Object.entries(names).map(([key, label]) =
     margin: 10px 0 0;
 }
 @media (min-width: 1920px) {
-    .analytics-panels {
+    .analytics-panels,
+    .publication-panels {
         grid-template-columns: minmax(0, 1.835fr) minmax(0, 1fr);
     }
 }
@@ -228,7 +240,7 @@ const dashboardCards = computed(() => Object.entries(names).map(([key, label]) =
 @media (min-width: 1920px) {
     .analytics-panels,
     .counter-section,
-    .best-publications,
+    .publication-panels,
     .analytics-columns {
         max-width: 1440px;
         width: 100%;
@@ -253,9 +265,20 @@ const dashboardCards = computed(() => Object.entries(names).map(([key, label]) =
         display: grid;
         justify-content: start;
     }
-    .analytics-header > [data-slot='button'] {
-        justify-self: start;
+    .header-actions {
+        justify-content: flex-start;
     }
+    .publication-panels {
+        grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    }
+}
+@media (max-width: 899px) {
+    .publication-panels {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+.publication-panels.single {
+    grid-template-columns: minmax(0, 1fr);
 }
 @media (max-width: 767px) {
     .analytics-panels {

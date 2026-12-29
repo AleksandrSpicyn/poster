@@ -76,7 +76,13 @@ function reset() {
 function choosePeriod(event: Event) {
     const v = (event.target as HTMLSelectElement).value;
     custom.value = v === 'custom';
-    if (!custom.value) draft.days = Number(v);
+    if (!custom.value) {
+        draft.days = Number(v);
+    } else if (!draft.from) {
+        const today = Date.now();
+        draft.to = new Date(today).toISOString().slice(0, 10);
+        draft.from = new Date(today - (draft.days - 1) * 86_400_000).toISOString().slice(0, 10);
+    }
 }
 function toggle(id: number, event: Event) {
     draft.exclude_channels = (event.target as HTMLInputElement).checked
