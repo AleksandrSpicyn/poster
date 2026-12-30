@@ -8,9 +8,11 @@ use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
 use App\Jobs\SubmitShotGenerationJob;
 use App\Mcp\Servers\PosterServer;
+use App\Mcp\Tools\EstimateCost;
 use App\Mcp\Tools\SubmitGeneration;
 use App\Models\GenerationOperation;
 use App\Models\ProductionRun;
+use App\Models\Project;
 use App\Models\Prompt;
 use App\Models\Series;
 use App\Models\Shot;
@@ -105,3 +107,37 @@ test('закрывает временное согласование при из
     ['run', 'development_approval_unavailable'], ['cap', 'development_budget_exceeded'],
     ['rights', 'development_rights_changed'], ['grant', 'invalid_arguments'],
 ]);
+
+test('владелец видит цену конкретного кадра без разрешения запуска и без доступа к чужому проекту', function (): void {
+    Storage::fake('local');
+    Bus::fake();
+    $ctx = episodeHttpFixture();
+    $series = $ctx['episode']->series()->firstOrFail();
+    $anchor = Project::factory()->create(['owner_id' => $series->project()->firstOrFail()->owner_id]);
+    $foreign = Series::factory()->create();
+    $asset = $series->addMedia(base_path('tests/Fixtures/portrait.png'))->preservingOriginal()->toMediaCollection(Series::ASSETS);
+    $job = developmentVideoOperation($series, $ctx['shot'], 1, ['episode_revision_id' => $ctx['revision']->id]);
+    $args = ['project_id' => $series->project_id, 'series_id' => $series->id, 'shot_id' => $ctx['shot']->id, 'operation_id' => $job->id];
+    config(['production.mcp_read_project_id' => $anchor->id, 'production.mcp_submit_enabled' => true]);
+
+    PosterServer::tool(EstimateCost::class, [...$args, 'asset_id' => $asset->id])->assertOk()
+        ->assertStructuredContentPaths([
+            'ready' => true, 'pricing_status' => 'estimated', 'quote.currency' => 'USD', 'quote.estimated_cents' => 62,
+            'operation_id' => $job->id, 'prompt_id' => $job->prompt_id, 'frame_media_id' => $asset->id,
+            'frame_sha256' => hash_file('sha256', $asset->getPath()), 'input_hash' => Snapshot::hash($job->request_snapshot),
+            'video_prompt' => 'A hand closes the door.',
+        ])->assertStructuredContentPath('payload_hash', static fn(string $hash): bool => strlen($hash) === 64);
+    PosterServer::tool(EstimateCost::class, $args)->assertStructuredContentPath('frame_media_id', static fn(int $id): bool => $id !== $asset->id);
+    PosterServer::tool(EstimateCost::class, [...$args, 'project_id' => $foreign->project_id])->assertHasErrors(['project_access_denied']);
+    PosterServer::tool(EstimateCost::class, [...$args, 'operation_id' => -1])->assertHasErrors(['invalid_arguments']);
+    PosterServer::tool(EstimateCost::class, [...$args, 'animatic_id' => 1])->assertHasErrors(['invalid_arguments']);
+    PosterServer::tool(EstimateCost::class, [...$args, 'operation_id' => $job->id + 1])->assertHasErrors(['operation_not_found']);
+    PosterServer::tool(EstimateCost::class, [...$args, 'asset_id' => $asset->id + 500])->assertStructuredContentPath('ready', false);
+    PosterServer::tool(SubmitGeneration::class, $args)->assertHasErrors(['project_access_denied']);
+    expect($job->refresh()->status)->toBe(GenerationOperationStatus::FRAME_REVIEW)
+        ->and(data_get($job->result_snapshot, 'submit_approval'))->toBeNull();
+    $job->update(['request_snapshot' => [...$job->request_snapshot, 'video_prompt' => 'Another action.']]);
+    PosterServer::tool(EstimateCost::class, $args)->assertStructuredContentPath('ready', false);
+    Bus::assertNothingDispatched();
+    Http::assertNothingSent();
+});
