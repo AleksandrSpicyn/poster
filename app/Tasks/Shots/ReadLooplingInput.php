@@ -7,7 +7,6 @@ namespace App\Tasks\Shots;
 use App\Classes\Generators\VoiceSample;
 use App\Classes\Media\ReadableMediaFile;
 use App\Classes\Story\Snapshot;
-use App\Enums\AssetUsageRights;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
 use App\Enums\VideoProvider;
@@ -43,11 +42,9 @@ final readonly class ReadLooplingInput
             && Snapshot::hash($pin) === $binding, 404);
 
         $media = $this->media->findOrFail($pin['media_id']);
-        $rights = $media->getCustomProperty('rights', 'unknown');
         abort_unless($media->disk === 's3' && $media->model_type === ($pin['model_type'] ?? null)
             && (int) $media->model_id === ($pin['model_id'] ?? null)
-            && WorkspaceOwner::id($media) === $owner->id
-            && ! AssetUsageRights::prohibitsUse($rights) && $rights === ($pin['rights'] ?? null), 404);
+            && WorkspaceOwner::id($media) === $owner->id, 404);
 
         $workspace = Storage::disk('local')->path('media-http-exports');
         File::ensureDirectoryExists($workspace, 0700);

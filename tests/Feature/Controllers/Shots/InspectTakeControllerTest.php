@@ -93,7 +93,7 @@ test('инспектор сверяет постановку с разрешён
         'video_references' => [['media_id' => $asset->id, 'sha256' => $variant === 'changed' ? str_repeat('a', 64) : $hash]],
     ]]);
     $take->addMedia(base_path('tests/Fixtures/shot.mp4'))->preservingOriginal()->toMediaCollection(Prompt::SHOT_VIDEO);
-    $attached = $variant === 'valid';
+    $attached = in_array($variant, ['valid', 'revoked'], true);
     Process::fake(['*codex*' => function (PendingProcess $process) use ($attached, $hash) {
         $references = File::files($process->path . '/references');
         $received = array_map(static fn(SplFileInfo $file): string|false => hash_file('sha256', $file->getPathname()), $references);
@@ -132,7 +132,7 @@ test('инспектор сверяет начало дубля с фактич�
         'idempotency_key' => 'opening-role', 'request_snapshot' => [],
         'result_snapshot' => ['submission_payload' => $payload, 'opening_frame_sha256' => $variant === 'changed' ? str_repeat('b', 64) : $hash,
             'approved_frame_id' => $variant === 'take' ? null : $frame->id]]);
-    $attached = $expectedMode !== null && in_array($variant, ['series', 'take'], true);
+    $attached = $expectedMode !== null && in_array($variant, ['series', 'take', 'revoked'], true);
     Process::fake(['*codex*' => function (PendingProcess $process) use ($hash, $attached) {
         $references = File::files($process->path . '/references');
         expect(in_array($hash, array_map(static fn(SplFileInfo $file): string|false => hash_file('sha256', $file->getPathname()), $references), true))->toBe($attached);
@@ -161,7 +161,7 @@ test('инспектор сверяет начало дубля с фактич�
     'Seedance первый кадр' => [['content' => [['role' => 'first_frame', 'image_url' => ['url' => 'https://media.invalid/opening-frame']]]], 'first_frame', 'series'],
     'Seedance композиция' => [['content' => [['role' => 'reference_image', 'image_url' => ['url' => 'https://media.invalid/opening-frame']]]], 'references', 'series'],
     'изменился файл' => [['first_frame_url' => 'https://media.invalid/opening-frame'], 'first_frame', 'changed'],
-    'отозваны права' => [['first_frame_url' => 'https://media.invalid/opening-frame'], 'first_frame', 'revoked'],
+    'устаревшая метка' => [['first_frame_url' => 'https://media.invalid/opening-frame'], 'first_frame', 'revoked'],
     'чужой сериал' => [['first_frame_url' => 'https://media.invalid/opening-frame'], 'first_frame', 'foreign'],
     'нет сохранённой роли' => [[], null, 'series'],
 ]);
@@ -499,7 +499,7 @@ test('инспектор получает только использованн�
     expect(TakeReview::query()->count())->toBe(0);
 })->with([
     ['opening', true], ['invalid', true], ['duplicate', true], ['video', true], ['unused', false], ['changed', false],
-    ['revoked', false], ['foreign', false], ['full', false],
+    ['revoked', true], ['foreign', false], ['full', false],
 ]);
 
 test('тишина в окне реплики требует полного измерения', function (int $samples, bool $quiet): void {

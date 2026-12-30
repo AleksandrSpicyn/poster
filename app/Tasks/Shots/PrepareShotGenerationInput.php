@@ -17,7 +17,6 @@ use App\Data\Shots\PinnedReferenceData;
 use App\Data\Shots\PinnedVoiceSampleData;
 use App\Data\Shots\ShotContinuationData;
 use App\Data\Shots\ShotVideoSettingsData;
-use App\Enums\AssetUsageRights;
 use App\Enums\SeriesAudioMode;
 use App\Enums\ShotCueKind;
 use App\Enums\TransitionMode;
@@ -577,18 +576,6 @@ TEXT;
 
         $consumedIds = array_values(array_unique([...$referenceMediaIds, ...array_column($videoReferences, 'media_id'), ...array_keys($assets),
             ...array_filter(array_map(static fn(PinnedCharacterData $character): ?int => $character->voice_sample?->media_id, $characters))]));
-        $rights = [];
-
-        foreach ($this->media->byIds($consumedIds) as $material) {
-            $status = $material->getCustomProperty('rights', 'unknown');
-
-            if (AssetUsageRights::prohibitsUse($status)) {
-                throw ValidationException::withMessages(['rights' => 'Использование материала №' . $material->id . ' ограничено.']);
-            }
-
-            $rights[$material->id] = $status;
-        }
-
         $castIds = array_column($characters, 'id');
         $newRevisions = $revision->characterRevisions->whereIn('id', $castIds)->filter(static fn($member): bool => $member->character?->current_revision_id !== null && $member->character->current_revision_id !== $member->id)
             ->map(static fn($member): array => ['pinned' => $member->id, 'current' => $member->character?->current_revision_id])->values()->all();
@@ -599,7 +586,7 @@ TEXT;
             ...($track === null ? [] : ['dialogue_track' => $track]),
             ...($missingDeliveryLines === [] ? [] : ['missing_dialogue_delivery_lines' => $missingDeliveryLines]),
             ...($lastFrame === null ? [] : ['last_frame' => $lastFrame]),
-            'asset_rights' => $rights,
+            'pinned_media_ids' => $consumedIds,
             ...($actor instanceof User ? ['actor_id' => $actor->id] : []),
             'series_id' => $series->id,
             'episode_revision_id' => $revision->id,

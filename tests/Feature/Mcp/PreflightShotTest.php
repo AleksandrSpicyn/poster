@@ -139,7 +139,7 @@ test('соседний план наследует реквизит и блок�
     Http::assertNothingSent();
 });
 
-test('компилятор различает конечный кадр, ограничения прав и требования к ракурсу', function (string $rights): void {
+test('компилятор учитывает конечный кадр и ракурс независимо от старых меток', function (string $rights): void {
     Storage::fake('local');
     $ctx = episodeHttpFixture();
     $series = $ctx['episode']->series()->firstOrFail();
@@ -160,8 +160,7 @@ test('компилятор различает конечный кадр, огр�
     PosterServer::tool(CompileRequest::class, $args)->assertStructuredContentPath('payload.content.2.role', 'last_frame')
         ->assertStructuredContentPath('payload.content.2.image_url.url', 'https://media.invalid/images/' . $frame->id . '/' . hash_file('sha256', $file));
     $frame->setCustomProperty('rights', $rights)->save();
-    PosterServer::tool(PreflightShot::class, $args)->assertStructuredContentPath('ready', false)
-        ->assertStructuredContentStructure(['errors' => ['rights']]);
+    PosterServer::tool(CompileRequest::class, $args)->assertStructuredContentPath('payload.content.2.role', 'last_frame');
     Http::assertNothingSent();
 })->with(['restricted', 'revoked']);
 

@@ -64,7 +64,7 @@ test('повтор разработки сохраняет одно разреш
     expect($operation->refresh()->result_snapshot['submit_approval'] ?? null)->toBe($grant)
         ->and(data_get($grant, 'approved_by'))->toBe($ctx['user']->id)
         ->and(data_get($grant, 'development'))->toBeTrue()
-        ->and(data_get($grant, 'warnings_hash'))->toBe(Snapshot::hash(['missing_dialogue_delivery_lines' => [1], 'unverified_rights_ids' => [$asset->id], 'frame_rights_unknown' => true]))
+        ->and(data_get($grant, 'warnings_hash'))->toBe(Snapshot::hash(['missing_dialogue_delivery_lines' => [1]]))
         ->and(data_get($grant, 'reserved_usd_cents'))->toBe(62)
         ->and($second->refresh()->status)->toBe(GenerationOperationStatus::FRAME_REVIEW)
         ->and(data_get($second->result_snapshot, 'submit_approval'))->toBeNull();
@@ -90,7 +90,6 @@ test('закрывает временное согласование при из
         'project' => config(['production.development_project_id' => $series->project_id + 1]),
         'cap' => config(['production.development_max_usd_cents' => 61]),
         'run' => $operation->update(['production_run_id' => ProductionRun::factory()->create()->id]),
-        'rights' => $asset->setCustomProperty('rights', 'restricted')->save(),
         'grant' => $args['snapshot_hash'] = str_repeat('a', 64),
         default => null,
     };
@@ -105,7 +104,7 @@ test('закрывает временное согласование при из
     ['disabled', 'development_approval_unavailable'], ['owner', 'development_approval_unavailable'],
     ['series', 'development_approval_unavailable'], ['project', 'development_approval_unavailable'],
     ['run', 'development_approval_unavailable'], ['cap', 'development_budget_exceeded'],
-    ['rights', 'development_rights_changed'], ['grant', 'invalid_arguments'],
+    ['grant', 'invalid_arguments'],
 ]);
 
 test('владелец видит цену конкретного кадра без разрешения запуска и без доступа к чужому проекту', function (): void {

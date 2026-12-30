@@ -11,6 +11,7 @@ use App\Models\GenerationOperation;
 use App\Models\Shot;
 use App\Repositories\DraftReceiptRepository;
 use App\Repositories\GenerationOperationRepository;
+use App\Repositories\MediaRepository;
 use App\Tasks\Shots\AssertShotGenerationContext;
 use App\Tasks\Shots\CompileShotPreview;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -32,6 +33,7 @@ final class EstimateCost extends PreparedShotTool
         private readonly AssertShotGenerationContext $guard,
         private readonly PrepareShotGenerationInputSubAction $prepare,
         private readonly DraftReceiptRepository $receipts,
+        private readonly MediaRepository $media,
         CompileShotPreview $compiler,
         private readonly GenerationOperationRepository $operations,
         private readonly PreviewVideoApprovalAction $preview,
@@ -126,6 +128,26 @@ final class EstimateCost extends PreparedShotTool
 
             if ($preview['frame_sha256'] !== ($receipt['frame_sha256'] ?? null)) {
                 throw ValidationException::withMessages(['frame' => 'Выбранный кадр изменился.']);
+            }
+
+            // Authenticate pre-migration receipts against their original snapshot format.
+            // This never grants approval or changes a stored snapshot.
+            if ($preview['input_hash'] !== ($receipt['input_hash'] ?? null)) {
+                $ids = $snapshot['pinned_media_ids'] ?? null;
+
+                $mediaIds = is_array($ids) ? array_values(array_filter($ids, 'is_int')) : [];
+
+                if ($mediaIds !== $ids) {
+                    throw ValidationException::withMessages(['video' => 'Не удалось сверить материалы дубля.']);
+                }
+                $legacy = $snapshot;
+                $legacy['asset_rights'] = [];
+
+                foreach ($this->media->byIds($mediaIds) as $material) {
+                    $legacy['asset_rights'][$material->id] = $material->getCustomProperty('rights', 'unknown');
+                }
+                unset($legacy['pinned_media_ids']);
+                $preview['input_hash'] = Snapshot::hash($legacy);
             }
 
             if ($preview['input_hash'] !== ($receipt['input_hash'] ?? null) || $preview['payload_hash'] !== ($receipt['payload_hash'] ?? null)) {

@@ -9,7 +9,6 @@ use App\Classes\Story\TakeSelection;
 use App\Data\Shots\PinnedReferenceData;
 use App\Data\Shots\ShotContinuationData;
 use App\Enums\AssemblyStatus;
-use App\Enums\AssetUsageRights;
 use App\Enums\SeriesOutputMode;
 use App\Enums\TransitionMode;
 use App\Models\EpisodeAssembly;
@@ -102,10 +101,6 @@ readonly class PrepareShotContinuation
                 if ($media instanceof Media && $native instanceof Media && $trimEndMs === null && ($shot->source_anchor['time_ms'] ?? 0) === 0) {
                     $checksum = $native->getCustomProperty('checksum');
 
-                    if (AssetUsageRights::prohibitsUse($native->getCustomProperty('rights'))) {
-                        throw ValidationException::withMessages(['rights' => 'Использование исходного кадра ограничено.']);
-                    }
-
                     if (! is_string($checksum) || $this->checksum($native) !== $checksum) {
                         throw ValidationException::withMessages(['source' => 'Финальный кадр исходного дубля изменился.']);
                     }
@@ -133,10 +128,6 @@ readonly class PrepareShotContinuation
             }
 
             if ($media instanceof Media) {
-                if (AssetUsageRights::prohibitsUse($media->getCustomProperty('rights'))) {
-                    throw ValidationException::withMessages(['rights' => 'Использование исходного видео ограничено.']);
-                }
-
                 $sourceMediaId = $media->id;
                 $sourceChecksum = $this->checksum($media);
 

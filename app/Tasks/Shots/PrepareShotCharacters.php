@@ -9,7 +9,6 @@ use App\Data\Episodes\ShotReferenceRequirementData;
 use App\Data\Shots\PinnedCharacterData;
 use App\Data\Shots\PinnedReferenceData;
 use App\Data\Shots\PinnedVoiceSampleData;
-use App\Enums\AssetUsageRights;
 use App\Enums\RevisionStatus;
 use App\Models\CharacterRevision;
 use App\Models\Shot;
@@ -49,7 +48,7 @@ readonly class PrepareShotCharacters
             $manual = $direction->reference_ids ?? [];
             $onScreen = $visible === null || in_array($character->character_id, $visible, true);
             $candidates = $character->getMedia(CharacterRevision::REFERENCES)->filter(function (Media $media) use ($criteria, $manual, $onScreen): bool {
-                if (! $onScreen || AssetUsageRights::prohibitsUse($media->getCustomProperty('rights'))) {
+                if (! $onScreen) {
                     return false;
                 }
 

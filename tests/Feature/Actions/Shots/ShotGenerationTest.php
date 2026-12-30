@@ -1017,10 +1017,10 @@ test('дубль передаёт закреплённую запись толь
     expect(Storage::disk('local')->allFiles('media-work'))->toBe([]);
 })->with([[true, 'local'], [false, 'local'], [true, 's3'], [false, 's3']]);
 
-test('не передаёт отозванный референс генератору стартового кадра', function (string $rights): void {
+test('передаёт референс независимо от старой метки', function (string $rights): void {
     ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
     Bus::fake();
-    mock(ImageGenerator::class)->shouldNotReceive('generate');
+    fakeSerialOpeningFrame();
     $take = app(RequestShotGenerationAction::class)->run($shot, $actor, requestKey: 'revoked-before-image');
     $operation = $take->generationOperations()->sole();
     $portrait = $shot->scene()->firstOrFail()->episodeRevision()->firstOrFail()->characterRevisions()->sole()
@@ -1029,12 +1029,12 @@ test('не передаёт отозванный референс генерат
 
     app(SubmitShotGenerationAction::class)->run($operation->id);
 
-    expect($operation->refresh()->status)->toBe(GenerationOperationStatus::FAILED)
-        ->and($take->generationOperations()->count())->toBe(1);
+    expect($operation->refresh()->status)->toBe(GenerationOperationStatus::SUCCEEDED)
+        ->and($take->generationOperations()->count())->toBe(2);
     Http::assertNothingSent();
 })->with(['restricted', 'revoked']);
 
-test('останавливает отправку после отзыва прав на закреплённый портрет', function (): void {
+test('останавливает отправку при удалении закреплённого портрета', function (): void {
     ['shot' => $shot, 'actor' => $actor] = serialShotFixture();
     Bus::fake();
     fakeSerialOpeningFrame();
@@ -1044,7 +1044,7 @@ test('останавливает отправку после отзыва пра
 
     $portrait = $shot->scene()->firstOrFail()->episodeRevision()->firstOrFail()
         ->characterRevisions()->sole()->getMedia(CharacterRevision::REFERENCES)->sole();
-    $portrait->setCustomProperty('rights', 'restricted')->save();
+    $portrait->delete();
     $video = $take->generationOperations()->where('stage', GenerationOperationStage::VIDEO)->sole();
 
     $submit->run($video->id);
@@ -1280,7 +1280,8 @@ test('передаёт закреплённый портрет в видео и 
 
     if ($variant === 'legacy_revocation') {
         $snapshot = $take->input_snapshot ?? throw new RuntimeException();
-        unset($snapshot['asset_rights']);
+        unset($snapshot['pinned_media_ids']);
+        $snapshot['asset_rights'] = [$portrait->id => 'revoked'];
         $take->update(['input_snapshot' => $snapshot, 'input_hash' => Snapshot::hash($snapshot)]);
         $video->update(['request_snapshot' => $snapshot]);
         $portrait->setCustomProperty('rights', 'revoked')->save();
@@ -1294,7 +1295,7 @@ test('передаёт закреплённый портрет в видео и 
 
     expect(Storage::disk('local')->allFiles('media-work'))->toBe([]);
 
-    if ($variant !== 'ready') {
+    if (! in_array($variant, ['ready', 'legacy_revocation'], true)) {
         Http::assertNothingSent();
         expect($video->refresh()->status)->toBe(GenerationOperationStatus::FAILED);
 
@@ -1409,7 +1410,7 @@ test('автоподбор сохраняет требования и явный
     'подмена файла' => ['changed', false],
     'не тот ракурс' => ['profile', false],
     'не та одежда' => ['wardrobe', false],
-    'права отозваны' => ['rights', false],
+    'старая метка' => ['rights', true],
 ]);
 
 test('слишком маленький референс останавливает создание дубля до внешних этапов', function (): void {
@@ -1672,7 +1673,14 @@ test('Loopling отправляет закреплённый кадр с нео�
         get($url)->assertNotFound();
         $store->put($openingPath, $frame);
         $opening->setCustomProperty('rights', 'revoked')->save();
-        get($url)->assertNotFound();
+        ob_start();
+
+        try {
+            get($url)->assertOk()->baseResponse->sendContent();
+            expect(ob_get_contents())->toBe($frame);
+        } finally {
+            ob_end_clean();
+        }
         $opening->forgetCustomProperty('rights')->save();
         $store->delete($openingPath);
         get($url)->assertServiceUnavailable();

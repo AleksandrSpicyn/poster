@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Actions\Shots\PrepareShotGenerationInputSubAction;
 use App\Actions\Shots\SaveOpeningFrameDraftAction;
+use App\Classes\Story\Snapshot;
 use App\Enums\RevisionStatus;
 use App\Models\Episode;
 use App\Models\Project;
@@ -11,6 +12,7 @@ use App\Models\Series;
 use App\Models\Shot;
 use App\Tasks\Shots\AssertShotGenerationContext;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -284,11 +286,27 @@ test('кадр можно перенести только через подтв�
     expect($snapshot['video_prompt'])->not->toContain($old);
     $args = ['project_id' => $series->project_id, 'series_id' => $series->id, 'shot_id' => $next->id, 'asset_id' => $receipt['frame_media_id']];
     $cost = draftCall($args, 'reader', 'poster_estimate_cost')->assertJsonPath('result.isError', false)->collect('result.structuredContent')->all();
+    expect($snapshot)->not->toHaveKey('asset_rights');
+    expect((array) $cost['warnings'])->not->toHaveKeys(['frame_rights_unknown', 'unverified_rights_ids']);
     expect($cost)->toMatchArray(['ready' => true, 'stage' => 'video', 'mode' => 'take_preview', 'revision_id' => $receipt['revision_id'],
         'expected_version' => $receipt['expected_version'], 'frame_media_id' => $receipt['frame_media_id'], 'frame_sha256' => $receipt['frame_sha256'],
         'input_hash' => $receipt['input_hash'], 'payload_hash' => $receipt['payload_hash'], 'quote' => $receipt['quote']])
         ->and($cost)->not->toHaveKeys(['operation_id', 'prompt_id', 'active_approval']);
     draftCall($args, 'reader', 'poster_estimate_cost')->assertJsonPath('result.structuredContent', $cost);
+    $legacy = $snapshot;
+
+    if (! is_array($snapshot['pinned_media_ids'])) {
+        throw new RuntimeException('Missing pinned media list');
+    }
+    $legacy['asset_rights'] = array_fill_keys(array_filter($snapshot['pinned_media_ids'], 'is_int'), 'unknown');
+    unset($legacy['pinned_media_ids']);
+    $row = DB::table('poster_draft_receipts')->where('request_id', $receipt['request_id']);
+    $row->update(['receipt' => json_encode([...$receipt, 'input_hash' => Snapshot::hash($legacy)], JSON_THROW_ON_ERROR)]);
+    draftCall($args, 'reader', 'poster_estimate_cost')->assertJsonPath('result.structuredContent.ready', true)
+        ->assertJsonPath('result.structuredContent.input_hash', Snapshot::hash($legacy));
+    $row->update(['receipt' => json_encode([...$receipt, 'input_hash' => str_repeat('0', 64)], JSON_THROW_ON_ERROR)]);
+    draftCall($args, 'reader', 'poster_estimate_cost')->assertJsonPath('result.structuredContent.ready', false);
+    $row->update(['receipt' => json_encode($receipt, JSON_THROW_ON_ERROR)]);
     draftCall([...$args, 'asset_id' => 99999], 'reader', 'poster_estimate_cost')->assertJsonPath('result.structuredContent.ready', false);
     draftCall([...$args, 'shot_id' => $current->id], 'reader', 'poster_estimate_cost')->assertJsonPath('result.structuredContent.ready', false);
     draftCall([...$args, 'source_prompt_id' => 1], 'reader', 'poster_estimate_cost')->assertJsonPath('result.content.0.text', 'invalid_arguments');

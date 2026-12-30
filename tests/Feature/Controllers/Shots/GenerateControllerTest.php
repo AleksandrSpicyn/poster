@@ -61,6 +61,11 @@ test('запуск дубля создаёт долговечный intent до 
 });
 
 test('подмена утверждённого изображения блокирует создание дубля', function (): void {
+    config([
+        'services.video.provider' => VideoProvider::SEEDANCE->value,
+        'services.seedance.model' => 'dreamina-seedance-2-0-mini-260615',
+        'services.seedance.resolution' => '720p',
+    ]);
     Storage::fake('local');
     $context = episodeHttpFixture();
     $reference = serialReferenceMedia($context['revision']->characterRevisions()->firstOrFail());
@@ -187,6 +192,11 @@ test('Flash разделяет первый кадр и последующие �
 })->with([false, true]);
 
 test('видео из материалов нельзя передать как изображение кадра', function (): void {
+    config([
+        'services.video.provider' => VideoProvider::SEEDANCE->value,
+        'services.seedance.model' => 'dreamina-seedance-2-0-mini-260615',
+        'services.seedance.resolution' => '720p',
+    ]);
     Storage::fake('local');
     $context = episodeHttpFixture();
     serialReferenceMedia($context['revision']->characterRevisions()->firstOrFail());

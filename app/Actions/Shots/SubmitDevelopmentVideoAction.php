@@ -68,10 +68,9 @@ final readonly class SubmitDevelopmentVideoAction
             }
 
             $preview = $this->preview->run($context->series, $context->prompt, $operation, $assetId);
-            $rights = $snapshot['asset_rights'] ?? null;
 
-            if (! is_array($rights) || ! $this->media->pinnedRightsMatch($rights)) {
-                throw ValidationException::withMessages(['approval' => 'development_rights_changed']);
+            if (! $this->media->pinnedMediaExist($snapshot, requireList: true)) {
+                throw ValidationException::withMessages(['approval' => 'development_media_missing']);
             }
             $estimate = $preview['estimate']['estimated_cents'] ?? null;
 

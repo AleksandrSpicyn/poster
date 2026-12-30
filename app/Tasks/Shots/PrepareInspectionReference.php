@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Tasks\Shots;
 
 use App\Classes\Media\ReadableMediaFile;
-use App\Enums\AssetUsageRights;
 use App\Models\CharacterRevision;
 use App\Models\Prompt;
 use App\Models\Series;
@@ -37,12 +36,6 @@ final readonly class PrepareInspectionReference
             return null;
         }
 
-        $rights = $media->getCustomProperty('rights', 'unknown');
-
-        if (AssetUsageRights::prohibitsUse($rights) || $rights !== data_get($snapshot, 'asset_rights.' . $id)) {
-            return null;
-        }
-
         return $this->image($media, $hash, $workspace . '/intermediate-reference', 'Planned intermediate composition');
     }
 
@@ -58,7 +51,7 @@ final readonly class PrepareInspectionReference
         $asset = $receipt['approved_frame_id'] ?? null;
         $media = $asset === null ? $take->getFirstMedia(Prompt::SHOT_IMAGE) : $series->getMedia(Series::ASSETS)->firstWhere('id', $asset);
 
-        if ($media === null || ! in_array($media->disk, ['local', 's3'], true) || AssetUsageRights::prohibitsUse($media->getCustomProperty('rights'))) {
+        if ($media === null || ! in_array($media->disk, ['local', 's3'], true)) {
             return null;
         }
 
@@ -99,11 +92,10 @@ final readonly class PrepareInspectionReference
                     continue;
                 }
 
-                $rights = $media->getCustomProperty('rights', 'unknown');
                 $pin = collect($person['references'])->first(static fn(mixed $pin): bool => data_get($pin, 'media_id') === $id);
                 $hash = data_get($pin, 'sha256');
 
-                if (! is_string($hash) || AssetUsageRights::prohibitsUse($rights) || $rights !== data_get($snapshot, 'asset_rights.' . $id)) {
+                if (! is_string($hash)) {
                     continue;
                 }
 

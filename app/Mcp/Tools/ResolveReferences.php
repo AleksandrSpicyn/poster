@@ -96,7 +96,6 @@ final class ResolveReferences extends PreparedShotTool
             'ready' => true,
             'opening_references' => $selected,
             'requirements' => $shot->direction()?->snapshot()['reference_requirements'] ?? [],
-            'rights' => (object) ($snapshot['asset_rights'] ?? []),
             'last_frame' => $snapshot['last_frame'] ?? null,
             'uses_previous_frame' => $continued,
             'source_frame_role' => match (true) {
@@ -120,7 +119,6 @@ final class ResolveReferences extends PreparedShotTool
             'ready' => $schema->boolean()->required(),
             'errors' => $schema->object(),
             'requirements' => $schema->array()->items($schema->object()),
-            'rights' => $schema->object(),
             'last_frame' => $schema->object()->nullable(),
             'opening_references' => $schema->array()->items($schema->object()),
             'uses_previous_frame' => $schema->boolean(),

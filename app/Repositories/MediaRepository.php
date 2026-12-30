@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Repositories;
 
 use App\Enums\AssemblyStatus;
-use App\Enums\AssetUsageRights;
 use App\Enums\UpscaleOperationStatus;
 use App\Models\Channel;
 use App\Models\CharacterRevision;
@@ -213,20 +212,25 @@ readonly class MediaRepository extends EloquentRepository
         return Media::query()->whereKey($ids)->get()->keyBy('id');
     }
 
-    /** @param array<array-key, mixed> $rights */
-    public function pinnedRightsMatch(array $rights): bool
+    /** @param array<string, mixed> $snapshot */
+    public function pinnedMediaExist(array $snapshot, bool $requireList = false): bool
     {
-        $materials = $this->byIds(array_map(intval(...), array_keys($rights)));
+        $ids = $snapshot['pinned_media_ids'] ?? null;
 
-        foreach ($rights as $id => $pinned) {
-            $material = $materials->get((int) $id);
-
-            if ($material === null || ! is_string($pinned) || AssetUsageRights::prohibitsUse($pinned) || $material->getCustomProperty('rights', 'unknown') !== $pinned) {
-                return false;
-            }
+        // Legacy snapshots keyed the consumed materials by ID.
+        if ($ids === null && is_array($snapshot['asset_rights'] ?? null)) {
+            $ids = array_keys($snapshot['asset_rights']);
         }
 
-        return true;
+        if ($ids === null) {
+            return ! $requireList;
+        }
+
+        if (! is_array($ids) || ! array_is_list($ids) || ! array_all($ids, static fn(mixed $id): bool => is_int($id) && $id > 0)) {
+            return false;
+        }
+
+        return $ids === [] || Media::query()->whereKey($ids)->count() === count($ids);
     }
 
     public function referenceByFileName(CharacterRevision $revision, string $fileName): ?Media

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Tasks\Shots;
 
 use App\Classes\Media\ReadableMediaFile;
-use App\Enums\AssetUsageRights;
 use App\Enums\SeriesAssetKind;
 use App\Models\Series;
 use Illuminate\Support\Facades\Process;
@@ -16,19 +15,13 @@ final class PinShotAnimatic
 {
     public function __construct(private readonly ReadableMediaFile $files) {}
 
-    /** @return array{media_id:int,sha256:string,duration_ms:int,rights:string} */
+    /** @return array{media_id:int,sha256:string,duration_ms:int} */
     public function run(Series $series, int $mediaId, int $maxSeconds): array
     {
         $asset = $series->getMedia(Series::ASSETS)->firstWhere('id', $mediaId);
 
         if ($asset === null || ! in_array($asset->disk, ['local', 's3'], true) || $asset->mime_type !== 'video/mp4' || $asset->getCustomProperty('kind') !== SeriesAssetKind::INSERT->value) {
             throw ValidationException::withMessages(['animatic_id' => 'Выберите MP4 из материалов этого сериала.']);
-        }
-
-        $rights = $asset->getCustomProperty('rights', 'unknown');
-
-        if (! is_string($rights) || AssetUsageRights::prohibitsUse($rights)) {
-            throw ValidationException::withMessages(['rights' => 'Использование аниматика ограничено.']);
         }
 
         $checksum = $asset->getCustomProperty('checksum');
@@ -55,6 +48,6 @@ final class PinShotAnimatic
             throw ValidationException::withMessages(['animatic_id' => "Нужен MP4 с видеодорожкой длительностью от 2 до $maxSeconds секунд."]);
         }
 
-        return ['media_id' => $mediaId, 'rights' => $rights, 'sha256' => $checksum, 'duration_ms' => (int) ceil((float) $seconds * 1000)];
+        return ['media_id' => $mediaId, 'sha256' => $checksum, 'duration_ms' => (int) ceil((float) $seconds * 1000)];
     }
 }

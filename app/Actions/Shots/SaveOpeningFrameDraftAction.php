@@ -9,7 +9,6 @@ use App\Classes\Generators\VideoGenerator\Seedance\ReferenceImage;
 use App\Classes\Media\ReadableMediaFile;
 use App\Classes\Story\Snapshot;
 use App\Data\Series\SeriesAssetData;
-use App\Enums\AssetUsageRights;
 use App\Enums\SeriesAssetKind;
 use App\Models\Series;
 use App\Models\Shot;
@@ -86,7 +85,7 @@ final readonly class SaveOpeningFrameDraftAction
         if ($frame !== null) {
             $asset = $series->getMedia(Series::ASSETS)->firstWhere('id', $frame['frame_media_id']);
 
-            if ($asset === null || AssetUsageRights::prohibitsUse($asset->getCustomProperty('rights'))
+            if ($asset === null
                 || $this->files->checksum($asset) !== $frame['frame_sha256']) {
                 throw ValidationException::withMessages(['frame' => 'frame_changed']);
             }

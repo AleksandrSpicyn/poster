@@ -56,7 +56,6 @@ class ListAssets extends ScopedProjectTool
             'revision' => $revision?->number, 'revision_status' => $revision?->status->value,
             'version' => $media->getCustomProperty('version', 1), 'previous_asset_id' => $media->getCustomProperty('previous_asset_id'),
             'metadata' => array_intersect_key($media->custom_properties, array_flip(['pose','emotion','wardrobe','style','state','usage_note'])),
-            'rights' => $media->getCustomProperty('rights', 'unknown'),
         ];
     }
 

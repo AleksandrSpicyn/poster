@@ -7,7 +7,6 @@ namespace App\Actions\Shots;
 use App\Classes\Billing\LooplingQuote;
 use App\Classes\Media\ReadableMediaFile;
 use App\Classes\Story\Snapshot;
-use App\Enums\AssetUsageRights;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
 use App\Models\GenerationOperation;
@@ -52,7 +51,7 @@ final readonly class PreviewVideoApprovalAction
         $frame = $assetId === null ? $take?->getFirstMedia(Prompt::SHOT_IMAGE) : $series->getMedia(Series::ASSETS)->firstWhere('id', $assetId);
 
         if ($frame === null || ! in_array($frame->disk, ['local', 's3'], true)
-            || ! str_starts_with($frame->mime_type ?? '', 'image/') || AssetUsageRights::prohibitsUse($frame->getCustomProperty('rights'))) {
+            || ! str_starts_with($frame->mime_type ?? '', 'image/')) {
             throw ValidationException::withMessages(['frame' => 'Выбранный кадр недоступен.']);
         }
 
@@ -68,12 +67,9 @@ final readonly class PreviewVideoApprovalAction
 
         $payload = $this->compiler->run($snapshot);
 
-        $rights = $snapshot['asset_rights'] ?? [];
         $warnings = array_filter([
             'missing_dialogue_delivery_lines' => $snapshot['missing_dialogue_delivery_lines'] ?? [],
-            'unverified_rights_ids' => is_array($rights) ? array_keys(array_filter($rights, static fn($right): bool => $right === 'unknown')) : [],
             'newer_character_revisions' => $snapshot['newer_character_revisions'] ?? [],
-            'frame_rights_unknown' => $assetId !== null && $frame->getCustomProperty('rights', 'unknown') === 'unknown',
         ]);
 
         return ['warnings' => $warnings, 'warnings_hash' => $warnings === [] ? null : Snapshot::hash($warnings), 'input_hash' => Snapshot::hash($snapshot), 'frame_sha256' => $hash,

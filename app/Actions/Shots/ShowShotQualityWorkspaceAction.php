@@ -37,7 +37,6 @@ final readonly class ShowShotQualityWorkspaceAction
 
             return [...$data, 'state' => $snapshot['planned_state'] ?? $data['state'], 'payload' => $this->compiler->run($snapshot),
                 'estimate' => $snapshot['loopling_quote'] ?? null, 'reference_ids' => $snapshot['reference_media_ids'],
-                'unverified_rights_ids' => array_keys(array_filter((array) ($snapshot['asset_rights'] ?? []), static fn($right): bool => $right === 'unknown')),
                 'source_location_warning' => $snapshot['source_location_warning'] ?? null,
                 'missing_dialogue_delivery_lines' => $snapshot['missing_dialogue_delivery_lines'] ?? [], 'errors' => []];
         } catch (ValidationException $exception) {
@@ -51,7 +50,7 @@ final readonly class ShowShotQualityWorkspaceAction
                 }
             }
 
-            return [...$data, 'payload' => null, 'estimate' => null, 'reference_ids' => [], 'unverified_rights_ids' => [], 'errors' => $errors];
+            return [...$data, 'payload' => null, 'estimate' => null, 'reference_ids' => [], 'errors' => $errors];
         }
     }
 }

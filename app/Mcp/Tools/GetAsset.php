@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Mcp\Tools;
 
 use App\Classes\Media\ReadableMediaFile;
-use App\Enums\AssetUsageRights;
 use App\Models\CharacterRevision;
 use App\Repositories\MediaRepository;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -52,7 +51,7 @@ final class GetAsset extends ListAssets
         $expected = $asset->getCustomProperty('checksum');
         $checksum = false;
 
-        if ($asset->size <= 10 * 1024 * 1024 && ! AssetUsageRights::prohibitsUse($asset->getCustomProperty('rights'))) {
+        if ($asset->size <= 10 * 1024 * 1024) {
             try {
                 $checksum = $this->files->withPath($asset, fn(string $path): string|false => hash_file('sha256', $path), 10 * 1024 * 1024);
             } catch (RuntimeException) {

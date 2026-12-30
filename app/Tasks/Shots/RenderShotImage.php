@@ -7,7 +7,6 @@ namespace App\Tasks\Shots;
 use App\Classes\Generators\ImageGenerator\ImageGenerator;
 use App\Classes\Media\ReadableMediaFile;
 use App\Data\ImageReferenceData;
-use App\Enums\AssetUsageRights;
 use App\Enums\TransitionMode;
 use App\Models\CharacterRevision;
 use App\Models\GenerationOperation;
@@ -50,7 +49,7 @@ readonly class RenderShotImage
 
         try {
             if ($source instanceof Media) {
-                if (AssetUsageRights::prohibitsUse($source->getCustomProperty('rights')) || ! in_array($source->disk, ['local', 's3'], true)) {
+                if (! in_array($source->disk, ['local', 's3'], true)) {
                     throw new RuntimeException('The pinned continuation source changed.');
                 }
 
@@ -60,7 +59,7 @@ readonly class RenderShotImage
                     $frame = $this->media->findOrFail($native['media_id']);
 
                     if ($frame->model_type !== new Prompt()->getMorphClass() || (int) $frame->model_id !== ($snapshot['source_prompt_id'] ?? null)
-                        || AssetUsageRights::prohibitsUse($frame->getCustomProperty('rights')) || $frame->collection_name !== Prompt::SHOT_LAST_FRAME
+                        || $frame->collection_name !== Prompt::SHOT_LAST_FRAME
                         || ! in_array($frame->disk, ['local', 's3'], true) || $this->files->checksum($source) !== ($snapshot['source_sha256'] ?? null)) {
                         throw new RuntimeException('The pinned native last frame changed.');
                     }
@@ -121,10 +120,6 @@ readonly class RenderShotImage
                         throw new RuntimeException('The pinned media reference is invalid.');
                     }
 
-                    if (AssetUsageRights::prohibitsUse($media->getCustomProperty('rights'))) {
-                        throw new RuntimeException('Использование закреплённого референса ограничено.');
-                    }
-
                     $path = $this->referencePath($media, $workspace);
 
                     if (hash_file('sha256', $path) !== ($reference['sha256'] ?? null)) {
@@ -154,7 +149,7 @@ readonly class RenderShotImage
                 $item = $assetMedia->get((int) $id);
 
                 if ($item === null || ! in_array($item->disk, ['local', 's3'], true) || $item->model_type !== new Series()->getMorphClass() || (int) $item->model_id !== ($snapshot['series_id'] ?? null)
-                    || $item->collection_name !== Series::ASSETS || ! str_starts_with($item->mime_type ?? '', 'image/') || AssetUsageRights::prohibitsUse($item->getCustomProperty('rights'))) {
+                    || $item->collection_name !== Series::ASSETS || ! str_starts_with($item->mime_type ?? '', 'image/')) {
                     throw new RuntimeException('The approved series reference is unavailable or changed.');
                 }
 
@@ -178,12 +173,6 @@ readonly class RenderShotImage
             foreach ($referenceIds as $referenceId) {
                 if (! is_int($referenceId) || ! isset($preparedReferences[$referenceId])) {
                     throw new RuntimeException('The selected reference is not part of the pinned character versions.');
-                }
-
-                $material = $pinned->get($referenceId) ?? $assetMedia->get($referenceId);
-
-                if (AssetUsageRights::prohibitsUse($material?->getCustomProperty('rights'))) {
-                    throw new RuntimeException('Использование закреплённого референса ограничено.');
                 }
 
                 $references[] = $preparedReferences[$referenceId];

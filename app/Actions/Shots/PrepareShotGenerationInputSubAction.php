@@ -73,7 +73,11 @@ readonly class PrepareShotGenerationInputSubAction
             $series = $shot->scene?->episodeRevision?->episode->series ?? throw ValidationException::withMessages(['shot' => 'Сериал недоступен.']);
             $animatic = $this->animatics->run($series, $animaticId, $video->capabilities->maxReferenceVideoSeconds);
             $snapshot['animatic'] = $animatic;
-            $snapshot['asset_rights'] = array_replace((array) ($snapshot['asset_rights'] ?? []), [$animaticId => $animatic['rights']]);
+            $pins = (array) ($snapshot['pinned_media_ids'] ?? []);
+
+            if (! in_array($animaticId, $pins, true)) {
+                $snapshot['pinned_media_ids'] = [...$pins, $animaticId];
+            }
             $inputMs = $animatic['duration_ms'];
             $snapshot['video_prompt'] = Payload::string($snapshot['video_prompt'], 'video_prompt') . "\nUse Video 1 for motion, timing and camera blocking.";
         }

@@ -6,7 +6,6 @@ namespace App\Actions\Series;
 
 use App\Classes\Media\ReadableMediaFile;
 use App\Data\PrivateMediaFileData;
-use App\Enums\AssetUsageRights;
 use App\Repositories\MediaRepository;
 use Illuminate\Container\Attributes\Config;
 use RuntimeException;
@@ -19,7 +18,7 @@ final readonly class GetMcpAssetAction
     {
         abort_unless($project === $this->allowedProject, 404);
         $asset = $this->media->seriesCatalog($project, $series, id: $id, includeRemote: true)->first();
-        abort_if($asset === null || $asset->size > 10 * 1024 * 1024 || AssetUsageRights::prohibitsUse($asset->getCustomProperty('rights')), 404);
+        abort_if($asset === null || $asset->size > 10 * 1024 * 1024, 404);
         $expected = $asset->getCustomProperty('checksum');
         abort_if($expected !== null && $expected !== $sha256, 404);
 

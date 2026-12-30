@@ -7,7 +7,6 @@ namespace App\Tasks\Shots;
 use App\Classes\Billing\PilotShotQuote;
 use App\Classes\Media\ReadableMediaFile;
 use App\Classes\Story\Snapshot;
-use App\Enums\AssetUsageRights;
 use App\Enums\GenerationOperationStage;
 use App\Enums\GenerationOperationStatus;
 use App\Models\GenerationOperation;
@@ -44,10 +43,6 @@ readonly class ApproveOpeningFrame
         }
 
         $image = $assetId === null ? $take->getFirstMedia(Prompt::SHOT_IMAGE) : $series->getMedia(Series::ASSETS)->firstWhere('id', $assetId);
-
-        if (AssetUsageRights::prohibitsUse($image?->getCustomProperty('rights'))) {
-            throw ValidationException::withMessages(['rights' => 'Использование первого кадра ограничено.']);
-        }
 
         if ($image === null || ! in_array($image->disk, ['local', 's3'], true)
             || ! str_starts_with($image->mime_type ?? '', 'image/')) {

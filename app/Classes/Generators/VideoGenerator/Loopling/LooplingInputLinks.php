@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\URL;
 use RuntimeException;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
-/** @phpstan-type InputPin array{media_id:int,model_type:string,model_id:int,rights:mixed,sha256:string,excerpt_ms:?int,result_sha256:?string} */
+/** @phpstan-type InputPin array{media_id:int,model_type:string,model_id:int,sha256:string,excerpt_ms:?int,result_sha256:?string} */
 final class LooplingInputLinks
 {
     /** @var array<string, InputPin> */
@@ -45,7 +45,6 @@ final class LooplingInputLinks
             'media_id' => $media->id,
             'model_type' => $media->model_type,
             'model_id' => (int) $media->model_id,
-            'rights' => $media->getCustomProperty('rights', 'unknown'),
             'sha256' => $sha256,
             'excerpt_ms' => $excerptMs,
             'result_sha256' => $excerptHash,
