@@ -34,14 +34,16 @@ abstract class PreparedShotTool extends ScopedShotTool
         }
 
         try {
-            $shot = $this->context->run($shot, allowDraftPreview: $this instanceof CompileRequest || $this instanceof ResolveReferences);
+            $shot = $this->context->run($shot, allowDraftPreview: $this instanceof EstimateCost || $this instanceof CompileRequest || $this instanceof ResolveReferences);
             $owner = $shot->scene?->episodeRevision?->episode?->series;
 
             if ($owner?->id !== $series || $owner->project_id !== $project) {
                 return Response::error('shot_not_found');
             }
 
-            $snapshot = $this->prepare->run($shot, null, $source, $animatic);
+            $snapshot = $this instanceof EstimateCost
+                ? $this->prepare->estimate($shot, null, $source, $animatic)
+                : $this->prepare->run($shot, null, $source, $animatic);
 
             return $this->prepared($request, $shot, $project, $snapshot);
         } catch (ModelNotFoundException) {

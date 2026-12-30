@@ -41,12 +41,12 @@ final readonly class SaveOpeningFrameDraftAction
         }
 
         try {
-            $snapshot = $this->prepare->run($shot, $owner, null);
-            $payload = $this->compiler->run($snapshot);
+            $snapshot = $this->prepare->estimate($shot, $owner, null);
+            $errors = $snapshot['preparation_errors'] ?? null;
             $quote = LooplingQuote::withinSnapshot($snapshot);
             $preview = [
                 'pricing_status' => $quote === null ? 'unknown' : 'estimated', 'quote' => $quote,
-                'video' => $snapshot['video'], 'input_hash' => Snapshot::hash($snapshot), 'payload_hash' => Snapshot::hash($payload),
+                'video' => $snapshot['video'], 'input_hash' => Snapshot::hash($snapshot), ...($errors === null ? ['payload_hash' => Snapshot::hash($this->compiler->run($snapshot))] : ['errors' => $errors]),
             ];
         } catch (ValidationException $exception) {
             $preview = ['pricing_status' => 'unavailable', 'quote' => null, 'errors' => $exception->errors()];

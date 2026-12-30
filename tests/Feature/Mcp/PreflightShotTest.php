@@ -470,3 +470,23 @@ test('учитывает место при автоматическом выбо
     'тот же интерьер' => ['studio', null, false],
     'сценарий без указаний плана' => [null, null, false],
 ]);
+
+test('расчёт черновика сохраняет цену при длинном промпте без разрешения запуска', function (): void {
+    Storage::fake('local');
+    $ctx = episodeHttpFixture();
+    $series = $ctx['episode']->series()->firstOrFail();
+    config(['production.mcp_read_project_id' => $series->project_id]);
+    serialReferenceMedia($ctx['revision']->characterRevisions()->firstOrFail());
+    $ctx['shot']->update(['duration_ms' => 14000, 'action' => str_repeat('Движение. ', 510), 'camera' => ['direction' => ['video_model' => 'seedance-2.5-flash', 'video_resolution' => '480p']]]);
+    $args = ['project_id' => $series->project_id, 'series_id' => $series->id, 'shot_id' => $ctx['shot']->id];
+    Bus::fake();
+    Http::fake();
+    PosterServer::tool(PreflightShot::class, $args)->assertStructuredContentPath('ready', false);
+    $ctx['revision']->update(['status' => App\Enums\RevisionStatus::DRAFT]);
+    PosterServer::tool(EstimateCost::class, $args)->assertStructuredContentPaths(['ready' => false, 'quote.estimated_cents' => 79])
+        ->assertStructuredContentStructure(['errors' => ['video']]);
+    PosterServer::tool(PreflightShot::class, $args)->assertStructuredContentPath('ready', false);
+    assertDatabaseCount('generation_operations', 0);
+    Bus::assertNothingDispatched();
+    Http::assertNothingSent();
+});

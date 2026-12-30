@@ -105,9 +105,11 @@ final class EstimateCost extends PreparedShotTool
     protected function prepared(Request $request, Shot $shot, int $project, array $snapshot): ResponseFactory
     {
         $quote = $snapshot['loopling_quote'] ?? null;
+        $errors = $snapshot['preparation_errors'] ?? null;
 
         return Response::structured([
-            'ready' => true,
+            'ready' => $errors === null,
+            ...($errors === null ? [] : ['errors' => $errors]),
             'stage' => 'video',
             'pricing_status' => $quote === null ? 'unknown' : 'estimated',
             'quote' => $quote,

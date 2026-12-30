@@ -32,6 +32,18 @@ readonly class PrepareShotGenerationInputSubAction
     /** @return array<string, mixed> */
     public function run(Shot $shot, ?User $actor, ?int $sourcePromptId, ?int $animaticId = null): array
     {
+        $snapshot = $this->estimate($shot, $actor, $sourcePromptId, $animaticId);
+
+        if (is_array($snapshot['preparation_errors'] ?? null)) {
+            throw ValidationException::withMessages($snapshot['preparation_errors']);
+        }
+
+        return $snapshot;
+    }
+
+    /** @return array<string, mixed> */
+    public function estimate(Shot $shot, ?User $actor, ?int $sourcePromptId, ?int $animaticId = null): array
+    {
         $state = $this->continuity->run($shot);
         $video = $this->video->run($shot);
         $characters = $this->characters->run($shot);
@@ -69,8 +81,11 @@ readonly class PrepareShotGenerationInputSubAction
         if ($video->provider === VideoProvider::LOOPLING) {
             $snapshot['loopling_quote'] = LooplingQuote::forClip($video->capabilities->model, $video->resolution, $video->duration, $inputMs);
 
-            if (mb_strlen(Payload::string($snapshot['video_prompt'], 'video_prompt')) > Loopling::promptLimit($video->capabilities->model)) {
-                throw ValidationException::withMessages(['video' => 'Сократите текст кадра до лимита видеомодели Loopling.']);
+            $length = mb_strlen(Payload::string($snapshot['video_prompt'], 'video_prompt'));
+            $limit = Loopling::promptLimit($video->capabilities->model);
+
+            if ($length > $limit) {
+                $snapshot['preparation_errors'] = ['video' => ["Текст для Loopling содержит $length символов при лимите $limit."]];
             }
         }
 
