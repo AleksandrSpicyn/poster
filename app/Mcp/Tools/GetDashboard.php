@@ -23,7 +23,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('poster_get_dashboard')]
-#[Description('Сохранённая статистика публикаций проекта. Даты UTC включительно, baseline — опорный день. change, summaries и daily — изменения, totals — последние накопительные значения. null означает нехватку данных. По умолчанию просмотры за 7 дней. Для последнего опубликованного ролика передай recent=1. В recent_publications — накопительный счётчик metric и дата замера observed_on по каждому ролику.')]
+#[Description('Сохранённая статистика публикаций проекта. Даты UTC включительно, baseline — опорный день. change, summaries и daily — изменения, totals — последние накопительные значения. null означает нехватку данных. По умолчанию просмотры за 7 дней. Для последнего опубликованного ролика передай recent=1. В recent_publications — накопительный счётчик metric и дата замера observed_on по каждому ролику. Для монтажа серии указаны series_id, episode_id, episode_assembly_id. Не связывайте серию по названию.')]
 #[IsReadOnly]
 final class GetDashboard extends ScopedProjectTool
 {

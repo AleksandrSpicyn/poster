@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('poster_list_series')]
-#[Description('Сериалы разрешённого проекта и версии их паспорта и непрерывности.')]
+#[Description('Сериалы проекта. Для поиска всех сериалов владельца передайте all_projects=true и project_id из настроек подключения. Используйте project_id из строки результата для чтения серий.')]
 #[IsReadOnly]
 final class ListSeries extends ScopedProjectTool
 {
@@ -26,13 +26,15 @@ final class ListSeries extends ScopedProjectTool
     {
         $after = $request->get('after_id', 0);
 
-        if (! is_int($after) || $after < 0) {
+        $allProjects = $request->get('all_projects', false);
+
+        if (! is_bool($allProjects) || ! is_int($after) || $after < 0) {
             return Response::error('invalid_arguments');
         }
-        $items = $this->series->catalogForProject($project, $after);
+        $items = $this->series->catalogForProject($project, $after, $allProjects);
 
         return Response::structured(['series' => $items->take(20)->map(static fn(Series $series): array => [
-            'id' => $series->id, 'name' => $series->name, 'specification_version' => $series->specification_version,
+            'id' => $series->id, 'project_id' => $series->project_id, 'name' => $series->name, 'specification_version' => $series->specification_version,
             'continuity_version' => $series->continuity_version, 'episodes_count' => $series->episodes_count,
         ])->values()->all(), 'next_after_id' => $items->count() > 20 ? $items->get(19)?->id : null]);
     }
@@ -40,7 +42,7 @@ final class ListSeries extends ScopedProjectTool
     /** @return array<string, Type> */
     public function schema(JsonSchema $schema): array
     {
-        return [...parent::schema($schema), 'after_id' => $schema->integer()->min(0)];
+        return [...parent::schema($schema), 'all_projects' => $schema->boolean(), 'after_id' => $schema->integer()->min(0)];
     }
 
     /** @return array<string, Type> */

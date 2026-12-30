@@ -6,6 +6,7 @@ namespace App\Mcp\Tools;
 
 use App\Data\Episodes\DialogueLineData;
 use App\Models\Shot;
+use App\Repositories\SeriesRepository;
 use App\Repositories\ShotRepository;
 use Illuminate\Container\Attributes\Config;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -17,7 +18,7 @@ use Laravel\Mcp\Server\Tool;
 
 abstract class ScopedShotTool extends Tool
 {
-    final public function handle(Request $request, ShotRepository $shots, #[Config('production.mcp_read_project_id')] ?int $allowedProject): Response|ResponseFactory
+    final public function handle(Request $request, ShotRepository $shots, SeriesRepository $catalog, #[Config('production.mcp_read_project_id')] ?int $allowedProject): Response|ResponseFactory
     {
         $project = $request->get('project_id');
         $series = $request->get('series_id');
@@ -27,7 +28,9 @@ abstract class ScopedShotTool extends Tool
             return Response::error('invalid_arguments');
         }
 
-        if ($allowedProject !== $project) {
+        if ($project !== $allowedProject && ($allowedProject === null
+            || ! in_array(static::class, [GetShot::class, ListTakes::class], true)
+            || ! $catalog->sharesSeriesOwner($allowedProject, $project))) {
             return Response::error('project_access_denied');
         }
 

@@ -26,17 +26,36 @@ use Illuminate\Support\Facades\DB;
 /** @extends EloquentRepository<Series> */
 readonly class SeriesRepository extends EloquentRepository
 {
-    private const PROGRESS = ['id', 'series_id', 'number', 'validity', 'accepted_assembly_id', 'current_revision_id', 'script_generation_status'];
+    private const array PROGRESS = ['id', 'series_id', 'number', 'validity', 'accepted_assembly_id', 'current_revision_id', 'script_generation_status'];
 
     protected function model(): string
     {
         return Series::class;
     }
 
-    /** @return Collection<int, Series> */
-    public function catalogForProject(int $projectId, int $after): Collection
+    /** @return Builder<Project> */
+    private function ownerProjects(int $anchor): Builder
     {
-        return Series::query()->where('project_id', $projectId)->where('id', '>', $after)->withCount('episodes')->orderBy('id')->limit(21)->get();
+        return Project::query()->where('owner_id', Project::query()->select('owner_id')->whereKey($anchor));
+    }
+
+    public function sharesSeriesOwner(int $anchor, int $project): bool
+    {
+        return $this->ownerProjects($anchor)->whereKey($project)->has('series')->exists();
+    }
+
+    /** @return Collection<int, Series> */
+    public function catalogForProject(int $projectId, int $after, bool $allProjects = false): Collection
+    {
+        $query = Series::query();
+
+        if ($allProjects) {
+            $query->whereIn('project_id', $this->ownerProjects($projectId)->select('id'));
+        } else {
+            $query->where('project_id', $projectId);
+        }
+
+        return $query->where('id', '>', $after)->withCount('episodes')->orderBy('id')->limit(21)->get();
     }
 
     /** @return LengthAwarePaginator<int, Series> */

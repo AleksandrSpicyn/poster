@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Repositories\SeriesRepository;
 use Illuminate\Container\Attributes\Config;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
@@ -14,7 +15,7 @@ use Laravel\Mcp\Server\Tool;
 
 abstract class ScopedProjectTool extends Tool
 {
-    final public function handle(Request $request, #[Config('production.mcp_read_project_id')] ?int $allowedProject): Response|ResponseFactory
+    final public function handle(Request $request, SeriesRepository $catalog, #[Config('production.mcp_read_project_id')] ?int $allowedProject): Response|ResponseFactory
     {
         $project = $request->get('project_id');
 
@@ -22,7 +23,9 @@ abstract class ScopedProjectTool extends Tool
             return Response::error('invalid_arguments');
         }
 
-        if ($project !== $allowedProject) {
+        if ($project !== $allowedProject && ($allowedProject === null
+            || ! in_array(static::class, [ListSeries::class, ListEpisodes::class, GetEpisode::class, GetMetrics::class, GetDashboard::class], true)
+            || ! $catalog->sharesSeriesOwner($allowedProject, $project))) {
             return Response::error('project_access_denied');
         }
 
