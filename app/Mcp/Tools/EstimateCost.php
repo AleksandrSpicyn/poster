@@ -9,6 +9,7 @@ use App\Actions\Shots\PreviewVideoApprovalAction;
 use App\Classes\Story\Snapshot;
 use App\Models\GenerationOperation;
 use App\Models\Shot;
+use App\Repositories\DraftReceiptRepository;
 use App\Repositories\GenerationOperationRepository;
 use App\Tasks\Shots\AssertShotGenerationContext;
 use App\Tasks\Shots\CompileShotPreview;
@@ -23,13 +24,14 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('poster_estimate_cost')]
-#[Description('Цена одного плана. Без operation_id предварительная оценка. С operation_id проверяет первый кадр и промпт подготовленного дубля. Не выдаёт разрешения и не запускает генерацию.')]
+#[Description('Цена одного плана. Без идентификаторов предварительная оценка. С asset_id без operation_id проверяет закреплённый кадр актуального видеопромпта без записи. С operation_id проверяет первый кадр и промпт подготовленного дубля. Не выдаёт разрешения и не запускает генерацию.')]
 #[IsReadOnly]
 final class EstimateCost extends PreparedShotTool
 {
     public function __construct(
         private readonly AssertShotGenerationContext $guard,
-        PrepareShotGenerationInputSubAction $prepare,
+        private readonly PrepareShotGenerationInputSubAction $prepare,
+        private readonly DraftReceiptRepository $receipts,
         CompileShotPreview $compiler,
         private readonly GenerationOperationRepository $operations,
         private readonly PreviewVideoApprovalAction $preview,
@@ -44,6 +46,11 @@ final class EstimateCost extends PreparedShotTool
 
         if (! array_key_exists('operation_id', $request->all()) && ! array_key_exists('asset_id', $request->all())) {
             return parent::read($request, $shot, $project, $series);
+        }
+
+        if (! array_key_exists('operation_id', $request->all()) && is_int($asset) && $asset > 0
+            && $request->get('source_prompt_id') === null && $request->get('animatic_id') === null) {
+            return $this->draftPreview($shot, $project, $series, $asset);
         }
 
         if (! is_int($id) || $id < 1 || ($asset !== null && (! is_int($asset) || $asset < 1))
@@ -91,6 +98,51 @@ final class EstimateCost extends PreparedShotTool
         ]);
     }
 
+    private function draftPreview(Shot $shot, int $project, int $series, int $asset): ResponseFactory
+    {
+        $base = ['mode' => 'take_preview', 'stage' => 'video', 'shot_id' => $shot->id];
+
+        try {
+            $shot = $this->guard->run($shot, allowDraftPreview: true);
+            $revision = $shot->scene?->episodeRevision;
+            $episode = $revision?->episode;
+            $catalog = $episode?->series;
+            $owner = $catalog?->project?->owner;
+
+            if ($owner === null || $catalog->id !== $series || $catalog->project_id !== $project) {
+                throw ValidationException::withMessages(['shot' => 'План недоступен.']);
+            }
+
+            $receipt = $this->receipts->frameForShot($owner->id, $project, $episode->id, $shot->id);
+
+            if (($receipt['kind'] ?? null) !== 'video_prompt' || ($receipt['frame_media_id'] ?? null) !== $asset
+                || ($receipt['series_id'] ?? null) !== $series || ($receipt['revision_id'] ?? null) !== $revision->id
+                || ($receipt['expected_version'] ?? null) !== $episode->lock_version) {
+                throw ValidationException::withMessages(['frame' => 'Кадр не закреплён за текущей версией видеопромпта.']);
+            }
+
+            $snapshot = $this->prepare->run($shot, $owner, null);
+            $preview = $this->preview->inspect($catalog, $snapshot, $asset);
+
+            if ($preview['frame_sha256'] !== ($receipt['frame_sha256'] ?? null)) {
+                throw ValidationException::withMessages(['frame' => 'Выбранный кадр изменился.']);
+            }
+
+            if ($preview['input_hash'] !== ($receipt['input_hash'] ?? null) || $preview['payload_hash'] !== ($receipt['payload_hash'] ?? null)) {
+                throw ValidationException::withMessages(['video' => 'Параметры дубля изменились.']);
+            }
+
+            return Response::structured([...$base, 'revision_id' => $revision->id, 'expected_version' => $episode->lock_version,
+                'ready' => $preview['estimate'] !== null, 'pricing_status' => $preview['estimate'] === null ? 'unknown' : 'estimated',
+                'quote' => $preview['estimate'], 'video' => $snapshot['video'], 'video_prompt' => $snapshot['video_prompt'],
+                'frame_media_id' => $preview['frame_media_id'], 'frame_sha256' => $preview['frame_sha256'],
+                'input_hash' => $preview['input_hash'], 'payload_hash' => $preview['payload_hash'],
+                'warnings' => (object) $preview['warnings'], 'warnings_hash' => $preview['warnings_hash']]);
+        } catch (ValidationException $exception) {
+            return Response::structured([...$base, 'ready' => false, 'errors' => $exception->errors()]);
+        }
+    }
+
     /** @return array<string, Type> */
     public function schema(JsonSchema $schema): array
     {
@@ -125,6 +177,10 @@ final class EstimateCost extends PreparedShotTool
             'ready' => $schema->boolean()->required(),
             'errors' => $schema->object(),
             'stage' => $schema->string(),
+            'mode' => $schema->string(),
+            'shot_id' => $schema->integer(),
+            'revision_id' => $schema->integer(),
+            'expected_version' => $schema->integer(),
             'pricing_status' => $schema->string(),
             'quote' => $schema->object([
                 'currency' => $schema->string()->required(),
