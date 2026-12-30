@@ -293,6 +293,19 @@ test('кадр можно перенести только через подтв�
         'input_hash' => $receipt['input_hash'], 'payload_hash' => $receipt['payload_hash'], 'quote' => $receipt['quote']])
         ->and($cost)->not->toHaveKeys(['operation_id', 'prompt_id', 'active_approval']);
     draftCall($args, 'reader', 'poster_estimate_cost')->assertJsonPath('result.structuredContent', $cost);
+    $check = array_diff_key($args, ['asset_id' => true]);
+    $anchor = Project::factory()->create(['owner_id' => $series->project()->firstOrFail()->owner_id]);
+    $other = Series::factory()->create()->project_id;
+
+    foreach (['poster_resolve_references', 'poster_compile_request', 'poster_preflight'] as $tool) {
+        config(['production.mcp_read_project_id' => $other]);
+        draftCall($check, 'reader', $tool)->assertJsonPath('result.content.0.text', 'project_access_denied');
+        config(['production.mcp_read_project_id' => $anchor->id]);
+        draftCall($check, 'reader', $tool)->assertJsonPath('result.structuredContent.ready', true);
+    }
+    config(['production.mcp_semantic_review' => true]);
+    config(['production.mcp_read_project_id' => $series->project_id]);
+    draftCall([...$check, 'semantic_review' => true], 'reader', 'poster_preflight')->assertJsonPath('result.structuredContent.ready', false);
     $legacy = $snapshot;
 
     if (! is_array($snapshot['pinned_media_ids'])) {

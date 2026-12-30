@@ -34,7 +34,7 @@ abstract class PreparedShotTool extends ScopedShotTool
         }
 
         try {
-            $shot = $this->context->run($shot, allowDraftPreview: $this instanceof EstimateCost || $this instanceof CompileRequest || $this instanceof ResolveReferences);
+            $shot = $this->context->run($shot, allowDraftPreview: ($this instanceof PreflightShot && ! $request->get('semantic_review', false)) || $this instanceof EstimateCost || $this instanceof CompileRequest || $this instanceof ResolveReferences);
             $owner = $shot->scene?->episodeRevision?->episode?->series;
 
             if ($owner?->id !== $series || $owner->project_id !== $project) {

@@ -29,7 +29,8 @@ abstract class ScopedShotTool extends Tool
         }
 
         if ($project !== $allowedProject && ($allowedProject === null
-            || ! in_array(static::class, [GetShot::class, ListTakes::class, EstimateCost::class, StudioTake::class], true)
+            || (static::class === PreflightShot::class && $request->get('semantic_review', false))
+            || ! in_array(static::class, [GetShot::class, ListTakes::class, ResolveReferences::class, CompileRequest::class, PreflightShot::class, EstimateCost::class, StudioTake::class], true)
             || ! $catalog->sharesSeriesOwner($allowedProject, $project))) {
             return Response::error('project_access_denied');
         }

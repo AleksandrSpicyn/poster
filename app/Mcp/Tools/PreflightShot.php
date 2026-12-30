@@ -43,7 +43,7 @@ final class PreflightShot extends PreparedShotTool
 
         $semantic = $request->get('semantic_review', false);
 
-        if (! is_bool($semantic) || ($semantic && ! $this->semanticReview)) {
+        if (! is_bool($semantic) || ($semantic && (! $this->semanticReview || request()->attributes->getBoolean('poster_mcp_read_only')))) {
             throw ValidationException::withMessages(['semantic_review' => 'Проверка моделью недоступна.']);
         }
 
