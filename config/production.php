@@ -6,6 +6,7 @@ return [
     'mcp_semantic_review' => (bool) env('POSTER_MCP_SEMANTIC_REVIEW', false),
     'mcp_token_sha256' => env('POSTER_MCP_TOKEN_SHA256'),
     'mcp_read_token_sha256' => env('POSTER_MCP_READ_TOKEN_SHA256'),
+    'mcp_draft_token_sha256' => env('POSTER_MCP_DRAFT_TOKEN_SHA256'),
     'mcp_draft_enabled' => (bool) env('POSTER_MCP_DRAFT_WRITE', false),
     'mcp_review_enabled' => (bool) env('POSTER_MCP_REVIEW_WRITE', false),
     'mcp_submit_enabled' => (bool) env('POSTER_MCP_GENERATION_SUBMIT', false),

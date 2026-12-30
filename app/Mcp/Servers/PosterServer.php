@@ -23,6 +23,7 @@ use App\Mcp\Tools\PreflightShot;
 use App\Mcp\Tools\ProposeRepair;
 use App\Mcp\Tools\RecordReview;
 use App\Mcp\Tools\ResolveReferences;
+use App\Mcp\Tools\SaveDraft;
 use App\Mcp\Tools\SubmitGeneration;
 use App\Mcp\Tools\UpdateShotDraft;
 use Illuminate\Support\Facades\Log;
@@ -64,6 +65,13 @@ final class PosterServer extends Server
         ProposeRepair::class,
         SubmitGeneration::class,
     ];
+
+    protected function boot(): void
+    {
+        if (request()->attributes->getBoolean('poster_mcp_draft_only')) {
+            $this->tools = [SaveDraft::class];
+        }
+    }
 
     public function handle(string $rawMessage): void
     {

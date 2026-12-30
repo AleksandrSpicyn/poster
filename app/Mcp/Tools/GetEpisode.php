@@ -8,6 +8,7 @@ use App\Models\Episode;
 use App\Models\EpisodeAssembly;
 use App\Models\Scene;
 use App\Models\Shot;
+use App\Repositories\DraftReceiptRepository;
 use App\Repositories\EpisodeRepository;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
@@ -23,7 +24,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsReadOnly]
 final class GetEpisode extends ScopedProjectTool
 {
-    public function __construct(private readonly EpisodeRepository $episodes) {}
+    public function __construct(private readonly EpisodeRepository $episodes, private readonly DraftReceiptRepository $drafts) {}
 
     protected function forProject(Request $request, int $project): Response|ResponseFactory
     {
@@ -48,6 +49,7 @@ final class GetEpisode extends ScopedProjectTool
             'episode_id' => $episode->id, 'number' => $episode->number, 'title' => $episode->title,
             'expected_version' => $episode->lock_version, 'revision_id' => $revision?->id,
             'revision_number' => $revision?->number, 'revision_status' => $revision?->status->value,
+            'draft_script' => $this->drafts->latestScript($project, $episode->id),
             'assemblies' => $revision?->assemblies->map(static fn(EpisodeAssembly $assembly): array => [
                 'id' => $assembly->id, 'number' => $assembly->number, 'status' => $assembly->status->value,
                 'duration_ms' => $assembly->duration_ms, 'import_sha256' => $assembly->manifest['import_sha256'] ?? null,
@@ -74,6 +76,7 @@ final class GetEpisode extends ScopedProjectTool
         return ['episode_id' => $schema->integer()->required(), 'number' => $schema->integer()->required(), 'title' => $schema->string()->required(),
             'expected_version' => $schema->integer()->required(), 'revision_id' => $schema->integer()->nullable(),
             'revision_number' => $schema->integer()->nullable(), 'revision_status' => $schema->string()->nullable(),
+            'draft_script' => $schema->object()->nullable(),
             'assemblies' => $schema->array()->items($schema->object())->required(),
             'scenes' => $schema->array()->items($schema->object())->required()];
     }
