@@ -36,7 +36,6 @@ class BuildShotVideoRequest
     public function run(GenerationOperation $operation, VideoCapabilitiesData $capabilities): PreparedShotVideoRequestData
     {
         $prompt = $this->prompts->forOperation($operation);
-        $image = $prompt->getFirstMedia(Prompt::SHOT_IMAGE) ?? throw new RuntimeException('The private opening frame is missing.');
         $replacement = $operation->result_snapshot['approved_frame_id'] ?? null;
 
         if (is_int($replacement)) {
@@ -46,6 +45,8 @@ class BuildShotVideoRequest
                 || ! in_array($image->disk, ['local', 's3'], true) || $image->collection_name !== Series::ASSETS || ! str_starts_with($image->mime_type ?? '', 'image/')) {
                 throw new RuntimeException('The approved opening frame changed.');
             }
+        } else {
+            $image = $prompt->getFirstMedia(Prompt::SHOT_IMAGE) ?? throw new RuntimeException('The private opening frame is missing.');
         }
 
         if (! $this->media->pinnedMediaExist($operation->request_snapshot)) {

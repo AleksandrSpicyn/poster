@@ -190,6 +190,24 @@ readonly class GenerationOperationRepository extends EloquentRepository
         });
     }
 
+    public function videoByRequestKey(string $key): ?GenerationOperation
+    {
+        return GenerationOperation::query()->where('request_key', $key)->where('stage', GenerationOperationStage::VIDEO)->lockForUpdate()->first();
+    }
+
+    /** @param array<string, mixed> $snapshot */
+    public function createVideoReview(Prompt $prompt, string $requestKey, array $snapshot): GenerationOperation
+    {
+        return $prompt->generationOperations()->chaperone('prompt')->create([
+            'stage' => GenerationOperationStage::VIDEO,
+            'status' => GenerationOperationStatus::FRAME_REVIEW,
+            'request_key' => $requestKey,
+            'idempotency_key' => (string) Str::uuid(),
+            'request_snapshot' => $snapshot,
+            'next_check_at' => null,
+        ]);
+    }
+
     /** @param array<string, mixed> $snapshot */
     public function createImageOperation(Prompt $prompt, ?ProductionRun $productionRun, string $requestKey, array $snapshot): GenerationOperation
     {

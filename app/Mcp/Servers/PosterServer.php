@@ -24,6 +24,7 @@ use App\Mcp\Tools\ProposeRepair;
 use App\Mcp\Tools\RecordReview;
 use App\Mcp\Tools\ResolveReferences;
 use App\Mcp\Tools\SaveDraft;
+use App\Mcp\Tools\StudioTake;
 use App\Mcp\Tools\SubmitGeneration;
 use App\Mcp\Tools\UpdateShotDraft;
 use Illuminate\Support\Facades\Log;
@@ -68,7 +69,9 @@ final class PosterServer extends Server
 
     protected function boot(): void
     {
-        if (request()->attributes->getBoolean('poster_mcp_draft_only')) {
+        if (request()->attributes->getBoolean('poster_mcp_studio_only')) {
+            $this->tools = [StudioTake::class];
+        } elseif (request()->attributes->getBoolean('poster_mcp_draft_only')) {
             $this->tools = [SaveDraft::class];
         }
     }

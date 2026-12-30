@@ -323,3 +323,46 @@ test('кадр можно перенести только через подтв�
     Bus::assertNothingDispatched();
     Http::assertNothingSent();
 });
+
+test('только студия может отправить точный расчёт, повтор и статус не создают второй заказ', function (): void {
+    Storage::fake('local');
+    $ctx = episodeHttpFixture(false, ['video_model' => 'seedance-2.5-flash', 'video_resolution' => '480p']);
+    $episode = $ctx['episode']->refresh();
+    $series = $episode->series()->firstOrFail();
+    serialReferenceMedia($ctx['revision']->characterRevisions()->firstOrFail());
+    $shot = $ctx['shot'];
+    $shot->update(['duration_ms' => 14000]);
+    config(['production.mcp_read_project_id' => $series->project_id,'production.mcp_studio_token_sha256' => hash('sha256', 'studio')]);
+    Http::fake();
+    Bus::fake();
+    $bytes = (string) file_get_contents(base_path('tests/Fixtures/portrait.png'));
+    $frame = ['kind' => 'frame', 'request_id' => (string) Str::uuid(), 'project_id' => $series->project_id, 'series_id' => $series->id,
+        'episode_id' => $episode->id, 'shot_id' => $shot->id, 'expected_version' => $episode->lock_version,
+        'payload' => ['base64' => base64_encode($bytes), 'sha256' => hash('sha256', $bytes)]];
+    $saved = draftCall($frame)->collect('result.structuredContent')->all();
+    $edit = [...$frame,'request_id' => (string) Str::uuid(),'kind' => 'video_prompt','expected_version' => $saved['expected_version'],'payload' => ['text' => 'A gentle breeze.']];
+    $receipt = draftCall($edit)->collect('result.structuredContent')->all();
+    $args = ['project_id' => $series->project_id,'series_id' => $series->id,'shot_id' => $receipt['shot_id'],'asset_id' => $receipt['frame_media_id']];
+    $price = draftCall($args, 'reader', 'poster_estimate_cost')->collect('result.structuredContent')->all();
+    $input = [...$args,'episode_id' => $episode->id,'revision_id' => $price['revision_id'],'expected_version' => $price['expected_version'],
+        'input_hash' => $price['input_hash'],'frame_sha256' => $price['frame_sha256'],'payload_hash' => $price['payload_hash'],
+        'max_usd_cents' => 79,'acknowledged_warnings_hash' => $price['warnings_hash'],'action' => 'submit'];
+    $tool = 'poster_studio_take';
+
+    foreach (['draft','reader'] as $key) {
+        draftCall($input, $key, $tool)->assertBadRequest();
+    }
+    draftCall($frame, 'studio')->assertBadRequest();
+    draftCall([...$input,'action' => 'status'], 'studio', $tool)->assertJsonPath('result.structuredContent.status', 'idle');
+    draftCall([...$input,'max_usd_cents' => 78], 'studio', $tool)->assertJsonPath('result.isError', true);
+    assertDatabaseCount('generation_operations', 0);
+    Bus::assertNothingDispatched();
+    $id = draftCall($input, 'studio', $tool)->assertJsonPath('result.isError', false)->json('result.structuredContent.job_id');
+    expect($id)->toBeInt();
+
+    foreach (['submit','status'] as $action) {
+        draftCall([...$input,'action' => $action], 'studio', $tool)->assertJsonPath('result.structuredContent.job_id', $id);
+    }
+    Bus::assertDispatchedTimes(\App\Jobs\SubmitShotGenerationJob::class, 1);
+    Http::assertNothingSent();
+});

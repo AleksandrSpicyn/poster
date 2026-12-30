@@ -4,14 +4,13 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Actions\Shots\InspectTakePreviewAction;
 use App\Actions\Shots\PrepareShotGenerationInputSubAction;
 use App\Actions\Shots\PreviewVideoApprovalAction;
 use App\Classes\Story\Snapshot;
 use App\Models\GenerationOperation;
 use App\Models\Shot;
-use App\Repositories\DraftReceiptRepository;
 use App\Repositories\GenerationOperationRepository;
-use App\Repositories\MediaRepository;
 use App\Tasks\Shots\AssertShotGenerationContext;
 use App\Tasks\Shots\CompileShotPreview;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -31,9 +30,8 @@ final class EstimateCost extends PreparedShotTool
 {
     public function __construct(
         private readonly AssertShotGenerationContext $guard,
-        private readonly PrepareShotGenerationInputSubAction $prepare,
-        private readonly DraftReceiptRepository $receipts,
-        private readonly MediaRepository $media,
+        PrepareShotGenerationInputSubAction $prepare,
+        private readonly InspectTakePreviewAction $inspect,
         CompileShotPreview $compiler,
         private readonly GenerationOperationRepository $operations,
         private readonly PreviewVideoApprovalAction $preview,
@@ -105,56 +103,11 @@ final class EstimateCost extends PreparedShotTool
         $base = ['mode' => 'take_preview', 'stage' => 'video', 'shot_id' => $shot->id];
 
         try {
-            $shot = $this->guard->run($shot, allowDraftPreview: true);
-            $revision = $shot->scene?->episodeRevision;
-            $episode = $revision?->episode;
-            $catalog = $episode?->series;
-            $owner = $catalog?->project?->owner;
+            $details = $this->inspect->run($shot, $project, $series, $asset);
+            $preview = $details['preview'];
+            $snapshot = $details['snapshot'];
 
-            if ($owner === null || $catalog->id !== $series || $catalog->project_id !== $project) {
-                throw ValidationException::withMessages(['shot' => 'План недоступен.']);
-            }
-
-            $receipt = $this->receipts->frameForShot($owner->id, $project, $episode->id, $shot->id);
-
-            if (($receipt['kind'] ?? null) !== 'video_prompt' || ($receipt['frame_media_id'] ?? null) !== $asset
-                || ($receipt['series_id'] ?? null) !== $series || ($receipt['revision_id'] ?? null) !== $revision->id
-                || ($receipt['expected_version'] ?? null) !== $episode->lock_version) {
-                throw ValidationException::withMessages(['frame' => 'Кадр не закреплён за текущей версией видеопромпта.']);
-            }
-
-            $snapshot = $this->prepare->run($shot, $owner, null);
-            $preview = $this->preview->inspect($catalog, $snapshot, $asset);
-
-            if ($preview['frame_sha256'] !== ($receipt['frame_sha256'] ?? null)) {
-                throw ValidationException::withMessages(['frame' => 'Выбранный кадр изменился.']);
-            }
-
-            // Authenticate pre-migration receipts against their original snapshot format.
-            // This never grants approval or changes a stored snapshot.
-            if ($preview['input_hash'] !== ($receipt['input_hash'] ?? null)) {
-                $ids = $snapshot['pinned_media_ids'] ?? null;
-
-                $mediaIds = is_array($ids) ? array_values(array_filter($ids, 'is_int')) : [];
-
-                if ($mediaIds !== $ids) {
-                    throw ValidationException::withMessages(['video' => 'Не удалось сверить материалы дубля.']);
-                }
-                $legacy = $snapshot;
-                $legacy['asset_rights'] = [];
-
-                foreach ($this->media->byIds($mediaIds) as $material) {
-                    $legacy['asset_rights'][$material->id] = $material->getCustomProperty('rights', 'unknown');
-                }
-                unset($legacy['pinned_media_ids']);
-                $preview['input_hash'] = Snapshot::hash($legacy);
-            }
-
-            if ($preview['input_hash'] !== ($receipt['input_hash'] ?? null) || $preview['payload_hash'] !== ($receipt['payload_hash'] ?? null)) {
-                throw ValidationException::withMessages(['video' => 'Параметры дубля изменились.']);
-            }
-
-            return Response::structured([...$base, 'revision_id' => $revision->id, 'expected_version' => $episode->lock_version,
+            return Response::structured([...$base, 'revision_id' => $details['revision_id'], 'expected_version' => $details['expected_version'],
                 'ready' => $preview['estimate'] !== null, 'pricing_status' => $preview['estimate'] === null ? 'unknown' : 'estimated',
                 'quote' => $preview['estimate'], 'video' => $snapshot['video'], 'video_prompt' => $snapshot['video_prompt'],
                 'frame_media_id' => $preview['frame_media_id'], 'frame_sha256' => $preview['frame_sha256'],

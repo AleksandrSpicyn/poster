@@ -34,9 +34,9 @@ class CreateShotGeneration
     ) {}
 
     /** @param array<string, mixed> $snapshot */
-    public function run(Shot $shot, array $snapshot, ?string $requestKey, bool $newTake, ?ProductionRun $productionRun = null): Prompt
+    public function run(Shot $shot, array $snapshot, ?string $requestKey, bool $newTake, ?ProductionRun $productionRun = null, bool $videoReview = false): Prompt
     {
-        return DB::transaction(function () use ($shot, $snapshot, $requestKey, $newTake, $productionRun): Prompt {
+        return DB::transaction(function () use ($shot, $snapshot, $requestKey, $newTake, $productionRun, $videoReview): Prompt {
             $seriesId = $snapshot['series_id'] ?? null;
 
             if (! is_int($seriesId)) {
@@ -71,7 +71,7 @@ class CreateShotGeneration
                         throw ValidationException::withMessages(['request_key' => 'The request key is already used by another shot.']);
                     }
 
-                    if ($prompt->input_hash !== Snapshot::hash([...$snapshot, 'request_key' => $requestKey])) {
+                    if ($prompt->input_hash !== Snapshot::hash($videoReview ? $snapshot : [...$snapshot, 'request_key' => $requestKey])) {
                         throw ValidationException::withMessages(['request_key' => 'This request key belongs to different generation inputs. Start a new request for changed inputs.']);
                     }
 
@@ -99,7 +99,11 @@ class CreateShotGeneration
             }
 
             $requestKey ??= (string) Str::uuid();
-            $snapshot['request_key'] = $requestKey;
+
+            // A reviewed frame already has a signed snapshot. Keep the deduplication key on the operation.
+            if (! $videoReview) {
+                $snapshot['request_key'] = $requestKey;
+            }
             $prompt = new Prompt([
                 'prompt' => $snapshot['video_prompt'],
                 'shot_id' => $shot->id,
@@ -111,7 +115,12 @@ class CreateShotGeneration
 
             $this->prompts->save($prompt);
             $this->usage->reserveTake($project, $prompt, $productionRun?->id);
-            $this->operations->createImageOperation($prompt, $productionRun, $requestKey, $snapshot);
+
+            if ($videoReview) {
+                $this->operations->createVideoReview($prompt, $requestKey, $snapshot);
+            } else {
+                $this->operations->createImageOperation($prompt, $productionRun, $requestKey, $snapshot);
+            }
 
             return $this->prompts->withGenerationOperations($prompt);
         });
