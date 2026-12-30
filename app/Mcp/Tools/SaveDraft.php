@@ -19,7 +19,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tool;
 
 #[Name('poster_save_draft')]
-#[Description('Сохранить версию без запуска генерации. Один UUID на одну версию. series: project_id подключения, payload {name,premise,language?,visual_style?}. episode: project_id и series_id, payload {title,objective?}. Далее нужны episode_id и expected_version. script: {text}. storyboard: {script} в формате EpisodeScriptData. prompt: shot_id и {text} для direction.notes. video_prompt: shot_id и {text,frame_source_shot_id?} для видео без изменения действия или запроса изображения. frame_source_shot_id только для переноса кадра через одну правку prompt. frame: shot_id и {base64,sha256} оригинала PNG/JPEG/WebP меньше 5 МиБ. Только сохранение кадра и оценка без запуска.')]
+#[Description('Сохранить версию без запуска генерации. Один UUID на одну версию. series: project_id подключения, payload {name,premise,language?,visual_style?}. episode: project_id и series_id, payload {title,objective?}. Далее нужны episode_id и expected_version. script: {text}. storyboard: {script} в формате EpisodeScriptData. prompt: shot_id и {text} для direction.notes. video_prompt: shot_id и {text,direction?,frame_source_shot_id?} для видео без изменения действия или запроса изображения. direction задаёт постановку, референсы и звук с сохранением выбранного кадра. frame_source_shot_id только для переноса кадра через одну правку prompt. frame: shot_id и {base64,sha256} оригинала PNG/JPEG/WebP меньше 5 МиБ. Только сохранение кадра и оценка без запуска.')]
 final class SaveDraft extends Tool
 {
     public function handle(Request $request, SaveProductionDraftAction $save, #[Config('production.mcp_read_project_id')] ?int $anchor): Response|ResponseFactory

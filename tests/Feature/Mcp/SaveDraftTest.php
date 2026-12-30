@@ -234,7 +234,24 @@ test('отдельный видеопромпт сохраняет сценар�
     expect($snapshot['video_prompt'])->not->toContain($shot->action, 'Keep the background dark.');
     expect($series->getMedia(Series::ASSETS))->toHaveCount(1)
         ->and($episode->currentRevision?->status)->toBe(RevisionStatus::DRAFT);
-    assertDatabaseCount('poster_draft_receipts', 2);
+    $retry = [...$edit, 'request_id' => (string) Str::uuid(), 'shot_id' => $next->id, 'expected_version' => $updated['expected_version']];
+    $patch = ['opening_frame' => 'A locked door.', 'use_video_references' => true,
+        'cues' => [['kind' => 'sound', 'start_ms' => 300, 'end_ms' => 800, 'text' => 'Click']]];
+
+    foreach ([['video_model' => 'invalid'], ['reference_ids' => [999999]]] as $bad) {
+        draftCall([...$retry, 'payload' => ['text' => $text, 'direction' => [...$patch, ...$bad]]])->assertJsonPath('result.isError', true);
+        expect($episode->refresh()->current_revision_id)->toBe($updated['revision_id']);
+    }
+    $retry['payload'] = ['text' => 'The key turns once.', 'direction' => $patch];
+    $new = draftCall($retry)->assertJsonPath('result.isError', false)->collect('result.structuredContent')->all();
+    draftCall($retry)->assertJsonPath('result.structuredContent', $new);
+    $revised = $episode->refresh()->currentRevision?->scenes->sole()->shots->sole() ?? throw new RuntimeException();
+    expect($new['frame_media_id'])->toBe($saved['frame_media_id'])
+        ->and($new['frame_sha256'])->toBe($saved['frame_sha256'])
+        ->and($new['payload_hash'])->not->toBe($updated['payload_hash'])
+        ->and($preview($revised)['video_prompt'])->toContain('The key turns once.', 'Click', '@Image 2')
+        ->and($series->refresh()->getMedia(Series::ASSETS))->toHaveCount(1);
+    assertDatabaseCount('poster_draft_receipts', 3);
     assertDatabaseCount('generation_operations', 0);
     assertDatabaseCount('generation_reservations', 0);
     Bus::assertNothingDispatched();

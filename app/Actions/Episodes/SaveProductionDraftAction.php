@@ -25,7 +25,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
-/** @phpstan-type Draft array{request_id: string, kind: string, project_id: int, series_id?: int, episode_id?: int, shot_id?: int, expected_version?: int, payload: array<string, mixed>&array{text?:string,frame_source_shot_id?:int,name?:string,premise?:string,base64?:string,sha256?:string}} */
+/** @phpstan-type Draft array{request_id: string, kind: string, project_id: int, series_id?: int, episode_id?: int, shot_id?: int, expected_version?: int, payload: array<string, mixed>&array{text?:string,direction?:array<string,mixed>,frame_source_shot_id?:int,name?:string,premise?:string,base64?:string,sha256?:string}} */
 final readonly class SaveProductionDraftAction
 {
     public function __construct(
@@ -54,7 +54,7 @@ final readonly class SaveProductionDraftAction
             'storyboard' => 'script',
             'frame' => 'base64,sha256',
             'script', 'prompt' => 'text',
-            'video_prompt' => 'text,frame_source_shot_id',
+            'video_prompt' => 'text,frame_source_shot_id,direction',
             default => throw ValidationException::withMessages(['kind' => 'invalid_arguments']),
         };
         $edit = ! in_array($kind, ['series', 'episode'], true);
@@ -66,6 +66,9 @@ final readonly class SaveProductionDraftAction
             'shot_id' => in_array($kind, ['prompt', 'frame', 'video_prompt'], true) ? 'required|integer:strict|min:1' : 'missing',
             'payload' => 'required|array:' . $payload,
             'payload.text' => in_array($kind, ['script', 'prompt', 'video_prompt'], true) ? 'required|string' : 'missing',
+            'payload.direction' => $kind === 'video_prompt'
+                ? 'sometimes|array:use_video_references,reference_ids,video_only_reference_ids,visible_character_ids,continuous_take,opening_frame,dramatic_purpose,constraints,cues'
+                : 'missing',
             'payload.frame_source_shot_id' => $kind === 'video_prompt' ? 'sometimes|integer:strict|min:1' : 'missing',
             'payload.base64' => $kind === 'frame' ? 'required|string|max:6990508' : 'missing',
             'payload.sha256' => $kind === 'frame' ? 'required|string|regex:/^[0-9a-f]{64}$/D' : 'missing',
@@ -189,13 +192,18 @@ final readonly class SaveProductionDraftAction
             }
 
             $field = $kind === 'video_prompt' ? 'video_prompt' : 'notes';
-            $revision = $this->updateShot->run($shot, $version, ['direction' => [$field => $input['text'] ?? null]]);
+            $revision = $this->updateShot->run($shot, $version, ['direction' => [...($input['direction'] ?? []), $field => $input['text'] ?? null]]);
 
             if ($kind === 'video_prompt') {
                 $updated = $this->shots->revisedShot($shot, $revision);
 
-                return [...$result, 'revision_id' => $revision->id, 'source_shot_id' => $shot->id, 'shot_id' => $updated->id,
-                    ...$this->saveFrame->preview($updated, $series, $owner, $frame)];
+                $preview = $this->saveFrame->preview($updated, $series, $owner, $frame);
+
+                if (isset($input['direction']) && ! isset($preview['payload_hash'])) {
+                    throw ValidationException::withMessages(['direction' => 'Не удалось собрать запрос с выбранной постановкой.']);
+                }
+
+                return [...$result, 'revision_id' => $revision->id, 'source_shot_id' => $shot->id, 'shot_id' => $updated->id, ...$preview];
             }
         } else {
             $revision = $this->saveScript->run($episode, SaveEpisodeScriptData::validateAndCreate([...$input, 'lock_version' => $version]));
