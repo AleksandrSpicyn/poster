@@ -24,7 +24,7 @@ abstract class ScopedProjectTool extends Tool
         }
 
         if ($project !== $allowedProject && ($allowedProject === null
-            || ! in_array(static::class, [ListSeries::class, ListEpisodes::class, GetEpisode::class, GetMetrics::class, GetDashboard::class], true)
+            || ! in_array(static::class, [ListSeries::class, ListEpisodes::class, ListAssets::class, GetEpisode::class, GetMetrics::class, GetDashboard::class], true)
             || ! $catalog->sharesSeriesOwner($allowedProject, $project))) {
             return Response::error('project_access_denied');
         }

@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 use App\Mcp\Servers\PosterServer;
+use App\Mcp\Tools\GetAsset;
 use App\Mcp\Tools\GetDashboard;
 use App\Mcp\Tools\GetEpisode;
 use App\Mcp\Tools\GetShot;
 use App\Mcp\Tools\GetUnknownOutcomes;
+use App\Mcp\Tools\ListAssets;
 use App\Mcp\Tools\ListEpisodes;
 use App\Mcp\Tools\ListSeries;
 use App\Mcp\Tools\SubmitGeneration;
@@ -18,6 +20,7 @@ use App\Models\Project;
 use App\Models\Series;
 
 use function Tests\Support\episodeHttpFixture;
+use function Tests\Support\serialReferenceMedia;
 
 test('все сериалы владельца доступны для чтения без расширения доступа к записи', function (): void {
     $ctx = episodeHttpFixture();
@@ -37,6 +40,13 @@ test('все сериалы владельца доступны для чтен�
         ->assertStructuredContentPaths(['series.0.id' => $series->id, 'series.0.project_id' => $project->id]);
     PosterServer::tool(ListSeries::class, [...$all, 'after_id' => $series->id])->assertStructuredContentCount(0, 'series');
     PosterServer::tool(ListSeries::class, [...$all, 'project_id' => $foreign->project_id])->assertHasErrors(['project_access_denied']);
+    $character = $ctx['revision']->characterRevisions()->firstOrFail();
+    $portrait = serialReferenceMedia($character);
+    PosterServer::tool(ListAssets::class, $args)
+        ->assertStructuredContentPaths(['assets.0.id' => $portrait->id, 'assets.0.character_revision_id' => $character->id]);
+    PosterServer::tool(ListAssets::class, ['project_id' => $foreign->project_id, 'series_id' => $foreign->id])->assertHasErrors(['project_access_denied']);
+    PosterServer::tool(ListAssets::class, [...$args, 'series_id' => $foreign->id])->assertStructuredContentCount(0, 'assets');
+    PosterServer::tool(GetAsset::class, [...$args, 'asset_id' => $portrait->id])->assertHasErrors(['project_access_denied']);
     PosterServer::tool(ListEpisodes::class, $args)->assertStructuredContentPath('episodes.0.episode_id', $ctx['episode']->id);
     PosterServer::tool(GetEpisode::class, [...$args, 'episode_id' => $ctx['episode']->id])->assertOk();
     PosterServer::tool(GetShot::class, $shot)->assertStructuredContentPath('shot_id', $ctx['shot']->id);
@@ -45,6 +55,7 @@ test('все сериалы владельца доступны для чтен�
     PosterServer::tool(GetUnknownOutcomes::class, $args)->assertHasErrors(['project_access_denied']);
 
     config(['production.mcp_read_project_id' => null]);
+    PosterServer::tool(ListAssets::class, $args)->assertHasErrors(['project_access_denied']);
     PosterServer::tool(ListSeries::class, $all)->assertHasErrors(['project_access_denied']);
     PosterServer::tool(GetShot::class, $shot)->assertHasErrors(['project_access_denied']);
 });
