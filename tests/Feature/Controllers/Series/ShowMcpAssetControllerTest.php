@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Mcp\Servers\PosterServer;
 use App\Mcp\Tools\GetAsset;
+use App\Models\Project;
 use Illuminate\Support\Facades\Storage;
 
 use function Pest\Laravel\get;
@@ -32,6 +33,10 @@ test('ссылка открывает закреплённые байты на �
         });
 
     get($url)->assertOk()->assertHeader('X-Content-Type-Options', 'nosniff');
+    config(['production.mcp_read_project_id' => Project::factory()->create(['owner_id' => $series->project()->firstOrFail()->owner_id])->id]);
+    get($url)->assertOk();
+    config(['production.mcp_read_project_id' => Project::factory()->create()->id]);
+    get($url)->assertNotFound();
     config(['production.mcp_read_project_id' => null]);
     get($url)->assertNotFound();
     config(['production.mcp_read_project_id' => $series->project_id]);

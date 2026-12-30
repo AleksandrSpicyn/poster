@@ -46,7 +46,8 @@ test('все сериалы владельца доступны для чтен�
         ->assertStructuredContentPaths(['assets.0.id' => $portrait->id, 'assets.0.character_revision_id' => $character->id]);
     PosterServer::tool(ListAssets::class, ['project_id' => $foreign->project_id, 'series_id' => $foreign->id])->assertHasErrors(['project_access_denied']);
     PosterServer::tool(ListAssets::class, [...$args, 'series_id' => $foreign->id])->assertStructuredContentCount(0, 'assets');
-    PosterServer::tool(GetAsset::class, [...$args, 'asset_id' => $portrait->id])->assertHasErrors(['project_access_denied']);
+    PosterServer::tool(GetAsset::class, [...$args, 'asset_id' => $portrait->id])->assertStructuredContentPath('asset.id', $portrait->id);
+    PosterServer::tool(GetAsset::class, ['project_id' => $foreign->project_id, 'series_id' => $foreign->id, 'asset_id' => $portrait->id])->assertHasErrors(['project_access_denied']);
     PosterServer::tool(ListEpisodes::class, $args)->assertStructuredContentPath('episodes.0.episode_id', $ctx['episode']->id);
     PosterServer::tool(GetEpisode::class, [...$args, 'episode_id' => $ctx['episode']->id])->assertOk();
     PosterServer::tool(GetShot::class, $shot)->assertStructuredContentPath('shot_id', $ctx['shot']->id);
