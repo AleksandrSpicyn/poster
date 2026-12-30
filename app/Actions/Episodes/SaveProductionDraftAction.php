@@ -25,7 +25,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
-/** @phpstan-type Draft array{request_id: string, kind: string, project_id: int, series_id?: int, episode_id?: int, shot_id?: int, expected_version?: int, payload: array<string, mixed>&array{text?:string,name?:string,premise?:string,base64?:string,sha256?:string}} */
+/** @phpstan-type Draft array{request_id: string, kind: string, project_id: int, series_id?: int, episode_id?: int, shot_id?: int, expected_version?: int, payload: array<string, mixed>&array{text?:string,frame_source_shot_id?:int,name?:string,premise?:string,base64?:string,sha256?:string}} */
 final readonly class SaveProductionDraftAction
 {
     public function __construct(
@@ -54,6 +54,7 @@ final readonly class SaveProductionDraftAction
             'storyboard' => 'script',
             'frame' => 'base64,sha256',
             'script', 'prompt' => 'text',
+            'video_prompt' => 'text,frame_source_shot_id',
             default => throw ValidationException::withMessages(['kind' => 'invalid_arguments']),
         };
         $edit = ! in_array($kind, ['series', 'episode'], true);
@@ -62,9 +63,10 @@ final readonly class SaveProductionDraftAction
             'series_id' => $kind === 'series' ? 'missing' : 'required|integer:strict|min:1',
             'episode_id' => $edit ? 'required|integer:strict|min:1' : 'missing',
             'expected_version' => $edit ? 'required|integer:strict|min:0' : 'missing',
-            'shot_id' => in_array($kind, ['prompt', 'frame'], true) ? 'required|integer:strict|min:1' : 'missing',
+            'shot_id' => in_array($kind, ['prompt', 'frame', 'video_prompt'], true) ? 'required|integer:strict|min:1' : 'missing',
             'payload' => 'required|array:' . $payload,
-            'payload.text' => in_array($kind, ['script', 'prompt'], true) ? 'required|string' : 'missing',
+            'payload.text' => in_array($kind, ['script', 'prompt', 'video_prompt'], true) ? 'required|string' : 'missing',
+            'payload.frame_source_shot_id' => $kind === 'video_prompt' ? 'sometimes|integer:strict|min:1' : 'missing',
             'payload.base64' => $kind === 'frame' ? 'required|string|max:6990508' : 'missing',
             'payload.sha256' => $kind === 'frame' ? 'required|string|regex:/^[0-9a-f]{64}$/D' : 'missing',
             'payload.script' => $kind === 'storyboard' ? 'required|array' : 'missing',
@@ -154,7 +156,7 @@ final readonly class SaveProductionDraftAction
             return $result;
         }
 
-        if (in_array($kind, ['prompt', 'frame'], true)) {
+        if (in_array($kind, ['prompt', 'frame', 'video_prompt'], true)) {
             $shot = $this->shots->forSeriesProject($args['shot_id'] ?? 0, $series->id, $series->project_id);
 
             if (! $shot instanceof Shot || $episode->current_revision_id === null || $shot->scene?->episode_revision_id !== $episode->current_revision_id) {
@@ -168,11 +170,61 @@ final readonly class SaveProductionDraftAction
                 return [...$result, 'revision_id' => $episode->current_revision_id, 'shot_id' => $shot->id, ...$receipt];
             }
 
-            $revision = $this->updateShot->run($shot, $version, ['direction' => ['notes' => $input['text'] ?? null]]);
+            $frame = null;
+
+            if ($kind === 'video_prompt') {
+                $frame = $this->receipts->frameForShot($owner->id, $series->project_id, $episode->id, $shot->id);
+
+                if (isset($input['frame_source_shot_id'])) {
+                    if ($frame !== null) {
+                        throw ValidationException::withMessages(['frame_source_shot_id' => 'frame_mismatch']);
+                    }
+                    $frame = $this->frameBeforePrompt($owner->id, $series->project_id, $series->id, $episode->id, $version, $shot, $input['frame_source_shot_id']);
+                    $result['frame_source_shot_id'] = $input['frame_source_shot_id'];
+                }
+
+                if ($frame === null) {
+                    throw ValidationException::withMessages(['frame_source_shot_id' => 'frame_mismatch']);
+                }
+            }
+
+            $field = $kind === 'video_prompt' ? 'video_prompt' : 'notes';
+            $revision = $this->updateShot->run($shot, $version, ['direction' => [$field => $input['text'] ?? null]]);
+
+            if ($kind === 'video_prompt') {
+                $updated = $this->shots->revisedShot($shot, $revision);
+
+                return [...$result, 'revision_id' => $revision->id, 'source_shot_id' => $shot->id, 'shot_id' => $updated->id,
+                    ...$this->saveFrame->preview($updated, $series, $owner, $frame)];
+            }
         } else {
             $revision = $this->saveScript->run($episode, SaveEpisodeScriptData::validateAndCreate([...$input, 'lock_version' => $version]));
         }
 
         return [...$result, 'revision_id' => $revision->id];
+    }
+
+    /** @return array<string, mixed> */
+    private function frameBeforePrompt(int $owner, int $project, int $series, int $episode, int $version, Shot $shot, int $sourceId): array
+    {
+        $source = $this->shots->forSeriesProject($sourceId, $series, $project);
+        $before = $source?->scene?->episodeRevision;
+        $current = $shot->scene?->episodeRevision;
+        $frame = $this->receipts->frameForShot($owner, $project, $episode, $sourceId);
+        $prompt = $this->receipts->promptForRevision($owner, $project, $episode, $current->id ?? 0, $version);
+
+        // Older prompt receipts omitted shot_id. The saved request hash proves which shot was edited.
+        if ($before === null || $current === null || $before->episode_id !== $episode || $current->number !== $before->number + 1
+            || $shot->origin_shot_id !== ($source->origin_shot_id ?? $sourceId)
+            || ($frame['revision_id'] ?? null) !== $before->id || ($frame['expected_version'] ?? null) !== $version - 1
+            || $prompt === null || $prompt['input_hash'] !== Snapshot::hash([
+                'request_id' => $prompt['request_id'], 'kind' => 'prompt', 'project_id' => $project, 'series_id' => $series,
+                'episode_id' => $episode, 'shot_id' => $sourceId, 'expected_version' => $version - 1,
+                'payload' => ['text' => $shot->direction()?->notes],
+            ])) {
+            throw ValidationException::withMessages(['frame_source_shot_id' => 'frame_mismatch']);
+        }
+
+        return $frame;
     }
 }

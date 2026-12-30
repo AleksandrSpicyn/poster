@@ -374,11 +374,12 @@ readonly class PrepareShotGenerationInput
             }
         }
 
+        $authoredVideo = trim($direction->video_prompt ?? '');
         $imageAction = $this->resolveReferences($shot->action, $slots, false);
         $videoAction = $this->resolveReferences($shot->action, $slots, true);
         $imageNotes = $this->resolveReferences($direction->notes ?? '', $slots, false);
 
-        if ($direction?->notes !== null) {
+        if ($authoredVideo === '' && $direction?->notes !== null) {
             $sound .= "\nShot direction (staging, performance and timing; speak exclusively the scheduled dialogue; text overlays are added in editing): "
                 . $this->resolveReferences($direction->notes, $slots, true);
         }
@@ -460,7 +461,16 @@ TEXT;
             }
         }
 
-        if ($compactPrompt) {
+        if ($authoredVideo !== '') {
+            $staging = $this->resolveReferences($authoredVideo, $slots, true);
+            $castNames = $visualCast->pluck('name')->implode(', ');
+            $continuity = $direction?->continuous_take === true ? ' One continuous take.' : '';
+            $videoPrompt = <<<TEXT
+{$dialogueClock}$duration seconds.$continuity Preserve the supplied opening composition and character identities: $castNames.
+$staging
+$sound
+TEXT;
+        } elseif ($compactPrompt) {
             if ($authoredOpening !== '' && $videoReferences !== [] && $visible !== null) {
                 $speakers = array_column($shot->dialogue, 'character_id');
                 $characterPrompt = collect($characters)->map(static function (PinnedCharacterData $person) use ($visible, $speakers): string {

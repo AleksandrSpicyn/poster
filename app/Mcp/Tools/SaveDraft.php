@@ -19,7 +19,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tool;
 
 #[Name('poster_save_draft')]
-#[Description('Сохранить версию без запуска генерации. Один UUID на одну версию. series: project_id подключения, payload {name,premise,language?,visual_style?}. episode: project_id и series_id, payload {title,objective?}. Далее нужны episode_id и expected_version. script: {text}. storyboard: {script} в формате EpisodeScriptData. prompt: shot_id и {text} для direction.notes. frame: shot_id и {base64,sha256} оригинала PNG/JPEG/WebP меньше 5 МиБ. Только сохранение кадра и оценка без запуска.')]
+#[Description('Сохранить версию без запуска генерации. Один UUID на одну версию. series: project_id подключения, payload {name,premise,language?,visual_style?}. episode: project_id и series_id, payload {title,objective?}. Далее нужны episode_id и expected_version. script: {text}. storyboard: {script} в формате EpisodeScriptData. prompt: shot_id и {text} для direction.notes. video_prompt: shot_id и {text,frame_source_shot_id?} для видео без изменения действия или запроса изображения. frame_source_shot_id только для переноса кадра через одну правку prompt. frame: shot_id и {base64,sha256} оригинала PNG/JPEG/WebP меньше 5 МиБ. Только сохранение кадра и оценка без запуска.')]
 final class SaveDraft extends Tool
 {
     public function handle(Request $request, SaveProductionDraftAction $save, #[Config('production.mcp_read_project_id')] ?int $anchor): Response|ResponseFactory
@@ -39,6 +39,7 @@ final class SaveDraft extends Tool
 
             return Response::error(match ($field) {
                 'request_id' => $exception->validator->errors()->first() === 'request_conflict' ? 'request_conflict' : 'invalid_arguments',
+                'frame_source_shot_id' => 'frame_mismatch',
                 'expected_version', 'lock_version' => 'version_conflict',
                 default => 'invalid_draft:' . $field,
             });
@@ -50,7 +51,7 @@ final class SaveDraft extends Tool
     {
         return [
             'request_id' => $schema->string()->required(),
-            'kind' => $schema->string()->enum(['series', 'episode', 'script', 'storyboard', 'prompt', 'frame'])->required(),
+            'kind' => $schema->string()->enum(['series', 'episode', 'script', 'storyboard', 'prompt', 'frame', 'video_prompt'])->required(),
             'project_id' => $schema->integer()->min(1)->required(),
             'series_id' => $schema->integer()->min(1),
             'episode_id' => $schema->integer()->min(1),

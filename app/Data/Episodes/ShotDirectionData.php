@@ -47,6 +47,7 @@ class ShotDirectionData extends Data
         #[Min(1), Max(255)] public ?string $time = null,
         #[Max(1500)] public ?string $reflection = null,
         public ?bool $continuous_take = null,
+        #[Min(1)] public ?string $video_prompt = null,
     ) {}
 
     /** @return array<string, DistinctModelIdRule|list<string>> */
@@ -67,7 +68,7 @@ class ShotDirectionData extends Data
             }
         }
 
-        foreach (['dialogue_track_asset_id', 'last_frame_asset_id', 'video_model', 'video_resolution', 'dramatic_purpose', 'constraints', 'intermediate_frame', 'location', 'time', 'reflection', 'continuous_take'] as $key) {
+        foreach (['dialogue_track_asset_id', 'last_frame_asset_id', 'video_model', 'video_resolution', 'dramatic_purpose', 'constraints', 'intermediate_frame', 'location', 'time', 'reflection', 'continuous_take', 'video_prompt'] as $key) {
             if ($data[$key] === null) {
                 unset($data[$key]);
             }

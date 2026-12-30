@@ -80,6 +80,12 @@ readonly class ShotRepository extends EloquentRepository
         return $shot->loadMissing('scene.shots');
     }
 
+    public function revisedShot(Shot $source, EpisodeRevision $revision): Shot
+    {
+        return Shot::query()->whereRelation('scene', 'episode_revision_id', $revision->id)
+            ->where('origin_shot_id', $source->origin_shot_id ?? $source->id)->sole();
+    }
+
     public function forDraft(Shot $shot): Shot
     {
         return $shot->load(['scene.shots', 'scene.episodeRevision.episode', 'scene.episodeRevision.scenes.shots', 'scene.episodeRevision.characterRevisions']);

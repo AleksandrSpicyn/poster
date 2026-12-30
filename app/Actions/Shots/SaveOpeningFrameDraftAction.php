@@ -9,6 +9,7 @@ use App\Classes\Generators\VideoGenerator\Seedance\ReferenceImage;
 use App\Classes\Media\ReadableMediaFile;
 use App\Classes\Story\Snapshot;
 use App\Data\Series\SeriesAssetData;
+use App\Enums\AssetUsageRights;
 use App\Enums\SeriesAssetKind;
 use App\Models\Series;
 use App\Models\Shot;
@@ -33,24 +34,13 @@ final readonly class SaveOpeningFrameDraftAction
     /** @return array<string, mixed> */
     public function run(Shot $shot, Series $series, User $owner, string $base64, string $sha256): array
     {
-        $shot = $this->context->run($shot, allowDraftPreview: true);
         $bytes = base64_decode($base64, true);
 
         if ($bytes === false || strlen($bytes) >= 5 * 1024 * 1024 || hash('sha256', $bytes) !== $sha256) {
             throw ValidationException::withMessages(['frame' => 'invalid_image']);
         }
 
-        try {
-            $snapshot = $this->prepare->estimate($shot, $owner, null);
-            $errors = $snapshot['preparation_errors'] ?? null;
-            $quote = LooplingQuote::withinSnapshot($snapshot);
-            $preview = [
-                'pricing_status' => $quote === null ? 'unknown' : 'estimated', 'quote' => $quote,
-                'video' => $snapshot['video'], 'input_hash' => Snapshot::hash($snapshot), ...($errors === null ? ['payload_hash' => Snapshot::hash($this->compiler->run($snapshot))] : ['errors' => $errors]),
-            ];
-        } catch (ValidationException $exception) {
-            $preview = ['pricing_status' => 'unavailable', 'quote' => null, 'errors' => $exception->errors()];
-        }
+        $preview = $this->preview($shot, $series, $owner);
 
         $stream = tmpfile();
 
@@ -82,5 +72,40 @@ final readonly class SaveOpeningFrameDraftAction
         } finally {
             fclose($stream);
         }
+    }
+
+    /**
+     * @param array<string, mixed>|null $frame
+     * @return array<string, mixed>
+     */
+    public function preview(Shot $shot, Series $series, User $owner, ?array $frame = null): array
+    {
+        $shot = $this->context->run($shot, allowDraftPreview: true);
+        $binding = [];
+
+        if ($frame !== null) {
+            $asset = $series->getMedia(Series::ASSETS)->firstWhere('id', $frame['frame_media_id']);
+
+            if ($asset === null || AssetUsageRights::prohibitsUse($asset->getCustomProperty('rights'))
+                || $this->files->checksum($asset) !== $frame['frame_sha256']) {
+                throw ValidationException::withMessages(['frame' => 'frame_changed']);
+            }
+
+            $binding = ['frame_media_id' => $asset->id, 'frame_sha256' => $frame['frame_sha256']];
+        }
+
+        try {
+            $snapshot = $this->prepare->estimate($shot, $owner, null);
+            $errors = $snapshot['preparation_errors'] ?? null;
+            $quote = LooplingQuote::withinSnapshot($snapshot);
+            $preview = [
+                'pricing_status' => $quote === null ? 'unknown' : 'estimated', 'quote' => $quote,
+                'video' => $snapshot['video'], 'input_hash' => Snapshot::hash($snapshot), ...($errors === null ? ['payload_hash' => Snapshot::hash($this->compiler->run($snapshot))] : ['errors' => $errors]),
+            ];
+        } catch (ValidationException $exception) {
+            $preview = ['pricing_status' => 'unavailable', 'quote' => null, 'errors' => $exception->errors()];
+        }
+
+        return [...$binding, ...$preview];
     }
 }

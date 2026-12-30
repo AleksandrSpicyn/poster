@@ -51,6 +51,28 @@ final readonly class DraftReceiptRepository
     }
 
     /** @return array<string, mixed>|null */
+    public function frameForShot(int $owner, int $project, int $episode, int $shot): ?array
+    {
+        $receipt = DB::table('poster_draft_receipts')
+            ->where('owner_id', $owner)->where('project_id', $project)->where('episode_id', $episode)
+            ->where('receipt->shot_id', $shot)->whereNotNull('receipt->frame_media_id')
+            ->latest('id')->value('receipt');
+
+        return $receipt === null ? null : $this->decode($receipt);
+    }
+
+    /** @return array{request_id: string,input_hash: string}|null */
+    public function promptForRevision(int $owner, int $project, int $episode, int $revision, int $version): ?array
+    {
+        $row = DB::table('poster_draft_receipts')
+            ->where('owner_id', $owner)->where('project_id', $project)->where('episode_id', $episode)
+            ->where('receipt->kind', 'prompt')->where('receipt->revision_id', $revision)
+            ->where('receipt->expected_version', $version)->first(['request_id', 'input_hash']);
+
+        return $row === null || ! is_string($row->request_id) || ! is_string($row->input_hash) ? null : ['request_id' => $row->request_id, 'input_hash' => $row->input_hash];
+    }
+
+    /** @return array<string, mixed>|null */
     public function latestScript(int $project, int $episode): ?array
     {
         $draft = DB::table('poster_draft_receipts as d')->join('projects as p', 'p.id', '=', 'd.project_id')

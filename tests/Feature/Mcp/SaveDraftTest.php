@@ -2,12 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Actions\Shots\PrepareShotGenerationInputSubAction;
 use App\Actions\Shots\SaveOpeningFrameDraftAction;
 use App\Enums\RevisionStatus;
 use App\Models\Episode;
 use App\Models\Project;
 use App\Models\Series;
 use App\Models\Shot;
+use App\Tasks\Shots\AssertShotGenerationContext;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -177,6 +179,110 @@ test('кадр привязан к актуальному плану черно�
         ->and(json_encode($saved))->not->toContain($payload['base64'])
         ->and($ctx['revision']->refresh()->status)->toBe(RevisionStatus::DRAFT);
     assertDatabaseCount('poster_draft_receipts', 1);
+    assertDatabaseCount('generation_operations', 0);
+    assertDatabaseCount('generation_reservations', 0);
+    Bus::assertNothingDispatched();
+    Http::assertNothingSent();
+});
+
+test('отдельный видеопромпт сохраняет сценарий, первый кадр и звук, обновляя только оценку', function (): void {
+    Storage::fake('local');
+    $ctx = episodeHttpFixture(false, ['video_model' => 'seedance-2.5-flash', 'video_resolution' => '480p']);
+    $episode = $ctx['episode']->refresh();
+    $series = $episode->series()->firstOrFail();
+    $character = $ctx['revision']->characterRevisions()->firstOrFail();
+    serialReferenceMedia($character);
+    $shot = $ctx['shot'];
+    $shot->update(['duration_ms' => 14000, 'camera' => ['description' => 'Medium shot', 'direction' => [
+        'notes' => 'Keep the background dark.', 'use_video_references' => true, 'continuous_take' => true,
+    ]], 'dialogue' => [['character_id' => $character->character_id, 'text' => 'We have the key!', 'start_ms' => 1000, 'end_ms' => 2300, 'delivery' => 'Overjoyed.']]]);
+    config(['production.mcp_read_project_id' => $series->project_id]);
+    Http::fake();
+    Bus::fake();
+    $preview = fn(Shot $plan): array => app(PrepareShotGenerationInputSubAction::class)->estimate(
+        app(AssertShotGenerationContext::class)->run($plan, allowDraftPreview: true),
+        $ctx['user'],
+        null,
+    );
+    $original = $preview($shot);
+    $bytes = (string) file_get_contents(base_path('tests/Fixtures/portrait.png'));
+    $frame = ['kind' => 'frame', 'request_id' => (string) Str::uuid(), 'project_id' => $series->project_id, 'series_id' => $series->id,
+        'episode_id' => $episode->id, 'shot_id' => $shot->id, 'expected_version' => $episode->lock_version,
+        'payload' => ['base64' => base64_encode($bytes), 'sha256' => hash('sha256', $bytes)]];
+    $saved = draftCall($frame)->assertJsonPath('result.isError', false)->collect('result.structuredContent')->all();
+    $text = '0–14s. The key turns twice in the lock.';
+    $edit = [...$frame, 'kind' => 'video_prompt', 'request_id' => (string) Str::uuid(),
+        'expected_version' => $saved['expected_version'], 'payload' => ['text' => $text]];
+    $updated = draftCall($edit)->assertJsonPath('result.isError', false)->collect('result.structuredContent')->all();
+    draftCall($edit)->assertJsonPath('result.structuredContent', $updated);
+    draftCall([...$edit, 'request_id' => (string) Str::uuid()])->assertJsonPath('result.content.0.text', 'version_conflict');
+    $next = $episode->refresh()->currentRevision?->scenes->sole()->shots->sole() ?? throw new RuntimeException();
+    $snapshot = $preview($next);
+    expect($updated)->toMatchArray(['source_shot_id' => $shot->id, 'shot_id' => $next->id, 'revision_id' => $episode->current_revision_id,
+        'frame_media_id' => $saved['frame_media_id'], 'frame_sha256' => $saved['frame_sha256'], 'pricing_status' => 'estimated'])
+        ->and(data_get($updated, 'quote.estimated_cents'))->toBe(79)
+        ->and($updated['payload_hash'])->not->toBe($saved['payload_hash'])
+        ->and($next->action)->toBe($shot->action)
+        ->and($next->direction()?->video_prompt)->toBe($text)
+        ->and($next->direction()?->notes)->toBe('Keep the background dark.')
+        ->and($shot->refresh()->direction()?->video_prompt)->toBeNull()
+        ->and($snapshot['image_prompt'])->toBe($original['image_prompt'])
+        ->and($snapshot['video_references'])->toBe($original['video_references'])
+        ->and($snapshot['video_prompt'])->toContain($text, '1000–2300 ms', 'Overjoyed.', 'We have the key!', '@Image 2', 'One continuous take');
+    expect($snapshot['video_prompt'])->not->toContain($shot->action, 'Keep the background dark.');
+    expect($series->getMedia(Series::ASSETS))->toHaveCount(1)
+        ->and($episode->currentRevision?->status)->toBe(RevisionStatus::DRAFT);
+    assertDatabaseCount('poster_draft_receipts', 2);
+    assertDatabaseCount('generation_operations', 0);
+    assertDatabaseCount('generation_reservations', 0);
+    Bus::assertNothingDispatched();
+    Http::assertNothingSent();
+});
+
+test('кадр можно перенести только через подтверждённую единственную правку notes', function (): void {
+    Storage::fake('local');
+    $ctx = episodeHttpFixture(false, ['video_model' => 'seedance-2.5-flash', 'video_resolution' => '480p']);
+    $episode = $ctx['episode']->refresh();
+    $series = $episode->series()->firstOrFail();
+    serialReferenceMedia($ctx['revision']->characterRevisions()->firstOrFail());
+    $shot = $ctx['shot'];
+    $shot->update(['duration_ms' => 14000]);
+    config(['production.mcp_read_project_id' => $series->project_id]);
+    Http::fake();
+    Bus::fake();
+    $bytes = (string) file_get_contents(base_path('tests/Fixtures/portrait.png'));
+    $frame = ['kind' => 'frame', 'request_id' => (string) Str::uuid(), 'project_id' => $series->project_id, 'series_id' => $series->id,
+        'episode_id' => $episode->id, 'shot_id' => $shot->id, 'expected_version' => $episode->lock_version,
+        'payload' => ['base64' => base64_encode($bytes), 'sha256' => hash('sha256', $bytes)]];
+    $saved = draftCall($frame)->assertJsonPath('result.isError', false)->collect('result.structuredContent')->all();
+    $old = 'An obsolete description of staging.';
+    $prompt = [...$frame, 'kind' => 'prompt', 'request_id' => (string) Str::uuid(), 'expected_version' => $saved['expected_version'], 'payload' => ['text' => $old]];
+    $prior = draftCall($prompt)->assertJsonPath('result.isError', false)->collect('result.structuredContent')->all();
+    $current = $episode->refresh()->currentRevision?->scenes->sole()->shots->sole() ?? throw new RuntimeException();
+    $text = 'The key turns twice.';
+    $edit = [...$prompt, 'request_id' => (string) Str::uuid(), 'kind' => 'video_prompt', 'shot_id' => $current->id,
+        'expected_version' => $prior['expected_version'], 'payload' => ['text' => $text, 'frame_source_shot_id' => $shot->id]];
+    draftCall([...$edit, 'payload' => ['text' => $text]])->assertJsonPath('result.content.0.text', 'frame_mismatch');
+    draftCall([...$edit, 'payload' => ['text' => $text, 'frame_source_shot_id' => $current->id]])->assertJsonPath('result.content.0.text', 'frame_mismatch');
+    $camera = $current->camera;
+    $current->update(['camera' => ['direction' => ['notes' => 'Altered text.']]]);
+    draftCall($edit)->assertJsonPath('result.content.0.text', 'frame_mismatch');
+    $current->update(['camera' => $camera]);
+    $receipt = draftCall($edit)->assertJsonPath('result.isError', false)->collect('result.structuredContent')->all();
+    draftCall($edit)->assertJsonPath('result.structuredContent', $receipt);
+    $next = $episode->refresh()->currentRevision->scenes->sole()->shots->sole();
+    $snapshot = app(PrepareShotGenerationInputSubAction::class)->estimate(
+        app(AssertShotGenerationContext::class)->run($next, allowDraftPreview: true),
+        $ctx['user'],
+        null,
+    );
+    expect($receipt)->toMatchArray(['frame_source_shot_id' => $shot->id, 'source_shot_id' => $current->id, 'shot_id' => $next->id,
+        'frame_media_id' => $saved['frame_media_id'], 'frame_sha256' => $saved['frame_sha256'], 'pricing_status' => 'estimated'])
+        ->and($series->getMedia(Series::ASSETS))->toHaveCount(1)
+        ->and($next->direction()?->notes)->toBe($old)
+        ->and($snapshot['video_prompt'])->toContain($text);
+    expect($snapshot['video_prompt'])->not->toContain($old);
+    assertDatabaseCount('poster_draft_receipts', 3);
     assertDatabaseCount('generation_operations', 0);
     assertDatabaseCount('generation_reservations', 0);
     Bus::assertNothingDispatched();
