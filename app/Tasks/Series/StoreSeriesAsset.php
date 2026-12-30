@@ -11,10 +11,11 @@ use App\Models\Series;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 class StoreSeriesAsset
 {
-    public function run(Series $series, SeriesAssetData $data): void
+    public function run(Series $series, SeriesAssetData $data): Media
     {
         if ($series->archived_at !== null) {
             throw ValidationException::withMessages(['file' => 'Сериал находится в архиве.']);
@@ -81,7 +82,7 @@ class StoreSeriesAsset
             $extension = image_type_to_extension($info[2], false);
         }
 
-        $series->addMediaFromString($bytes)->usingName($data->label)->usingFileName(Str::uuid() . '.' . $extension)
+        return $series->addMediaFromString($bytes)->usingName($data->label)->usingFileName(Str::uuid() . '.' . $extension)
             ->withCustomProperties([...$properties, 'kind' => $data->kind->value, 'checksum' => hash('sha256', $bytes)])->toMediaCollection(Series::ASSETS);
     }
 }

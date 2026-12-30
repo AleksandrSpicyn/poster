@@ -2,18 +2,24 @@
 
 declare(strict_types=1);
 
+use App\Actions\Shots\SaveOpeningFrameDraftAction;
+use App\Enums\RevisionStatus;
 use App\Models\Episode;
 use App\Models\Project;
 use App\Models\Series;
 use App\Models\Shot;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
 use function Pest\Laravel\assertDatabaseCount;
 use function Pest\Laravel\postJson;
+use function Tests\Support\episodeHttpFixture;
+use function Tests\Support\serialReferenceMedia;
 use function Tests\Support\storyFixture;
 use function Tests\Support\storyScriptPayload;
 use function Tests\Support\workspaceOwner;
@@ -125,6 +131,54 @@ test('раскадровка и промпт создают версии тол�
     assertDatabaseCount('episode_revisions', 2);
     assertDatabaseCount('poster_draft_receipts', 2);
     assertDatabaseCount('generation_operations', 0);
+    Bus::assertNothingDispatched();
+    Http::assertNothingSent();
+});
+
+test('кадр привязан к актуальному плану черновика и рассчитан один раз без запуска', function (): void {
+    Storage::fake('local');
+    $ctx = episodeHttpFixture();
+    $other = episodeHttpFixture();
+    $episode = $ctx['episode']->refresh();
+    $series = $episode->series()->firstOrFail();
+    $anchor = Project::factory()->create(['owner_id' => $series->project()->firstOrFail()->owner_id]);
+    serialReferenceMedia($ctx['revision']->characterRevisions()->firstOrFail());
+    $ctx['revision']->update(['status' => RevisionStatus::DRAFT]);
+    $ctx['shot']->update(['duration_ms' => 14000, 'camera' => ['direction' => ['video_model' => 'seedance-2.5-flash', 'video_resolution' => '480p']]]);
+    config(['production.mcp_read_project_id' => $anchor->id]);
+    Http::fake();
+    Bus::fake();
+    $bytes = (string) file_get_contents(base_path('tests/Fixtures/portrait.png'));
+    $payload = ['base64' => base64_encode($bytes), 'sha256' => hash('sha256', $bytes)];
+    $args = ['project_id' => $series->project_id, 'series_id' => $series->id, 'episode_id' => $episode->id,
+        'shot_id' => $ctx['shot']->id, 'kind' => 'frame', 'request_id' => (string) Str::uuid(), 'expected_version' => $episode->lock_version,
+        'payload' => $payload];
+
+    draftCall([...$args, 'project_id' => Series::factory()->create()->project_id])->assertJsonPath('result.content.0.text', 'project_access_denied');
+    draftCall([...$args, 'shot_id' => $other['shot']->id])->assertJsonPath('result.content.0.text', 'draft_target_not_found');
+    draftCall([...$args, 'payload' => [...$payload, 'sha256' => hash('sha256', 'other')]])->assertJsonPath('result.isError', true);
+    $large = str_repeat('a', 5 * 1024 * 1024);
+    expect(fn() => app(SaveOpeningFrameDraftAction::class)->run($ctx['shot'], $series, $ctx['user'], base64_encode($large), hash('sha256', $large)))
+        ->toThrow(ValidationException::class, 'invalid_image');
+    unset($large);
+    draftCall([...$args, 'payload' => ['base64' => base64_encode('bad'), 'sha256' => hash('sha256', 'bad')]])->assertJsonPath('result.isError', true);
+    assertDatabaseCount('poster_draft_receipts', 0);
+
+    $saved = draftCall($args)->assertJsonPath('result.isError', false)->collect('result.structuredContent')->all();
+    draftCall($args)->assertJsonPath('result.structuredContent', $saved);
+    draftCall([...$args, 'request_id' => (string) Str::uuid()])->assertJsonPath('result.content.0.text', 'version_conflict');
+    draftCall([...$args, 'payload' => [...$payload, 'sha256' => hash('sha256', 'other')]])->assertJsonPath('result.content.0.text', 'request_conflict');
+    $frame = $series->getMedia(Series::ASSETS)->sole();
+    expect($saved)->toMatchArray(['expected_version' => $episode->lock_version + 1, 'revision_id' => $ctx['revision']->id, 'shot_id' => $ctx['shot']->id,
+        'frame_media_id' => $frame->id, 'frame_sha256' => $payload['sha256'], 'pricing_status' => 'estimated'])
+        ->and(data_get($saved, 'quote.estimated_cents'))->toBe(79)
+        ->and($frame->mime_type)->toBe('image/png')
+        ->and(hash_file('sha256', $frame->getPath()))->toBe($payload['sha256'])
+        ->and(json_encode($saved))->not->toContain($payload['base64'])
+        ->and($ctx['revision']->refresh()->status)->toBe(RevisionStatus::DRAFT);
+    assertDatabaseCount('poster_draft_receipts', 1);
+    assertDatabaseCount('generation_operations', 0);
+    assertDatabaseCount('generation_reservations', 0);
     Bus::assertNothingDispatched();
     Http::assertNothingSent();
 });

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Actions\Episodes;
 
 use App\Actions\Projects\SaveProjectAction;
+use App\Actions\Shots\SaveOpeningFrameDraftAction;
 use App\Actions\Shots\UpdateShotDraftAction;
 use App\Classes\Story\Snapshot;
 use App\Data\Episodes\CreateEpisodeData;
@@ -24,7 +25,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
-/** @phpstan-type Draft array{request_id: string, kind: string, project_id: int, series_id?: int, episode_id?: int, shot_id?: int, expected_version?: int, payload: array<string, mixed>&array{text?:string,name?:string,premise?:string}} */
+/** @phpstan-type Draft array{request_id: string, kind: string, project_id: int, series_id?: int, episode_id?: int, shot_id?: int, expected_version?: int, payload: array<string, mixed>&array{text?:string,name?:string,premise?:string,base64?:string,sha256?:string}} */
 final readonly class SaveProductionDraftAction
 {
     public function __construct(
@@ -37,6 +38,7 @@ final readonly class SaveProductionDraftAction
         private CreateEpisodeAction $createEpisode,
         private SaveEpisodeScriptAction $saveScript,
         private UpdateShotDraftAction $updateShot,
+        private SaveOpeningFrameDraftAction $saveFrame,
     ) {}
 
     /**
@@ -50,6 +52,7 @@ final readonly class SaveProductionDraftAction
             'series' => 'name,premise,language,visual_style',
             'episode' => 'title,objective',
             'storyboard' => 'script',
+            'frame' => 'base64,sha256',
             'script', 'prompt' => 'text',
             default => throw ValidationException::withMessages(['kind' => 'invalid_arguments']),
         };
@@ -59,9 +62,11 @@ final readonly class SaveProductionDraftAction
             'series_id' => $kind === 'series' ? 'missing' : 'required|integer:strict|min:1',
             'episode_id' => $edit ? 'required|integer:strict|min:1' : 'missing',
             'expected_version' => $edit ? 'required|integer:strict|min:0' : 'missing',
-            'shot_id' => $kind === 'prompt' ? 'required|integer:strict|min:1' : 'missing',
+            'shot_id' => in_array($kind, ['prompt', 'frame'], true) ? 'required|integer:strict|min:1' : 'missing',
             'payload' => 'required|array:' . $payload,
             'payload.text' => in_array($kind, ['script', 'prompt'], true) ? 'required|string' : 'missing',
+            'payload.base64' => $kind === 'frame' ? 'required|string|max:6990508' : 'missing',
+            'payload.sha256' => $kind === 'frame' ? 'required|string|regex:/^[0-9a-f]{64}$/D' : 'missing',
             'payload.script' => $kind === 'storyboard' ? 'required|array' : 'missing',
         ])->validate();
 
@@ -76,7 +81,13 @@ final readonly class SaveProductionDraftAction
             }
 
             Gate::forUser($owner)->authorize('manageSeries');
-            $hash = Snapshot::hash($args);
+            $identity = $args;
+
+            if ($kind === 'frame') {
+                $identity['payload']['base64'] = hash('sha256', $args['payload']['base64'] ?? '');
+            }
+
+            $hash = Snapshot::hash($identity);
             $previous = $this->receipts->replay($owner->id, $args['request_id'], $hash);
 
             if ($previous !== null) {
@@ -143,11 +154,18 @@ final readonly class SaveProductionDraftAction
             return $result;
         }
 
-        if ($kind === 'prompt') {
+        if (in_array($kind, ['prompt', 'frame'], true)) {
             $shot = $this->shots->forSeriesProject($args['shot_id'] ?? 0, $series->id, $series->project_id);
 
             if (! $shot instanceof Shot || $episode->current_revision_id === null || $shot->scene?->episode_revision_id !== $episode->current_revision_id) {
                 throw new ModelNotFoundException();
+            }
+
+            if ($kind === 'frame') {
+                $receipt = $this->saveFrame->run($shot, $series, $owner, $input['base64'] ?? '', $input['sha256'] ?? '');
+                $this->episodes->update($episode, ['lock_version' => $version + 1]);
+
+                return [...$result, 'revision_id' => $episode->current_revision_id, 'shot_id' => $shot->id, ...$receipt];
             }
 
             $revision = $this->updateShot->run($shot, $version, ['direction' => ['notes' => $input['text'] ?? null]]);
