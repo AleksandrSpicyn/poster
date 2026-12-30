@@ -6,7 +6,10 @@ namespace App\Mcp\Tools;
 
 use App\Actions\Shots\SubmitTakePreviewAction;
 use App\Data\Shots\IssueVideoApprovalData;
+use App\Enums\GenerationOperationStatus;
+use App\Models\Prompt;
 use App\Models\Shot;
+use App\Tasks\Episodes\GetEpisodeMedia;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -22,7 +25,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 #[Description('Статус или запуск одного подтверждённого дубля из студии владельца.')]
 final class StudioTake extends ScopedShotTool
 {
-    public function __construct(private readonly SubmitTakePreviewAction $submit) {}
+    public function __construct(private readonly SubmitTakePreviewAction $submit, private readonly GetEpisodeMedia $media) {}
 
     protected function read(Request $request, Shot $shot, int $project, int $series): Response|ResponseFactory
     {
@@ -50,7 +53,18 @@ final class StudioTake extends ScopedShotTool
             $args = [$project, $series, $episode->id, $revision->id, $shot->id, $version, $approval];
             $job = $action === 'status' ? $this->submit->find(...$args) : $this->submit->run($owner, ...$args);
 
-            return Response::structured(['job_id' => $job?->id, 'status' => $job?->status->value ?? 'idle']);
+            $result = ['job_id' => $job?->id, 'status' => $job?->status->value ?? 'idle'];
+
+            if ($action === 'status' && $job?->status === GenerationOperationStatus::SUCCEEDED) {
+                $take = $job->prompt()->where('shot_id', $shot->id)->firstOrFail();
+                $video = $take->getFirstMedia(Prompt::SHOT_VIDEO);
+
+                if ($video?->disk === 's3') {
+                    $result['video_url'] = $this->media->run($video);
+                }
+            }
+
+            return Response::structured($result);
         } catch (AuthorizationException|ModelNotFoundException) {
             return Response::error('project_access_denied');
         } catch (ValidationException $e) {

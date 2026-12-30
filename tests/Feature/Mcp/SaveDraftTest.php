@@ -393,6 +393,15 @@ test('только студия может отправить точный ра�
     foreach (['submit','status'] as $action) {
         draftCall([...$input,'action' => $action], 'studio', $tool)->assertJsonPath('result.structuredContent.job_id', $id);
     }
+    $status = [...$input, 'action' => 'status'];
+    $job = \App\Models\GenerationOperation::query()->whereKey($id)->sole();
+    $job->status = \App\Enums\GenerationOperationStatus::SUCCEEDED;
+    $job->save();
+    draftCall($status, 'studio', $tool)->assertJsonMissingPath('result.structuredContent.video_url');
+    Storage::fake('s3')->buildTemporaryUrlsUsing(fn() => 'https://storage.example/take.mp4');
+    $job->prompt()->firstOrFail()->addMediaFromString('video')->usingFileName('take.mp4')->toMediaCollection(\App\Models\Prompt::SHOT_VIDEO, 's3');
+    draftCall($status, 'studio', $tool)->assertJsonPath('result.structuredContent.video_url', 'https://storage.example/take.mp4');
+    draftCall([...$status, 'payload_hash' => str_repeat('a', 64)], 'studio', $tool)->assertJsonMissingPath('result.structuredContent.video_url');
     Bus::assertDispatchedTimes(\App\Jobs\SubmitShotGenerationJob::class, 1);
     Http::assertNothingSent();
 });
